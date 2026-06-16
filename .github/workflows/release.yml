@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux Dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf libayatana-appindicator3-dev
+
+      - name: Install NPM dependencies
+        run: npm ci
+
+      - name: Import Windows code signing certificate
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE)) {
+            Write-Host "::warning::Secret WINDOWS_CERTIFICATE is not set - building an UNSIGNED Windows build."
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $securePwd = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+          $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePwd
+          Remove-Item $pfxPath -Force
+          $thumb = $cert.Thumbprint
+          Write-Host "Imported code signing certificate. Thumbprint: $thumb"
+          "CERT_THUMBPRINT=$thumb" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          # Inject signing configuration into tauri.conf.json (Windows runner only)
+          $confPath = "src-tauri/tauri.conf.json"
+          $json = Get-Content $confPath -Raw | ConvertFrom-Json
+          if ($null -eq $json.bundle.windows) {
+            $json.bundle | Add-Member -MemberType NoteProperty -Name windows -Value ([PSCustomObject]@{})
+          }
+          $json.bundle.windows | Add-Member -MemberType NoteProperty -Name certificateThumbprint -Value $thumb -Force
+          $json.bundle.windows | Add-Member -MemberType NoteProperty -Name digestAlgorithm -Value "sha256" -Force
+          $json.bundle.windows | Add-Member -MemberType NoteProperty -Name timestampUrl -Value "http://timestamp.digicert.com" -Force
+          ($json | ConvertTo-Json -Depth 100) | Set-Content $confPath -Encoding UTF8
+          Write-Host "Signing configuration written to $confPath."
+
+      - name: Build and bundle Tauri App
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "NoteBuns Launcher ${{ github.ref_name }}"
+          releaseBody: "Автоматический релиз сборки."
+          releaseDraft: false
+          prerelease: false
+
+      - name: Package compressed signed portable EXE
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        env:
+          CERT_THUMBPRINT: ${{ env.CERT_THUMBPRINT }}
+        run: |
+          & ".github/scripts/package-portable-windows.ps1" `
+            -Tag "${{ github.ref_name }}" `
+            -SourceExe "src-tauri/target/release/NoteBuns.exe" `
+            -Thumbprint $env:CERT_THUMBPRINT
+
+      - name: Upload Windows compressed portable EXE
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload ${{ github.ref_name }} "NoteBuns-Portable-${{ github.ref_name }}.exe" --clobber
