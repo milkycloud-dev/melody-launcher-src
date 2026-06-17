@@ -22,9 +22,6 @@ pub fn build_launch_command(
     width: u32,
     height: u32,
     fullscreen: bool,
-    auto_connect: bool,
-    server_ip: &str,
-    server_port: &str,
     java_args: &str,
 ) -> Result<Vec<String>> {
     let os = if cfg!(target_os = "windows") {
@@ -307,12 +304,6 @@ pub fn build_launch_command(
 
     if fullscreen {
         game_args.push("--fullscreen".into());
-    }
-    if auto_connect {
-        game_args.push("--server".into());
-        game_args.push(server_ip.into());
-        game_args.push("--port".into());
-        game_args.push(server_port.into());
     }
 
     let mut command = vec![java_path.to_string()];

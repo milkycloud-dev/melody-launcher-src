@@ -18,13 +18,6 @@ const FALLBACK_NEWS: NewsItem[] = [
     image_url: "/images/note.jpg",
     link: "https://t.me/inflexus",
   },
-  {
-    id: "fb2",
-    title: "Наши Втуберы в прямом эфире",
-    description: "Обязательно загляните на трансляции к нашим замечательным стримерам, они играют прямо сейчас!",
-    image_url: "/images/cinaminnie_background.png",
-    link: "https://twitch.tv/meowlody_note",
-  },
 ];
 
 export default function Slider() {
@@ -64,38 +57,13 @@ export default function Slider() {
         });
       }
     }).catch(console.error);
-
-    // Dynamic Twitch status check for VTubers slide
-    const checkTwitch = async () => {
-      try {
-        const cina = await invoke<boolean>("check_broadcast", { channel: "cinaminnie" });
-        const melody = await invoke<boolean>("check_broadcast", { channel: "meowlody_note" });
-        
-        setNews((prev) => {
-          const newNews = [...prev];
-          const vtIndex = newNews.findIndex((n) => n.id === "fb2");
-          if (vtIndex !== -1) {
-            let targetLink = "https://twitch.tv/meowlody_note"; // Priority Melodi, or default to Melodi if offline
-            if (cina && !melody) {
-              targetLink = "https://twitch.tv/cinaminnie";
-            }
-            newNews[vtIndex] = { ...newNews[vtIndex], link: targetLink };
-          }
-          return newNews;
-        });
-      } catch (e) {
-        console.error("Failed to check twitch status", e);
-      }
-    };
-    checkTwitch();
-    const interval = setInterval(checkTwitch, 60000);
-    return () => clearInterval(interval);
   }, []);
 
   const openLink = async (url: string) => {
     if (!url || url === "#") return;
     try {
-      await invoke("open_url", { url });
+      const { openUrl } = await import("@tauri-apps/plugin-opener");
+      await openUrl(url);
     } catch {
       window.open(url, "_blank", "noopener,noreferrer");
     }

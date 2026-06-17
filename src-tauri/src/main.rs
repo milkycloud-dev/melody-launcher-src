@@ -4,17 +4,10 @@ mod error;
 mod java;
 mod launcher;
 mod minecraft;
-mod twitch;
 mod utils;
-
-use crate::{
-    error::{set_global_error, GLOBAL_ERROR},
-    twitch::status,
-};
+use crate::error::{set_global_error, GLOBAL_ERROR};
 use serde::{Deserialize, Serialize};
 use tauri::{
-    menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager,
 };
 
@@ -244,17 +237,6 @@ async fn do_launcher_update(app: AppHandle) -> Result<(), String> {
     perform_launcher_update(&app, &manifest).await
 }
 
-#[tauri::command]
-async fn fetch_news() -> Result<Vec<NewsItem>, String> {
-    let client = crate::utils::fetchmanifest::build_client().map_err(|e| e.to_string())?;
-    let response = client
-        .get("https://download.inflexus.world/new/news.json")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let news: Vec<NewsItem> = response.json().await.map_err(|e| e.to_string())?;
-    Ok(news)
-}
 
 
 fn insert_or_replace_jvm_property(command: &mut Vec<String>, key: &str, value: &str) {
@@ -428,9 +410,6 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         config.width,
         config.height,
         config.fullscreen,
-        config.auto_connect,
-        &config.server_ip,
-        &config.server_port,
         &config.java_args,
     )
     .map_err(|e| set_client_error(format!("Ошибка построения команды: {}", e)))?;
@@ -450,64 +429,17 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         cmd.creation_flags(0x08000000);
     }
 
-    let output = cmd
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .await
+    let _child = cmd
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
         .map_err(|e| {
             show_main_window(app);
             set_client_error(format!("Не удалось запустить игру: {}", e))
         })?;
 
-    show_main_window(app);
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        tracing::error!("=== Minecraft stdout ===\n{}", stdout);
-        tracing::error!("=== Minecraft stderr ===\n{}", stderr);
-        return Err(set_client_error(format!(
-            "Игра завершилась с ошибкой (код {:?}):\n{}",
-            output.status.code(),
-            if stderr.is_empty() { stdout } else { stderr }
-        )));
-    }
-
-    Ok(())
-}
-
-fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Открыть", true, None::<&str>)?;
-    let hide = MenuItem::with_id(app, "hide", "Скрыть", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &hide, &quit])?;
-    let icon = app
-        .default_window_icon()
-        .cloned()
-        .expect("Иконка приложения не найдена в tauri.conf.json");
-
-    let _tray = TrayIconBuilder::with_id("main-tray")
-        .icon(icon)
-        .tooltip("Minecraft Launcher")
-        .menu(&menu)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "show" => show_main_window(app),
-            "hide" => hide_main_window(app),
-            "quit" => app.exit(0),
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event: TrayIconEvent| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                show_main_window(&tray.app_handle());
-            }
-        })
-        .build(app)?;
+    tracing::info!("Minecraft запущен. Закрываем лаунчер...");
+    app.exit(0);
 
     Ok(())
 }
@@ -583,18 +515,13 @@ fn main() {
         ))
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            build_tray(app)?;
-
             if let Some(window) = app.get_webview_window("main") {
-                let app_handle = app.handle().clone();
                 window.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        hide_main_window(&app_handle);
+                    if let tauri::WindowEvent::CloseRequested { api: _, .. } = event {
+                        std::process::exit(0);
                     }
                 });
             }
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -602,8 +529,6 @@ fn main() {
             start_game,
             check_launcher_update,
             do_launcher_update,
-            fetch_news,
-            status::check_broadcast,
             crate::launcher::config::get_config,
             crate::launcher::config::save_config,
             open_folder,
