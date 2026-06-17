@@ -297,7 +297,7 @@ const Sidebar = () => {
         {isLoading && progress && (
           <div className="space-y-1.5 px-1 animate-fade-in">
             <div className="flex justify-between items-center">
-              <p className="text-xs text-gray-400 truncate max-w-[70%]">
+              <p className="text-xs text-gray-400 line-clamp-1 pr-2">
                 {progress.status}
               </p>
               <span className="text-xs text-gray-500 shrink-0">

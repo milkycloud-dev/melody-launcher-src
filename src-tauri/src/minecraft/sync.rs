@@ -261,7 +261,7 @@ async fn process_archive(
         match entry.dir_size {
             Some(expected) => {
                 let actual = dir_items_size(&extract_dir, &entry.items).await;
-                actual != expected
+                actual < expected
             }
             None => !entry
                 .items
