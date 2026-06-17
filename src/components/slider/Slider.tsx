@@ -98,25 +98,25 @@ export default function Slider() {
 
       {/* Arrows */}
       {news.length > 1 && (
-        <>
+        <div className="absolute bottom-3 right-6 flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity z-10">
           <button
             onClick={prevSlide}
-            className="absolute left-4 top-1/2 -translate-y-1/2 p-2 rounded-full bg-black/40 hover:bg-black/60 text-white backdrop-blur-sm transition-all opacity-0 group-hover:opacity-100"
+            className="p-1.5 rounded-full bg-black/40 hover:bg-black/60 text-white backdrop-blur-sm transition-all"
           >
-            <ChevronLeft size={24} />
+            <ChevronLeft size={20} />
           </button>
           <button
             onClick={nextSlide}
-            className="absolute right-4 top-1/2 -translate-y-1/2 p-2 rounded-full bg-black/40 hover:bg-black/60 text-white backdrop-blur-sm transition-all opacity-0 group-hover:opacity-100"
+            className="p-1.5 rounded-full bg-black/40 hover:bg-black/60 text-white backdrop-blur-sm transition-all"
           >
-            <ChevronRight size={24} />
+            <ChevronRight size={20} />
           </button>
-        </>
+        </div>
       )}
 
       {/* Dots */}
       {news.length > 1 && (
-        <div className="absolute bottom-4 right-6 flex gap-2">
+        <div className="absolute bottom-4 left-8 flex gap-2 z-10">
           {news.map((_, idx) => (
             <button
               key={idx}
