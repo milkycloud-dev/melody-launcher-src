@@ -20,12 +20,23 @@ function App() {
             const currentConfig: any = await invoke("get_config");
             if (
               currentConfig.server_ip !== data.server_ip ||
-              currentConfig.server_port !== data.server_port
+              currentConfig.server_port !== data.server_port ||
+              (data.link_telegram && currentConfig.link_telegram !== data.link_telegram) ||
+              (data.link_discord && currentConfig.link_discord !== data.link_discord) ||
+              (data.link_shop && currentConfig.link_shop !== data.link_shop) ||
+              (data.link_news && currentConfig.link_news !== data.link_news) ||
+              (data.link_resources && currentConfig.link_resources !== data.link_resources)
             ) {
               currentConfig.server_ip = data.server_ip;
               currentConfig.server_port = data.server_port;
+              if (data.link_telegram) currentConfig.link_telegram = data.link_telegram;
+              if (data.link_discord) currentConfig.link_discord = data.link_discord;
+              if (data.link_shop) currentConfig.link_shop = data.link_shop;
+              if (data.link_news) currentConfig.link_news = data.link_news;
+              if (data.link_resources) currentConfig.link_resources = data.link_resources;
+              
               await invoke("save_config", { config: currentConfig });
-              console.log("Updated connection settings from GitHub:", data);
+              console.log("Updated settings from GitHub:", data);
             }
           } catch (e) {
             console.error("Failed to update config:", e);

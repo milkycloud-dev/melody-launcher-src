@@ -16,14 +16,12 @@ const SOCIALS: SocialGroup[] = [
   {
     kind: "telegram",
     icon: RiTelegram2Fill,
-    items: [
-      { label: "Telegram", href: "https://t.me/inflexus" },
-    ],
+    items: [],
   },
   {
     kind: "discord",
     icon: RiDiscordLine,
-    items: [{ label: "Discord", href: "https://discord.gg/wH4Dz62fFD" }],
+    items: [],
   },
 ];
 
@@ -44,6 +42,15 @@ export default function Header() {
   const logins = useMemo(() => TWITCH_CHANNELS.map((c) => c.login), []);
   const [liveMap, setLiveMap] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
+  const [telegramLink, setTelegramLink] = useState("https://t.me/inflexus");
+  const [discordLink, setDiscordLink] = useState("https://discord.gg/wH4Dz62fFD");
+
+  useEffect(() => {
+    invoke<any>("get_config").then((c) => {
+      if (c.link_telegram) setTelegramLink(c.link_telegram);
+      if (c.link_discord) setDiscordLink(c.link_discord);
+    }).catch(console.error);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -85,9 +92,8 @@ export default function Header() {
       </div>
 
       <div className="flex items-center gap-2">
-        {SOCIALS.map((g) => (
-          <SocialIconGroup key={g.kind} group={g} />
-        ))}
+        <SocialIconGroup group={{ ...SOCIALS[0], items: [{ label: "Telegram", href: telegramLink }] }} />
+        <SocialIconGroup group={{ ...SOCIALS[1], items: [{ label: "Discord", href: discordLink }] }} />
       </div>
     </header>
   );

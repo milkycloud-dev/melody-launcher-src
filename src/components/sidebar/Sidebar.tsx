@@ -16,6 +16,11 @@ type Config = {
   memory_mb: number;
   width: number;
   height: number;
+  link_telegram: string;
+  link_discord: string;
+  link_shop: string;
+  link_news: string;
+  link_resources: string;
 };
 
 type LaunchEvent = {
@@ -76,6 +81,11 @@ const DEFAULT_CONFIG: Config = {
   memory_mb: 5120,
   width: 1280,
   height: 720,
+  link_telegram: "https://t.me/inflexus",
+  link_discord: "https://discord.gg/wH4Dz62fFD",
+  link_shop: "https://notebuns.inflexus.world",
+  link_news: "https://t.me/inflexus",
+  link_resources: "https://notebuns.inflexus.world/resources",
 };
 
 const Sidebar = () => {
@@ -84,7 +94,6 @@ const Sidebar = () => {
   const [nickError, setNickError] = useState("");
   const [progress, setProgress] = useState<LaunchEvent | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [activeSection, setActiveSection] = useState<ActiveSection>(null);
   const [config, setConfig] = useState<Config>(DEFAULT_CONFIG);
 
   const loadConfig = useCallback(() => {
@@ -159,6 +168,15 @@ const Sidebar = () => {
       await exit(0);
     } catch (e) {
       setErrorModal(String(e));
+    }
+  };
+
+  const openLink = async (url: string) => {
+    if (!url) return;
+    try {
+      await invoke("open_url", { url });
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
     }
   };
 
@@ -290,26 +308,17 @@ const Sidebar = () => {
         <NavItem
           icon={<FaShop />}
           label="Магазин"
-          active={activeSection === "shop"}
-          onClick={() =>
-            setActiveSection((s) => (s === "shop" ? null : "shop"))
-          }
+          onClick={() => openLink(config.link_shop)}
         />
         <NavItem
           icon={<FaNewspaper />}
           label="Новости"
-          active={activeSection === "news"}
-          onClick={() =>
-            setActiveSection((s) => (s === "news" ? null : "news"))
-          }
+          onClick={() => openLink(config.link_news)}
         />
         <NavItem
           icon={<GrResources />}
           label="Ресурсы"
-          active={activeSection === "resources"}
-          onClick={() =>
-            setActiveSection((s) => (s === "resources" ? null : "resources"))
-          }
+          onClick={() => openLink(config.link_resources)}
         />
       </div>
 
