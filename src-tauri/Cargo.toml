@@ -1,6 +1,6 @@
 [package]
 name = "NoteBuns"
-version = "1.0.8"
+version = "1.0.10"
 description = "Melody Launcher for NoteBuns"
 authors = ["MIDrago"]
 license = ""

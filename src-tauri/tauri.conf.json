@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "NoteBuns",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "identifier": "com.inflexus.notebuns",
   "build": {
     "beforeBuildCommand": "npm run build",
