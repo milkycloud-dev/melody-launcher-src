@@ -144,6 +144,11 @@ pub fn build_launch_command(
         "[LAUNCHER] Natives directory: {}",
         path_to_string(&natives_dir)
     );
+    let final_username = if username.trim().is_empty() {
+        "Player"
+    } else {
+        username
+    };
     subs.insert(
         "natives_directory".to_string(),
         path_to_string(&natives_dir),
@@ -151,7 +156,7 @@ pub fn build_launch_command(
     subs.insert("game_directory".to_string(), path_to_string(game_dir));
     subs.insert("assets_root".to_string(), path_to_string(&assets_root));
     subs.insert("assets_index_name".to_string(), assets_index_name);
-    subs.insert("auth_player_name".to_string(), username.to_string());
+    subs.insert("auth_player_name".to_string(), final_username.to_string());
     subs.insert("auth_uuid".to_string(), auth_uuid);
     subs.insert("auth_access_token".to_string(), "0".to_string());
     subs.insert("clientid".to_string(), String::new());

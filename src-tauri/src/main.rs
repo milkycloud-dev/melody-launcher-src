@@ -5,6 +5,7 @@ mod java;
 mod launcher;
 mod minecraft;
 mod utils;
+mod twitch;
 use crate::error::{set_global_error, GLOBAL_ERROR};
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -446,7 +447,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
 
             match child.try_wait() {
                 Ok(Some(_status)) => {
@@ -460,7 +461,15 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     if !intact {
                         tracing::error!("Обнаружена подмена ресурсов модов! Принудительное закрытие игры.");
                         let _ = child.kill().await;
-                        app_handle.exit(0);
+                        
+                        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                        app_handle.dialog()
+                            .message("Моды были изменены во время игры. Это запрещено. Игра будет закрыта.")
+                            .title("Ошибка безопасности")
+                            .kind(MessageDialogKind::Error)
+                            .show(move |_| {
+                                app_handle.exit(0);
+                            });
                         break;
                     }
                 }
@@ -564,6 +573,7 @@ fn main() {
             crate::launcher::config::get_config,
             crate::launcher::config::save_config,
             open_folder,
+            twitch::status::check_broadcast,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
