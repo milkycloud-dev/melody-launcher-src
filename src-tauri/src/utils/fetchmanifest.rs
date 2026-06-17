@@ -51,10 +51,22 @@ pub struct Manifest {
     pub fallbacks: Option<Fallbacks>,
 }
 
+#[derive(Deserialize, Debug, Clone)]
+pub struct GithubAsset {
+    pub name: String,
+    pub browser_download_url: String,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct GithubRelease {
+    pub tag_name: String,
+    pub assets: Vec<GithubAsset>,
+}
+
 pub fn build_client() -> Result<Client, String> {
     Client::builder()
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(60))
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(600)) // 10 minutes total timeout for large files
         .user_agent("NoteBuns Launcher")
         .default_headers(get_launcher_headers())
         .build()
@@ -102,6 +114,20 @@ pub async fn fetch_manifest(url: &str) -> Option<Manifest> {
             set_global_error(format!("Ошибка парсинга manifest.json: {}", e));
             None
         }
+    }
+}
+
+pub async fn fetch_github_release() -> Option<GithubRelease> {
+    let client = reqwest::Client::builder()
+        .user_agent("NoteBuns Launcher")
+        .build()
+        .ok()?;
+    let url = "https://api.github.com/repos/milkycloud-dev/melody-launcher-minecraft/releases/latest";
+    let response = client.get(url).send().await.ok()?;
+    if response.status().is_success() {
+        response.json::<GithubRelease>().await.ok()
+    } else {
+        None
     }
 }
 
