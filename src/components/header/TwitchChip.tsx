@@ -38,7 +38,7 @@ export function TwitchChip({
         <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider ml-1 relative z-10">...</span>
       ) : (
         <div className="relative flex items-center gap-1.5 ml-1 z-10">
-          <span className={`text-[10px] font-bold uppercase tracking-wider ${isLive ? 'text-green-400' : 'text-gray-500'}`}>
+          <span className={`text-[10px] mt-[1px] font-bold uppercase tracking-wider ${isLive ? 'text-green-400' : 'text-gray-500'}`}>
             {isLive ? 'Эфир' : 'Оффлайн'}
           </span>
           <div className="relative flex items-center justify-center w-2 h-2">

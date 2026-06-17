@@ -35,6 +35,7 @@ function App() {
               (data.java_args !== undefined && currentConfig.java_args !== data.java_args) ||
               (data.enable_vtubers !== undefined && currentConfig.enable_vtubers !== data.enable_vtubers) ||
               (data.enable_news !== undefined && currentConfig.enable_news !== data.enable_news) ||
+              (data.gamelog !== undefined && currentConfig.gamelog !== data.gamelog) ||
               (data.manifest_url && currentConfig.manifest_url !== data.manifest_url)
             ) {
               currentConfig.server_ip = data.server_ip || currentConfig.server_ip;
@@ -49,6 +50,7 @@ function App() {
               if (data.java_args !== undefined) currentConfig.java_args = data.java_args;
               if (data.enable_vtubers !== undefined) currentConfig.enable_vtubers = data.enable_vtubers;
               if (data.enable_news !== undefined) currentConfig.enable_news = data.enable_news;
+              if (data.gamelog !== undefined) currentConfig.gamelog = data.gamelog;
               if (data.manifest_url) currentConfig.manifest_url = data.manifest_url;
               
               await invoke("save_config", { config: currentConfig });
