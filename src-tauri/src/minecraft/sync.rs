@@ -286,7 +286,6 @@ async fn process_file(
     allow_missing: bool,
 ) -> Result<(), String> {
     let dest = game_dir.join(normalize_path(&rel_path));
-    let is_mod = rel_path.starts_with("mods/") || rel_path.starts_with("mods\\");
     let is_options = rel_path == "options.txt";
 
     if dest.exists() {
@@ -295,19 +294,35 @@ async fn process_file(
             return Ok(());
         }
 
-        if is_mod {
+        // Если хэш пустой (динамические файлы из Apache AutoIndex)
+        if entry.hash.is_empty() {
+            let metadata = std::fs::metadata(&dest).map_err(|e| e.to_string())?;
+            // Отправляем HEAD запрос чтобы узнать реальный размер на сервере (или полагаемся на 0 если не можем)
+            let head_resp = client.head(&entry.url).send().await;
+            let remote_size = match head_resp {
+                Ok(r) => r.content_length().unwrap_or(0),
+                Err(_) => 0,
+            };
+            
+            if remote_size > 0 && metadata.len() == remote_size {
+                progress.update(entry.size);
+                return Ok(());
+            } else if remote_size == 0 && entry.size > 0 && metadata.len() == entry.size {
+                progress.update(entry.size);
+                return Ok(());
+            } else {
+                let _ = fs::remove_file(&dest).await;
+            }
+        } else {
+            // Существующая логика хэширования
             let ok = crate::utils::hash::verify_hash(dest.to_str().unwrap_or(""), &entry.hash)
                 .await
                 .unwrap_or(false);
             if ok {
                 progress.update(entry.size);
                 return Ok(());
-            }
-            let _ = fs::remove_file(&dest).await;
-        } else if let Ok(meta) = fs::metadata(&dest).await {
-            if meta.len() == entry.size {
-                progress.update(entry.size);
-                return Ok(());
+            } else {
+                let _ = fs::remove_file(&dest).await;
             }
         }
     }
@@ -324,7 +339,7 @@ async fn process_file(
         }
     }
 
-    if is_mod {
+    if !entry.hash.is_empty() {
         let ok = crate::utils::hash::verify_hash(dest.to_str().unwrap_or(""), &entry.hash)
             .await
             .unwrap_or(false);
@@ -335,7 +350,7 @@ async fn process_file(
                 progress.update(entry.size);
                 return Ok(());
             }
-            return Err(format!("SHA1 мода {} не совпал после загрузки", rel_path));
+            return Err(format!("SHA1 файла {} не совпал после загрузки", rel_path));
         }
     }
 
@@ -390,10 +405,64 @@ pub async fn sync_and_download_game(
         result?;
     }
 
-    emit_launch(app, "Проверка модов и файлов...", 70);
+    emit_launch(app, "Получение списка файлов...", 70);
 
-    let file_tasks: Vec<_> = manifest
-        .files
+    let base_url = "https://download.inflexus.world/";
+    let scraped = crate::utils::scraper::scrape_all(Arc::clone(&client), base_url)
+        .await
+        .map_err(|e| format!("Ошибка получения списка модов: {}", e))?;
+
+    let mut dynamic_files = std::collections::HashMap::new();
+    for f in scraped {
+        dynamic_files.insert(f.rel_path.clone(), f);
+    }
+
+    emit_launch(app, "Очистка старых модов...", 75);
+    let dynamic_dirs = ["mods", "config", "resourcepacks", "shaderpacks", "fancymenu_data"];
+    for dir_name in &dynamic_dirs {
+        let local_dir = game_dir.join(dir_name);
+        if local_dir.exists() {
+            let mut stack = vec![local_dir];
+            while let Some(d) = stack.pop() {
+                if let Ok(entries) = std::fs::read_dir(&d) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.is_dir() {
+                            stack.push(path);
+                        } else {
+                            if let Ok(rel) = path.strip_prefix(game_dir) {
+                                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                                if !dynamic_files.contains_key(&rel_str) {
+                                    let _ = std::fs::remove_file(&path);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut tasks_data = Vec::new();
+
+    for (rel, entry) in &manifest.files {
+        let is_dynamic = dynamic_dirs.iter().any(|d| rel.starts_with(&format!("{}/", d)));
+        if !is_dynamic {
+            tasks_data.push((rel.clone(), entry.clone()));
+        }
+    }
+
+    for (rel, sf) in &dynamic_files {
+        tasks_data.push((rel.clone(), FileEntry {
+            hash: "".to_string(),
+            size: sf.size,
+            url: sf.url.clone(),
+        }));
+    }
+
+    emit_launch(app, "Загрузка и проверка файлов...", 80);
+
+    let file_tasks: Vec<_> = tasks_data
         .iter()
         .map(|(rel, entry)| {
             process_file(

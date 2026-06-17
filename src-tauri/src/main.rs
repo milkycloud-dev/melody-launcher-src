@@ -7,14 +7,11 @@ mod minecraft;
 mod twitch;
 mod utils;
 
-use std::process::Command;
-
 use crate::{
     error::{set_global_error, GLOBAL_ERROR},
     twitch::status,
 };
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -259,125 +256,6 @@ async fn fetch_news() -> Result<Vec<NewsItem>, String> {
     Ok(news)
 }
 
-fn collect_windows_native_jars(libraries_dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut result = Vec::new();
-    let mut stack = vec![libraries_dir.to_path_buf()];
-
-    while let Some(dir) = stack.pop() {
-        let entries = std::fs::read_dir(&dir)
-            .map_err(|e| format!("Не удалось прочитать {}: {}", dir.display(), e))?;
-
-        for entry in entries {
-            let entry = entry.map_err(|e| format!("Ошибка чтения entry: {}", e))?;
-            let path = entry.path();
-
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-
-            let lower = name.to_ascii_lowercase();
-            if lower.ends_with(".jar") && lower.contains("natives-windows") {
-                result.push(path);
-            }
-        }
-    }
-
-    result.sort();
-    Ok(result)
-}
-
-fn extract_windows_natives_from_jar(jar_path: &Path, dest_dir: &Path) -> Result<usize, String> {
-    let file = std::fs::File::open(jar_path)
-        .map_err(|e| format!("Не удалось открыть {}: {}", jar_path.display(), e))?;
-    let mut zip = zip::ZipArchive::new(file)
-        .map_err(|e| format!("Не удалось прочитать jar {}: {}", jar_path.display(), e))?;
-
-    let mut extracted = 0usize;
-
-    for i in 0..zip.len() {
-        let mut entry = zip
-            .by_index(i)
-            .map_err(|e| format!("Ошибка чтения entry {} в {}: {}", i, jar_path.display(), e))?;
-
-        if entry.is_dir() {
-            continue;
-        }
-
-        let name = entry.name().replace('\\', "/");
-        let lower = name.to_ascii_lowercase();
-
-        if name.contains("..") {
-            continue;
-        }
-
-        if !lower.ends_with(".dll") {
-            continue;
-        }
-
-        let file_name = Path::new(&name)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| format!("Некорректное имя файла в {}", jar_path.display()))?;
-
-        let out_path = dest_dir.join(file_name);
-
-        if let Some(parent) = out_path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Не удалось создать {}: {}", parent.display(), e))?;
-        }
-
-        let mut out = std::fs::File::create(&out_path)
-            .map_err(|e| format!("Не удалось создать {}: {}", out_path.display(), e))?;
-
-        std::io::copy(&mut entry, &mut out)
-            .map_err(|e| format!("Не удалось распаковать {}: {}", out_path.display(), e))?;
-
-        extracted += 1;
-    }
-
-    Ok(extracted)
-}
-
-fn prepare_windows_natives_blocking(game_dir: &Path) -> Result<PathBuf, String> {
-    let libraries_dir = game_dir.join("libraries");
-    if !libraries_dir.exists() {
-        return Err(format!(
-            "Не найдена папка libraries: {}",
-            libraries_dir.display()
-        ));
-    }
-
-    let natives_dir = game_dir.join("natives");
-
-    if natives_dir.exists() {
-        std::fs::remove_dir_all(&natives_dir)
-            .map_err(|e| format!("Не удалось очистить {}: {}", natives_dir.display(), e))?;
-    }
-
-    std::fs::create_dir_all(&natives_dir)
-        .map_err(|e| format!("Не удалось создать {}: {}", natives_dir.display(), e))?;
-
-    let jars = collect_windows_native_jars(&libraries_dir)?;
-    if jars.is_empty() {
-        return Err("Не найдены jars с natives-windows в libraries".to_string());
-    }
-
-    let mut total = 0usize;
-    for jar in jars {
-        total += extract_windows_natives_from_jar(&jar, &natives_dir)?;
-    }
-
-    if total == 0 {
-        return Err("Не удалось извлечь ни одной Windows native library".to_string());
-    }
-
-    Ok(std::fs::canonicalize(&natives_dir).unwrap_or(natives_dir))
-}
 
 fn insert_or_replace_jvm_property(command: &mut Vec<String>, key: &str, value: &str) {
     let prefix = format!("-D{}=", key);
@@ -527,18 +405,9 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| set_client_error(format!("Ошибка синхронизации: {}", e)))?;
 
-    #[cfg(target_os = "windows")]
-    let natives_dir = {
-        emit_launch(app, "Подготовка natives...", 88);
-        let game_dir_clone = game_dir.clone();
-        tokio::task::spawn_blocking(move || prepare_windows_natives_blocking(&game_dir_clone))
-            .await
-            .map_err(|e| set_client_error(format!("Ошибка подготовки natives: {}", e)))??
-    };
-
     emit_launch(app, "Подготовка запуска...", 92);
 
-    let mut command = minecraft::launch::build_launch_command(
+    let command = minecraft::launch::build_launch_command(
         java_bin
             .to_str()
             .ok_or_else(|| set_client_error("Некорректный путь к бинарнику Java"))?,
@@ -558,16 +427,6 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     )
     .map_err(|e| set_client_error(format!("Ошибка построения команды: {}", e)))?;
 
-    #[cfg(target_os = "windows")]
-    {
-        let natives_str = natives_dir
-            .to_str()
-            .ok_or_else(|| set_client_error("Некорректный путь к natives"))?
-            .to_string();
-
-        insert_or_replace_jvm_property(&mut command, "java.library.path", &natives_str);
-        insert_or_replace_jvm_property(&mut command, "org.lwjgl.librarypath", &natives_str);
-    }
 
     emit_launch(app, "Запуск Minecraft...", 100);
 
@@ -581,14 +440,6 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         cmd.creation_flags(0x08000000);
-
-        let mut path_value = OsString::new();
-        path_value.push(natives_dir.as_os_str());
-        path_value.push(";");
-        if let Some(existing) = std::env::var_os("PATH") {
-            path_value.push(existing);
-        }
-        cmd.env("PATH", path_value);
     }
 
     let output = cmd
