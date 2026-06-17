@@ -305,7 +305,7 @@ const Sidebar = () => {
               </span>
             </div>
             
-            {progress.total_mb && progress.total_mb > 0 ? (
+            {progress.total_mb && progress.total_mb > 0 && !progress.status.toLowerCase().includes("проверка") ? (
               <div className="flex justify-between items-center text-[10px] text-gray-500 mt-0.5">
                 <span>
                   {progress.downloaded_mb?.toFixed(1)} / {progress.total_mb?.toFixed(1)} МБ
