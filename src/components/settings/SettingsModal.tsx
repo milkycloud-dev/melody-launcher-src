@@ -13,7 +13,6 @@ export interface Config {
   height: number;
   game_dir: string | null;
   fullscreen: boolean;
-  auto_connect: boolean;
 }
 
 interface Props {
@@ -37,7 +36,6 @@ const DEFAULT_CONFIG: Config = {
   height: 720,
   game_dir: null,
   fullscreen: false,
-  auto_connect: false,
 };
 
 function validateConfig(c: Partial<Config>): Config {
@@ -57,7 +55,6 @@ function validateConfig(c: Partial<Config>): Config {
       : DEFAULT_CONFIG.height,
     game_dir: c.game_dir || null,
     fullscreen: Boolean(c.fullscreen),
-    auto_connect: Boolean(c.auto_connect),
   };
 }
 
@@ -308,18 +305,6 @@ export default function SettingsModal({ open, onClose }: Props) {
                     className="hidden"
                     checked={cfg.fullscreen}
                     onChange={(e) => setField("fullscreen", e.target.checked)}
-                  />
-                </label>
-                <label className="flex items-center justify-between cursor-pointer">
-                  <span className="text-sm text-gray-300">Автоподключение к серверу</span>
-                  <div className={`w-10 h-5 rounded-full p-0.5 transition-colors ${cfg.auto_connect ? "bg-[#4ade80]" : "bg-white/10"}`}>
-                    <div className={`w-4 h-4 rounded-full bg-white transition-transform ${cfg.auto_connect ? "translate-x-5" : "translate-x-0"}`} />
-                  </div>
-                  <input
-                    type="checkbox"
-                    className="hidden"
-                    checked={cfg.auto_connect}
-                    onChange={(e) => setField("auto_connect", e.target.checked)}
                   />
                 </label>
               </div>
