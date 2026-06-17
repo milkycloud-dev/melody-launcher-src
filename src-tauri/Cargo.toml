@@ -1,6 +1,6 @@
 [package]
 name = "NoteBuns"
-version = "1.0.10"
+version = "1.1.0"
 description = "Melody Launcher for NoteBuns"
 authors = ["MIDrago"]
 license = ""
@@ -51,5 +51,6 @@ strip = true
 opt-level = "z"
 codegen-units = 1
 panic = "abort"
+
 
 
