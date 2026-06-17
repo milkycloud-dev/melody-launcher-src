@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -10,6 +11,12 @@ pub struct LauncherConfig {
     pub width: u32,
     pub height: u32,
     pub game_dir: Option<String>,
+    #[serde(default)]
+    pub fullscreen: bool,
+    #[serde(default)]
+    pub auto_connect: bool,
+    pub server_ip: String,
+    pub server_port: String,
 }
 
 impl Default for LauncherConfig {
@@ -20,6 +27,10 @@ impl Default for LauncherConfig {
             width: 1280,
             height: 720,
             game_dir: None,
+            fullscreen: false,
+            auto_connect: false,
+            server_ip: "212.41.30.76".to_string(),
+            server_port: "25565".to_string(),
         }
     }
 }
@@ -53,8 +64,16 @@ impl LauncherConfig {
             self.username.truncate(16);
         }
 
-        while self.username.len() < 3 {
-            self.username.push('a');
+        if self.username.len() < 3 {
+            let names = [
+                "FluffyBunny", "CuteKitten", "SweetPaws", "MagicCloud", "StarDust", "ChocoBun",
+                "SugarPlum", "SnowDrop", "LittleFox", "MoonLight", "DreamWalker", "SkyWhisper"
+            ];
+            let start = SystemTime::now();
+            let since_the_epoch = start.duration_since(UNIX_EPOCH).unwrap_or_default();
+            let ms = since_the_epoch.as_millis();
+            let index = (ms % names.len() as u128) as usize;
+            self.username = names[index].to_string();
         }
     }
 }

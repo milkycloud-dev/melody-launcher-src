@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { X, Monitor, Cpu, FolderOpen } from "lucide-react";
+import { IoMdSettings } from "react-icons/io";
 import { Portal } from "../Portal";
 
 export interface Config {
@@ -11,6 +12,8 @@ export interface Config {
   width: number;
   height: number;
   game_dir: string | null;
+  fullscreen: boolean;
+  auto_connect: boolean;
 }
 
 interface Props {
@@ -33,6 +36,8 @@ const DEFAULT_CONFIG: Config = {
   width: 1280,
   height: 720,
   game_dir: null,
+  fullscreen: false,
+  auto_connect: false,
 };
 
 function validateConfig(c: Partial<Config>): Config {
@@ -51,6 +56,8 @@ function validateConfig(c: Partial<Config>): Config {
       ? Math.min(Math.max(Number(c.height), 600), 1080)
       : DEFAULT_CONFIG.height,
     game_dir: c.game_dir || null,
+    fullscreen: Boolean(c.fullscreen),
+    auto_connect: Boolean(c.auto_connect),
   };
 }
 
@@ -282,6 +289,39 @@ export default function SettingsModal({ open, onClose }: Props) {
                     H
                   </span>
                 </div>
+              </div>
+            </section>
+
+            <section>
+              <div className="flex items-center gap-2 mb-3 text-gray-400 text-xs uppercase tracking-widest">
+                <IoMdSettings size={13} className="text-gray-400" />
+                <span>Дополнительно</span>
+              </div>
+              <div className="flex flex-col gap-3">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="text-sm text-gray-300">Полноэкранный режим</span>
+                  <div className={`w-10 h-5 rounded-full p-0.5 transition-colors ${cfg.fullscreen ? "bg-[#4ade80]" : "bg-white/10"}`}>
+                    <div className={`w-4 h-4 rounded-full bg-white transition-transform ${cfg.fullscreen ? "translate-x-5" : "translate-x-0"}`} />
+                  </div>
+                  <input
+                    type="checkbox"
+                    className="hidden"
+                    checked={cfg.fullscreen}
+                    onChange={(e) => setField("fullscreen", e.target.checked)}
+                  />
+                </label>
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="text-sm text-gray-300">Автоподключение к серверу</span>
+                  <div className={`w-10 h-5 rounded-full p-0.5 transition-colors ${cfg.auto_connect ? "bg-[#4ade80]" : "bg-white/10"}`}>
+                    <div className={`w-4 h-4 rounded-full bg-white transition-transform ${cfg.auto_connect ? "translate-x-5" : "translate-x-0"}`} />
+                  </div>
+                  <input
+                    type="checkbox"
+                    className="hidden"
+                    checked={cfg.auto_connect}
+                    onChange={(e) => setField("auto_connect", e.target.checked)}
+                  />
+                </label>
               </div>
             </section>
           </div>

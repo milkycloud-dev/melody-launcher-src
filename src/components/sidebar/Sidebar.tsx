@@ -192,11 +192,26 @@ const Sidebar = () => {
 
         <div className="bg-white/5 rounded-xl p-3 border border-white/5">
           <div className="relative mb-2">
-            <span
-              className={`absolute z-40 left-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg flex items-center justify-center text-xs font-bold select-none ${getAvatarColor(config.username)}`}
-            >
-              {getAvatarLetter(config.username)}
-            </span>
+            <div className="absolute z-40 left-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md overflow-hidden flex items-center justify-center bg-black/50">
+              {nickValid ? (
+                <img 
+                  src={`https://minotar.net/helm/${config.username}/24.png`} 
+                  alt="avatar" 
+                  className="w-full h-full object-cover"
+                  onError={(e) => {
+                    e.currentTarget.style.display = "none";
+                    if (e.currentTarget.nextElementSibling) {
+                      (e.currentTarget.nextElementSibling as HTMLElement).style.display = "flex";
+                    }
+                  }}
+                />
+              ) : null}
+              <span
+                className={`w-full h-full flex items-center justify-center text-xs font-bold select-none ${getAvatarColor(config.username)} ${nickValid ? "hidden" : ""}`}
+              >
+                {getAvatarLetter(config.username)}
+              </span>
+            </div>
             <input
               value={config.username}
               onChange={(e) => handleNickChange(e.target.value)}
