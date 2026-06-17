@@ -397,6 +397,10 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| set_client_error(format!("Ошибка синхронизации: {}", e)))?;
 
+    emit_launch(app, "Проверка ванильных библиотек...", 90);
+    crate::minecraft::sync::download_missing_vanilla_libraries(&game_dir, app).await
+        .map_err(|e| set_client_error(format!("Ошибка докачки библиотек: {}", e)))?;
+
     emit_launch(app, "Подготовка запуска...", 92);
 
     let command = minecraft::launch::build_launch_command(
@@ -431,9 +435,14 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         cmd.creation_flags(0x08000000);
     }
 
+    let log_path = game_dir.join("launcher_debug_game.log");
+    let log_file = std::fs::File::create(&log_path).unwrap_or_else(|_| {
+        std::fs::File::create("launcher_debug_game_fallback.log").unwrap()
+    });
+
     let mut child = cmd
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdout(log_file.try_clone().unwrap())
+        .stderr(log_file)
         .spawn()
         .map_err(|e| {
             show_main_window(app);

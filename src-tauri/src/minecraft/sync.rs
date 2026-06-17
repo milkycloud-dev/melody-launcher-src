@@ -473,3 +473,42 @@ pub async fn verify_mods_integrity(game_dir: &Path, manifest: &IndexManifest) ->
     }
     true // All mods are intact
 }
+
+pub async fn download_missing_vanilla_libraries(game_dir: &Path, app: &AppHandle) -> anyhow::Result<()> {
+    let vanilla_path = game_dir.join("versions").join("1.21.1").join("1.21.1.json");
+    if !vanilla_path.exists() {
+        return Ok(());
+    }
+
+    let vanilla_str = tokio::fs::read_to_string(&vanilla_path).await?;
+    let vanilla: serde_json::Value = serde_json::from_str(&vanilla_str)?;
+
+    let library_dir = game_dir.join("libraries");
+    let client = reqwest::Client::new();
+
+    if let Some(libs) = vanilla["libraries"].as_array() {
+        for lib in libs {
+            if let Some(artifact) = lib["downloads"]["artifact"].as_object() {
+                if let (Some(path_str), Some(url)) = (artifact["path"].as_str(), artifact["url"].as_str()) {
+                    let path = library_dir.join(path_str);
+                    if !path.exists() {
+                        crate::emit_launch(app, &format!("Скачивание библиотеки: {}", path_str.split('/').last().unwrap_or("library")), 60);
+                        if let Some(parent) = path.parent() {
+                            tokio::fs::create_dir_all(parent).await?;
+                        }
+                        
+                        // Download the file
+                        let mut resp = client.get(url).send().await?.error_for_status()?;
+                        let mut file = tokio::fs::File::create(&path).await?;
+                        while let Some(chunk) = resp.chunk().await? {
+                            file.write_all(&chunk).await?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
