@@ -25,6 +25,7 @@ pub fn build_launch_command(
     auto_connect: bool,
     server_ip: &str,
     server_port: &str,
+    java_args: &str,
 ) -> Result<Vec<String>> {
     let os = if cfg!(target_os = "windows") {
         Os::Windows
