@@ -305,19 +305,13 @@ const Sidebar = () => {
               </span>
             </div>
             
-            {progress.total_mb && progress.total_mb > 0 ? (
-              <div className="flex justify-between items-center text-[10px] text-gray-500 mt-0.5">
-                <span>
-                  {progress.downloaded_mb?.toFixed(1)} / {progress.total_mb?.toFixed(1)} МБ
-                </span>
-              </div>
-            ) : null}
-            
-            <div className="h-1 w-full bg-white/10 rounded-full overflow-hidden mt-1">
+            <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden mt-2 relative">
               <div
-                className="h-full bg-green-500/70 rounded-full transition-all duration-300 ease-out"
+                className="absolute inset-y-0 left-0 bg-gradient-to-r from-green-500/80 to-emerald-400 rounded-full transition-all duration-200 ease-out"
                 style={{ width: `${progress.progress}%` }}
-              />
+              >
+                <div className="absolute inset-0 bg-white/20 w-full animate-[shimmer_1.5s_infinite] -skew-x-12" style={{ backgroundImage: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.4), transparent)' }} />
+              </div>
             </div>
           </div>
         )}
