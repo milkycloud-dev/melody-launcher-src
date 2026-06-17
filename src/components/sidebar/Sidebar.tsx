@@ -305,16 +305,11 @@ const Sidebar = () => {
               </span>
             </div>
             
-            {progress.total_mb && progress.total_mb > 0 && !progress.status.toLowerCase().includes("проверка") ? (
+            {progress.total_mb && progress.total_mb > 0 ? (
               <div className="flex justify-between items-center text-[10px] text-gray-500 mt-0.5">
                 <span>
                   {progress.downloaded_mb?.toFixed(1)} / {progress.total_mb?.toFixed(1)} МБ
                 </span>
-                {progress.speed_mb_s !== undefined && progress.speed_mb_s > 0 && (
-                  <span>
-                    {progress.speed_mb_s?.toFixed(1)} МБ/с • Осталось: {formatEta(progress.eta_seconds)}
-                  </span>
-                )}
               </div>
             ) : null}
             

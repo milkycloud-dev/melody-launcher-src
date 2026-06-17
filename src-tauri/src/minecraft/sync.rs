@@ -45,7 +45,7 @@ impl DownloadProgress {
                 let status = if let Ok(guard) = self.status_text.try_lock() {
                     guard.clone()
                 } else {
-                    "Проверка файлов...".to_string()
+                    "Проверка архивов...".to_string()
                 };
                 
                 crate::emit_launch_ext(
@@ -395,7 +395,7 @@ pub async fn sync_and_download_game(
         downloaded_bytes: AtomicU64::new(0),
         start_time: Instant::now(),
         last_emit: tokio::sync::Mutex::new(Instant::now()),
-        status_text: tokio::sync::Mutex::new("Проверка файлов...".to_string()),
+        status_text: tokio::sync::Mutex::new("Проверка архивов...".to_string()),
         app: app.clone(),
     });
 
@@ -420,9 +420,7 @@ pub async fn sync_and_download_game(
         result?;
     }
 
-    emit_launch(app, "Загрузка и проверка файлов...", 80);
-
-    *progress.status_text.try_lock().unwrap() = "Скачивание файлов...".to_string();
+    // Removed Загрузка и проверка файлов emit and Скачивание файлов update
 
     let file_tasks: Vec<_> = manifest.files
         .iter()
