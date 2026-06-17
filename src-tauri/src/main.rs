@@ -362,6 +362,14 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                 .to_str()
                 .ok_or_else(|| set_client_error("Некорректный путь к архиву Java"))?,
             &java_hash,
+            manifest_data.fallbacks.as_ref().and_then(|f| {
+                #[cfg(target_os = "windows")]
+                { f.java_windows.as_deref() }
+                #[cfg(target_os = "linux")]
+                { f.java_linux.as_deref() }
+                #[cfg(target_os = "macos")]
+                { f.java_macos.as_deref() }
+            }),
         )
         .await
         {
@@ -401,7 +409,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 
     emit_launch(app, "Синхронизация файлов...", 55);
 
-    minecraft::sync::sync_and_download_game(&game_dir, &index_manifest, app, &config)
+    minecraft::sync::sync_and_download_game(&game_dir, &index_manifest, app, &config, manifest_data.fallbacks.as_ref())
         .await
         .map_err(|e| set_client_error(format!("Ошибка синхронизации: {}", e)))?;
 

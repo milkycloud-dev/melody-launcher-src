@@ -321,6 +321,7 @@ async fn process_file(
     dl_sem: Arc<Semaphore>,
     progress: Arc<DownloadProgress>,
     allow_missing: bool,
+    fallbacks: Option<&crate::utils::fetchmanifest::Fallbacks>,
 ) -> Result<(), String> {
     let dest = game_dir.join(normalize_path(&rel_path));
     let is_options = rel_path == "options.txt";
@@ -368,13 +369,15 @@ async fn process_file(
 
     // Create an owned string to hold the fallback URL if we need it
     let fallback_url = if rel_path.starts_with("libraries/") {
-        Some(format!("https://libraries.minecraft.net/{}", &rel_path["libraries/".len()..]))
+        let base = fallbacks
+            .and_then(|f| f.libraries_base_url.as_deref())
+            .unwrap_or("https://libraries.minecraft.net/");
+        Some(format!("{}{}", base, &rel_path["libraries/".len()..]))
     } else if rel_path.starts_with("assets/objects/") {
-        // Assets fallback from Mojang: https://resources.download.minecraft.net/
-        Some(format!("https://resources.download.minecraft.net/{}", &rel_path["assets/objects/".len()..]))
-    } else if rel_path.starts_with("versions/") {
-        // Try Piston Meta fallback? It's too specific. Let's stick to libraries and assets.
-        None
+        let base = fallbacks
+            .and_then(|f| f.assets_base_url.as_deref())
+            .unwrap_or("https://resources.download.minecraft.net/");
+        Some(format!("{}{}", base, &rel_path["assets/objects/".len()..]))
     } else {
         None
     };
@@ -412,6 +415,7 @@ pub async fn sync_and_download_game(
     manifest: &IndexManifest,
     app: &AppHandle,
     config: &crate::launcher::config::LauncherConfig,
+    fallbacks: Option<&crate::utils::fetchmanifest::Fallbacks>,
 ) -> Result<(), String> {
     let client = Arc::new(crate::utils::fetchmanifest::build_download_client()?);
 
@@ -523,6 +527,7 @@ pub async fn sync_and_download_game(
                 Arc::clone(&file_sem),
                 Arc::clone(&progress),
                 config.allow_launch_on_missing_files,
+                fallbacks,
             )
         })
         .collect();
