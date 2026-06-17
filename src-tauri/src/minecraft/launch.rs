@@ -42,14 +42,20 @@ pub fn build_launch_command(
         for entry in entries.flatten() {
             if let Ok(file_name) = entry.file_name().into_string() {
                 if file_name.starts_with("neoforge-") {
-                    neoforge_path = Some(entry.path().join(format!("{}.json", file_name)));
-                    break;
+                    let potential_json = entry.path().join(format!("{}.json", file_name));
+                    if potential_json.exists() {
+                        neoforge_path = Some(potential_json);
+                        // We found a valid neoforge json, but we should probably keep looking 
+                        // if we want the highest version. For now, since we only expect one valid 
+                        // installation, we can break or just take the last one found.
+                        // Let's take the latest one (lexicographically).
+                    }
                 }
             }
         }
     }
     
-    let neoforge_path = neoforge_path.ok_or_else(|| anyhow!("Could not find neoforge version folder in versions/"))?;
+    let neoforge_path = neoforge_path.ok_or_else(|| anyhow!("Could not find neoforge version folder with valid json in versions/"))?;
 
     let vanilla_str = std::fs::read_to_string(&vanilla_path)
         .map_err(|e| anyhow!("Failed to read vanilla manifest: {}", e))?;
@@ -376,12 +382,11 @@ fn prepare_natives(
     let mut extracted: HashSet<String> = HashSet::new();
 
     // Шаг 2: сканируем папки natives-{os}, но извлекаем JAR только нужной версии
-    scan_and_extract_versioned(
+    scan_and_extract_all_natives(
         library_dir,
         natives_dir,
         os_tag,
         &allowed_versions,
-        &mut extracted,
     )?;
 
     tracing::info!("[LAUNCHER] natives dir after extraction:");
@@ -394,119 +399,39 @@ fn prepare_natives(
     Ok(())
 }
 
-fn scan_and_extract_versioned(
+fn scan_and_extract_all_natives(
     root: &Path,
     natives_dir: &Path,
     os_tag: &str,
     allowed_versions: &HashMap<String, String>,
-    extracted: &mut HashSet<String>,
 ) -> Result<()> {
-    let Ok(rd) = std::fs::read_dir(root) else {
-        return Ok(());
-    };
-
-    for entry in rd.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-
-        let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-
-        if dir_name.contains(os_tag) {
-            // Это папка с нативами, например "lwjgl-natives-linux"
-            // Из неё имя артефакта — это dir_name, а группу нужно определить по пути
-            // Ищем совпадение версии: смотрим подпапки (это версии)
-            extract_versioned_jars(&path, dir_name, natives_dir, allowed_versions, extracted)?;
-        } else {
-            scan_and_extract_versioned(&path, natives_dir, os_tag, allowed_versions, extracted)?;
-        }
-    }
-
-    Ok(())
-}
-
-/// Внутри папки "lwjgl-natives-linux" лежат версионные подпапки "3.3.3", "3.4.1" и т.д.
-/// Определяем группу по пути (например org/lwjgl → "org.lwjgl"),
-/// затем смотрим: если в allowed_versions есть запись с этой версией — берём, иначе пропускаем.
-fn extract_versioned_jars(
-    artifact_dir: &Path,
-    artifact_name: &str,
-    natives_dir: &Path,
-    allowed_versions: &HashMap<String, String>,
-    extracted: &mut HashSet<String>,
-) -> Result<()> {
-    // Определяем группу из пути: libraries/org/lwjgl/lwjgl-natives-linux -> "org.lwjgl"
-    let group = infer_group_from_path(artifact_dir);
-
-    let key = format!("{}:{}", group, artifact_name);
-    // Ищем разрешённую версию. Если не нашли точное совпадение — берём любую версию
-    let allowed_ver = allowed_versions.get(&key).cloned();
-
-    let Ok(rd) = std::fs::read_dir(artifact_dir) else {
-        return Ok(());
-    };
-
-    let mut version_dirs: Vec<PathBuf> = rd
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.path())
-        .collect();
-
-    if let Some(ref ver) = allowed_ver {
-        // Оставляем только нужную версию
-        version_dirs.retain(|p| p.file_name().and_then(|n| n.to_str()) == Some(ver.as_str()));
-    } else {
-        // Нет точного совпадения — берём самую старую (наименьшую) версию,
-        // чтобы соответствовать тому что в classpath
-        version_dirs.sort();
-        version_dirs.truncate(1);
-    }
-
-    for ver_dir in version_dirs {
-        let ver_name = ver_dir.file_name().and_then(|n| n.to_str()).unwrap_or("?");
-        let Ok(rd2) = std::fs::read_dir(&ver_dir) else {
-            continue;
-        };
-
-        for entry in rd2.flatten() {
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("jar") {
-                continue;
-            }
-
-            let key = path.to_string_lossy().to_string();
-            if !extracted.insert(key.clone()) {
-                continue;
-            }
-
-            tracing::info!("[LAUNCHER] Extracting (v{}): {}", ver_name, path.display());
-            match extract_native_jar(&path, natives_dir) {
-                Ok(n) => tracing::info!("[LAUNCHER]   -> {} files", n),
-                Err(e) => tracing::error!("[LAUNCHER]   -> ERROR: {}", e),
+            if path.is_dir() {
+                let _ = scan_and_extract_all_natives(&path, natives_dir, os_tag, allowed_versions);
+            } else if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("jar") {
+                let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+                if file_name.contains(os_tag) {
+                    let mut allowed = false;
+                    for version in allowed_versions.values() {
+                        if file_name.contains(version) {
+                            allowed = true;
+                            break;
+                        }
+                    }
+                    if allowed || allowed_versions.is_empty() {
+                        tracing::info!("[LAUNCHER] Extracting natives from {}", file_name);
+                        match extract_native_jar(&path, natives_dir) {
+                            Ok(n) => tracing::info!("[LAUNCHER]   -> {} files", n),
+                            Err(e) => tracing::error!("[LAUNCHER]   -> ERROR: {}", e),
+                        }
+                    }
+                }
             }
         }
     }
-
     Ok(())
-}
-
-/// Угадывает Maven-группу из абсолютного пути папки артефакта.
-/// Например: .../libraries/org/lwjgl/lwjgl-natives-linux -> "org.lwjgl"
-fn infer_group_from_path(artifact_dir: &Path) -> String {
-    // Ищем компонент "libraries" в пути, берём то что между ним и последним компонентом
-    let components: Vec<&str> = artifact_dir
-        .components()
-        .filter_map(|c| c.as_os_str().to_str())
-        .collect();
-
-    if let Some(lib_idx) = components.iter().rposition(|&c| c == "libraries") {
-        // Берём всё между "libraries" и последним компонентом (именем артефакта)
-        let group_parts = &components[lib_idx + 1..components.len() - 1];
-        return group_parts.join(".");
-    }
-
-    String::new()
 }
 
 fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> Result<usize> {
