@@ -22,6 +22,17 @@ pub struct LauncherConfig {
     pub link_shop: String,
     pub link_news: String,
     pub link_resources: String,
+    #[serde(default = "default_true")]
+    pub enable_vtubers: bool,
+    #[serde(default = "default_true")]
+    pub enable_news: bool,
+    pub launcher_bg: String,
+    pub launcher_logo: String,
+    pub java_args: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for LauncherConfig {
@@ -41,6 +52,11 @@ impl Default for LauncherConfig {
             link_shop: "https://notebuns.inflexus.world".to_string(),
             link_news: "https://t.me/inflexus".to_string(),
             link_resources: "https://notebuns.inflexus.world/resources".to_string(),
+            enable_vtubers: true,
+            enable_news: true,
+            launcher_bg: "/images/note.jpg".to_string(),
+            launcher_logo: "/images/bun.png".to_string(),
+            java_args: "".to_string(),
         }
     }
 }

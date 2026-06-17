@@ -21,6 +21,7 @@ type Config = {
   link_shop: string;
   link_news: string;
   link_resources: string;
+  launcher_logo: string;
 };
 
 type LaunchEvent = {
@@ -86,6 +87,7 @@ const DEFAULT_CONFIG: Config = {
   link_shop: "https://notebuns.inflexus.world",
   link_news: "https://t.me/inflexus",
   link_resources: "https://notebuns.inflexus.world/resources",
+  launcher_logo: "/images/bun.png",
 };
 
 const Sidebar = () => {
@@ -193,7 +195,7 @@ const Sidebar = () => {
     <aside className="w-64 shrink-0 h-screen flex flex-col bg-black/40 backdrop-blur-xl border-r border-white/5">
       <div className="flex items-center h-16 gap-3 px-4 border-b border-white/5 shrink-0">
         <img
-          src="/images/bun.png"
+          src={config.launcher_logo || "/images/bun.png"}
           alt="logo"
           className="w-8 h-8 rounded-lg object-cover"
           onError={(e) => (e.currentTarget.style.display = "none")}
