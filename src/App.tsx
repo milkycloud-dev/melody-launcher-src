@@ -34,7 +34,8 @@ function App() {
               (data.launcher_logo && currentConfig.launcher_logo !== data.launcher_logo) ||
               (data.java_args !== undefined && currentConfig.java_args !== data.java_args) ||
               (data.enable_vtubers !== undefined && currentConfig.enable_vtubers !== data.enable_vtubers) ||
-              (data.enable_news !== undefined && currentConfig.enable_news !== data.enable_news)
+              (data.enable_news !== undefined && currentConfig.enable_news !== data.enable_news) ||
+              (data.manifest_url && currentConfig.manifest_url !== data.manifest_url)
             ) {
               currentConfig.server_ip = data.server_ip || currentConfig.server_ip;
               currentConfig.server_port = data.server_port || currentConfig.server_port;
@@ -48,6 +49,7 @@ function App() {
               if (data.java_args !== undefined) currentConfig.java_args = data.java_args;
               if (data.enable_vtubers !== undefined) currentConfig.enable_vtubers = data.enable_vtubers;
               if (data.enable_news !== undefined) currentConfig.enable_news = data.enable_news;
+              if (data.manifest_url) currentConfig.manifest_url = data.manifest_url;
               
               await invoke("save_config", { config: currentConfig });
               console.log("Updated settings from GitHub:", data);
