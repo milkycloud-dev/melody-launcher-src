@@ -21,6 +21,10 @@ pub fn build_launch_command(
     ram_mb: usize,
     width: u32,
     height: u32,
+    fullscreen: bool,
+    auto_connect: bool,
+    server_ip: &str,
+    server_port: &str,
 ) -> Result<Vec<String>> {
     let os = if cfg!(target_os = "windows") {
         Os::Windows
@@ -295,6 +299,16 @@ pub fn build_launch_command(
         .as_str()
         .unwrap_or("cpw.mods.bootstraplauncher.BootstrapLauncher")
         .to_string();
+
+    if fullscreen {
+        game_args.push("--fullscreen".into());
+    }
+    if auto_connect {
+        game_args.push("--server".into());
+        game_args.push(server_ip.into());
+        game_args.push("--port".into());
+        game_args.push(server_port.into());
+    }
 
     let mut command = vec![java_path.to_string()];
     command.extend(jvm_args);

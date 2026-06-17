@@ -507,6 +507,10 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         config.memory_mb as usize,
         config.width,
         config.height,
+        config.fullscreen,
+        config.auto_connect,
+        &config.server_ip,
+        &config.server_port,
     )
     .map_err(|e| set_client_error(format!("Ошибка построения команды: {}", e)))?;
 

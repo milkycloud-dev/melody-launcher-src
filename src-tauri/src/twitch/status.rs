@@ -16,31 +16,20 @@ pub async fn check_broadcast(logins: Vec<String>) -> Result<HashMap<String, bool
             continue;
         }
 
-        let url = format!("https://www.twitch.tv/{}", clean_login);
+        // Используем decapi.me для точной проверки онлайна
+        let url = format!("https://decapi.me/twitch/uptime/{}", clean_login);
 
         let is_live = match reqwest::get(&url).await {
             Ok(resp) => {
                 match resp.text().await {
                     Ok(body) => {
-                        // Более надёжные паттерны для определения стрима
-                        body.contains("\"isLiveBroadcast\":true")
-                            || body.contains("\"isLive\":true")
-                            || body.contains(&format!("\"channelLogin\":\"{}\"", clean_login))
-                                && body.contains("Live")
+                        // Если стрим оффлайн, decapi возвращает "username is offline"
+                        !body.contains("offline") && !body.contains("Error") && !body.contains("User not found")
                     }
-                    Err(e) => {
-                        eprintln!(
-                            "[Twitch] Failed to read response for {}: {}",
-                            clean_login, e
-                        );
-                        false
-                    }
+                    Err(_) => false
                 }
             }
-            Err(e) => {
-                eprintln!("[Twitch] Failed to fetch {}: {}", url, e);
-                false
-            }
+            Err(_) => false
         };
 
         results.insert(clean_login, is_live);

@@ -1,16 +1,74 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
 import Header from "./components/header/Header";
 import Sidebar from "./components/sidebar/Sidebar";
+import VTubersList from "./components/vtubers/VTubersList";
 import Slider from "./components/slider/Slider";
+import UpdateModal from "./components/update/UpdateModal";
+
+const CURRENT_VERSION = "1.0.1";
 
 function App() {
+  const [updateData, setUpdateData] = useState<{ version: string; url: string } | null>(null);
+  useEffect(() => {
+    fetch("https://notebuns.inflexus.world/settings.json")
+      .then((res) => res.json())
+      .then(async (data) => {
+        if (data.server_ip && data.server_port) {
+          try {
+            const currentConfig: any = await invoke("get_config");
+            if (
+              currentConfig.server_ip !== data.server_ip ||
+              currentConfig.server_port !== data.server_port
+            ) {
+              currentConfig.server_ip = data.server_ip;
+              currentConfig.server_port = data.server_port;
+              await invoke("save_config", { config: currentConfig });
+              console.log("Updated connection settings from GitHub:", data);
+            }
+          } catch (e) {
+            console.error("Failed to update config:", e);
+          }
+        }
+        
+        if (data.launcher_version && data.update_url) {
+          // Simple semver compare, assuming format X.Y.Z
+          const currentParts = CURRENT_VERSION.split(".").map(Number);
+          const remoteParts = data.launcher_version.split(".").map(Number);
+          
+          let needsUpdate = false;
+          for (let i = 0; i < 3; i++) {
+            if (remoteParts[i] > currentParts[i]) {
+              needsUpdate = true;
+              break;
+            } else if (remoteParts[i] < currentParts[i]) {
+              break;
+            }
+          }
+          
+          if (needsUpdate) {
+            setUpdateData({ version: data.launcher_version, url: data.update_url });
+          }
+        }
+      })
+      .catch((err) => console.log("Failed to fetch remote settings:", err));
+  }, []);
   return (
     <div className="flex h-screen w-screen bg-[url('/images/note.jpg')] bg-cover overflow-hidden bg-[#0f1117]">
+      {updateData && (
+        <UpdateModal
+          version={updateData.version}
+          updateUrl={updateData.url}
+          onClose={() => setUpdateData(null)}
+        />
+      )}
       <Sidebar />
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
         <Header />
         <main className="flex-1 overflow-y-auto px-6 py-4">
           <Slider />
+          <VTubersList />
         </main>
       </div>
     </div>

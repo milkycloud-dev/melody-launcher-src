@@ -1,8 +1,6 @@
 @import "tailwindcss";
-@font-face {
-  font-family: "Bitter";
-  src: url("/Bitter/Bitter-VariableFont_wght.ttf") format("truetype");
-}
+
 body {
-  font-family: "Bitter", serif;
+  font-family: "Inter", sans-serif;
+  color: white;
 }

@@ -17,19 +17,13 @@ const SOCIALS: SocialGroup[] = [
     kind: "telegram",
     icon: RiTelegram2Fill,
     items: [
-      { label: "TG1", href: "https://t.me/" },
-      { label: "TG2", href: "https://t.me/" },
+      { label: "Telegram", href: "https://t.me/inflexus" },
     ],
-  },
-  {
-    kind: "youtube",
-    icon: RiYoutubeLine,
-    items: [{ label: "YouTube", href: "https://youtube.com/" }],
   },
   {
     kind: "discord",
     icon: RiDiscordLine,
-    items: [{ label: "Discord", href: "https://discord.com/" }],
+    items: [{ label: "Discord", href: "https://discord.gg/wH4Dz62fFD" }],
   },
 ];
 
