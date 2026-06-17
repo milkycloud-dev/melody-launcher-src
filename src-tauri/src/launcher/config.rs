@@ -17,6 +17,11 @@ pub struct LauncherConfig {
     pub auto_connect: bool,
     pub server_ip: String,
     pub server_port: String,
+    pub link_telegram: String,
+    pub link_discord: String,
+    pub link_shop: String,
+    pub link_news: String,
+    pub link_resources: String,
 }
 
 impl Default for LauncherConfig {
@@ -31,6 +36,11 @@ impl Default for LauncherConfig {
             auto_connect: false,
             server_ip: "212.41.30.76".to_string(),
             server_port: "25565".to_string(),
+            link_telegram: "https://t.me/inflexus".to_string(),
+            link_discord: "https://discord.gg/wH4Dz62fFD".to_string(),
+            link_shop: "https://notebuns.inflexus.world".to_string(),
+            link_news: "https://t.me/inflexus".to_string(),
+            link_resources: "https://notebuns.inflexus.world/resources".to_string(),
         }
     }
 }
