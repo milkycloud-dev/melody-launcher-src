@@ -51,7 +51,7 @@ This document contains the version history of the NoteBuns launcher, reflecting 
 ## Version 1.1.0
 - Dynamic settings.json configuration: Implemented configuration file loading from remote sources specified in manifest.json (index_urls or files_base_url), eliminating the need for hardcoded parameters in the source code.
 - Native library extraction: Redesigned the native library extraction mechanism for Windows OS. Recursive search and extraction of natives-windows directories from JAR archives is performed, preventing UnsatisfiedLinkError exceptions and critical graphics driver crashes.
-- Synchronization process optimization: Modified the archive integrity check algorithm. Directory size validation is changed to the actual < expected condition, resolving the issue of cyclic redownloads of large archives when third-party processes append files to them.
+- Synchronization process optimization: Modified the archive integrity check algorithm. Directory size validation is changed to the actual < expected condition, resolving the issue of cyclic redownloads.
 - User interface optimization: Download progress indication has been redesigned. Redundant text labels for data volume were removed, and a CSS animation for the progress indicator was added. Text statuses were shortened to improve clarity.
 
 ## Version 1.0.9
