@@ -53,7 +53,7 @@ function App() {
           }
         }
         
-        if (data.launcher_version && data.update_url) {
+        if (data.launcher_version && data.launcher_windows_url) {
           // Simple semver compare, assuming format X.Y.Z
           const currentParts = CURRENT_VERSION.split(".").map(Number);
           const remoteParts = data.launcher_version.split(".").map(Number);
@@ -69,7 +69,7 @@ function App() {
           }
           
           if (needsUpdate) {
-            setUpdateData({ version: data.launcher_version, url: data.update_url });
+            setUpdateData({ version: data.launcher_version, url: data.launcher_windows_url });
           }
         }
       })
