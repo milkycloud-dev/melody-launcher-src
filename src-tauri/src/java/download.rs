@@ -18,7 +18,7 @@ pub fn check_extracted_java(dest_path: &str, expected_hash: &str) -> bool {
     false
 }
 
-pub async fn download_java(url: &str, path: &str, expected_hash: &str) -> bool {
+pub async fn download_java(url: &str, path: &str, expected_hash: &str, fallback_url: Option<&str>) -> bool {
     let target_path = PathBuf::from(path);
     let tmp_path = target_path.with_extension("part");
 
@@ -49,13 +49,17 @@ pub async fn download_java(url: &str, path: &str, expected_hash: &str) -> bool {
 
     for source_attempt in 0..2 {
         if source_attempt == 1 {
-            tracing::warn!("Используем резервный источник Java (Adoptium)...");
-            #[cfg(target_os = "windows")]
-            { current_url = "https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jre/normal/eclipse".to_string(); }
-            #[cfg(target_os = "linux")]
-            { current_url = "https://api.adoptium.net/v3/binary/latest/21/ga/linux/x64/jre/normal/eclipse".to_string(); }
-            #[cfg(target_os = "macos")]
-            { current_url = "https://api.adoptium.net/v3/binary/latest/21/ga/mac/x64/jre/normal/eclipse".to_string(); }
+            tracing::warn!("Используем резервный источник Java...");
+            if let Some(fb) = fallback_url {
+                current_url = fb.to_string();
+            } else {
+                #[cfg(target_os = "windows")]
+                { current_url = "https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jre/normal/eclipse".to_string(); }
+                #[cfg(target_os = "linux")]
+                { current_url = "https://api.adoptium.net/v3/binary/latest/21/ga/linux/x64/jre/normal/eclipse".to_string(); }
+                #[cfg(target_os = "macos")]
+                { current_url = "https://api.adoptium.net/v3/binary/latest/21/ga/mac/x64/jre/normal/eclipse".to_string(); }
+            }
             fallback_used = true;
         }
 

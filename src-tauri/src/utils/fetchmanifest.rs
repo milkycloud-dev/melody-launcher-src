@@ -20,6 +20,15 @@ pub fn get_launcher_headers() -> HeaderMap {
 }
 
 #[derive(Deserialize, Debug, Clone)]
+pub struct Fallbacks {
+    pub java_windows: Option<String>,
+    pub java_linux: Option<String>,
+    pub java_macos: Option<String>,
+    pub libraries_base_url: Option<String>,
+    pub assets_base_url: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
 pub struct JavaManifest {
     pub urls: Vec<String>,
     pub sha256: String,
@@ -39,6 +48,7 @@ pub struct Manifest {
     // новые поля — Option чтобы не сломать старые manifest
     pub launcher_windows_sha256: Option<String>,
     pub launcher_linux_sha256: Option<String>,
+    pub fallbacks: Option<Fallbacks>,
 }
 
 pub fn build_client() -> Result<Client, String> {
