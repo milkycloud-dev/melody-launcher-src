@@ -99,20 +99,17 @@ fn get_last_error() -> String {
 /// Проверяет наличие обновления лаунчера, сравнивая локальную версию с удаленным `manifest.json`.
 /// Checks for a launcher update by comparing the local version with the remote `manifest.json`.
 #[tauri::command]
-async fn check_launcher_update(app: AppHandle) -> Result<Option<String>, String> {    let config = crate::launcher::config::get_config(app.clone());
-    let mut manifest_result = utils::fetchmanifest::fetch_manifest(&config.manifest_url).await;
-    if manifest_result.is_none() {
-        manifest_result = utils::fetchmanifest::fetch_manifest("https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/manifest.json").await;
-    }
+async fn check_launcher_update(app: AppHandle) -> Result<Option<String>, String> {
+    let release = utils::fetchmanifest::fetch_github_release().await;
 
-    let manifest = match manifest_result {
-        Some(m) => m,
+    let release = match release {
+        Some(r) => r,
         _ => return Ok(None),
     };
 
     let current = app.package_info().version.to_string();
-    let remote = manifest.launcher_version.trim().to_string();
-    if current != remote {
+    let remote = release.tag_name.trim_start_matches('v').to_string();
+    if !remote.is_empty() && current != remote {
         Ok(Some(remote))
     } else {
         Ok(None)
@@ -122,21 +119,23 @@ async fn check_launcher_update(app: AppHandle) -> Result<Option<String>, String>
 /// Загружает и устанавливает обновление лаунчера (Windows/Linux), после чего перезапускает его.
 /// Downloads and installs the launcher update (Windows/Linux), then restarts the application.
 async fn perform_launcher_update(
-    app: &AppHandle,    manifest: &utils::fetchmanifest::Manifest,
+    app: &AppHandle,    release: &utils::fetchmanifest::GithubRelease,
 ) -> Result<(), String> {
+    let expected_sha: Option<String> = None; 
+    
+    // Find the right asset (.exe or .AppImage/tar.gz)
     #[cfg(target_os = "windows")]
-    let (update_url, expected_sha) = (
-        manifest.launcher_windows_url.clone(),
-        manifest.launcher_windows_sha256.clone(),
-    );
+    let suffix = ".exe";
     #[cfg(target_os = "linux")]
-    let (update_url, expected_sha) = (
-        manifest.launcher_linux_url.clone(),
-        manifest.launcher_linux_sha256.clone(),
-    );
+    let suffix = "AppImage"; // Adjust if necessary
+    
+    let update_url = release.assets.iter()
+        .find(|a| a.name.ends_with(suffix))
+        .map(|a| a.browser_download_url.clone())
+        .unwrap_or_default();
 
     if update_url.is_empty() {
-        return Err("В manifest отсутствует ссылка на обновление лаунчера".to_string());
+        return Err("В релизе на GitHub отсутствует файл для вашей ОС".to_string());
     }
 
     let current_exe = std::env::current_exe()
@@ -226,16 +225,10 @@ async fn perform_launcher_update(
 
 #[tauri::command]
 async fn do_launcher_update(app: AppHandle) -> Result<(), String> {
-    let config = crate::launcher::config::get_config(app.clone());
-    let mut manifest_result = utils::fetchmanifest::fetch_manifest(&config.manifest_url).await;
-    if manifest_result.is_none() {
-        println!("Первичный сервер недоступен, пробуем резервный...");
-        manifest_result = utils::fetchmanifest::fetch_manifest("https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/manifest.json").await;
-    }
+    let release = utils::fetchmanifest::fetch_github_release().await
+        .ok_or_else(|| "Не удалось получить информацию о релизе с GitHub".to_string())?;
     
-    let manifest = manifest_result
-        .ok_or_else(|| "Не удалось получить manifest.json с обоих серверов".to_string())?;
-    perform_launcher_update(&app, &manifest).await
+    perform_launcher_update(&app, &release).await
 }
 
 
@@ -280,10 +273,17 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 
     emit_launch(app, "Получение манифеста...", 5);
 
-    let mut manifest_result = utils::fetchmanifest::fetch_manifest(&config.manifest_url).await;
-    if manifest_result.is_none() {
-        manifest_result = utils::fetchmanifest::fetch_manifest("https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/manifest.json").await;
-    }
+    let manifest_future = async {
+        let mut res = utils::fetchmanifest::fetch_manifest(&config.manifest_url).await;
+        if res.is_none() {
+            res = utils::fetchmanifest::fetch_manifest("https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/manifest.json").await;
+        }
+        res
+    };
+
+    let release_future = utils::fetchmanifest::fetch_github_release();
+
+    let (manifest_result, release_result) = tokio::join!(manifest_future, release_future);
 
     let manifest_data = manifest_result
         .ok_or_else(|| {
@@ -294,14 +294,15 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                 set_client_error(err)
             }
         })?;
-
-    let remote_version = manifest_data.launcher_version.trim();
-    if app_version.as_str() != remote_version {
-        emit_launch(app, "Загрузка обновления лаунчера...", 7);
-        if let Err(e) = perform_launcher_update(app, &manifest_data).await {
-            eprintln!("Обновление лаунчера не удалось: {}", e);
-        } else {
-            return Ok(());
+    if let Some(release) = release_result {
+        let remote_version = release.tag_name.trim_start_matches('v').trim().to_string();
+        if !remote_version.is_empty() && app_version.as_str() != remote_version {
+            emit_launch(app, "Загрузка обновления лаунчера...", 7);
+            if let Err(e) = perform_launcher_update(app, &release).await {
+                eprintln!("Обновление лаунчера не удалось: {}", e);
+            } else {
+                return Ok(());
+            }
         }
     }
 
@@ -446,8 +447,9 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     let manifest_clone = index_manifest.clone();
 
     tokio::spawn(async move {
+        let mut checks = 0;
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
 
             match child.try_wait() {
                 Ok(Some(_status)) => {
@@ -456,21 +458,25 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     break;
                 }
                 Ok(None) => {
-                    // Игра еще работает, проверяем целостность модов
-                    let intact = crate::minecraft::sync::verify_mods_integrity(&game_dir_clone, &manifest_clone).await;
-                    if !intact {
-                        tracing::error!("Обнаружена подмена ресурсов модов! Принудительное закрытие игры.");
-                        let _ = child.kill().await;
-                        
-                        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-                        app_handle.dialog()
-                            .message("Моды были изменены во время игры. Это запрещено. Игра будет закрыта.")
-                            .title("Ошибка безопасности")
-                            .kind(MessageDialogKind::Error)
-                            .show(move |_| {
-                                app_handle.exit(0);
-                            });
-                        break;
+                    checks += 1;
+                    if checks >= 30 {
+                        checks = 0;
+                        // Игра еще работает, проверяем целостность модов
+                        let intact = crate::minecraft::sync::verify_mods_integrity(&game_dir_clone, &manifest_clone).await;
+                        if !intact {
+                            tracing::error!("Обнаружена подмена ресурсов модов! Принудительное закрытие игры.");
+                            let _ = child.kill().await;
+                            
+                            use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                            app_handle.dialog()
+                                .message("Моды были изменены во время игры. Это запрещено. Игра будет закрыта.")
+                                .title("Ошибка безопасности")
+                                .kind(MessageDialogKind::Error)
+                                .show(move |_| {
+                                    app_handle.exit(0);
+                                });
+                            break;
+                        }
                     }
                 }
                 Err(e) => {

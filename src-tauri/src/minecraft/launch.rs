@@ -35,10 +35,21 @@ pub fn build_launch_command(
     };
 
     let vanilla_path = game_dir.join("versions").join("1.21.1").join("1.21.1.json");
-    let neoforge_path = game_dir
-        .join("versions")
-        .join("neoforge-21.1.216")
-        .join("neoforge-21.1.216.json");
+    
+    // Dynamically find the neoforge directory and json
+    let mut neoforge_path = None;
+    if let Ok(entries) = std::fs::read_dir(game_dir.join("versions")) {
+        for entry in entries.flatten() {
+            if let Ok(file_name) = entry.file_name().into_string() {
+                if file_name.starts_with("neoforge-") {
+                    neoforge_path = Some(entry.path().join(format!("{}.json", file_name)));
+                    break;
+                }
+            }
+        }
+    }
+    
+    let neoforge_path = neoforge_path.ok_or_else(|| anyhow!("Could not find neoforge version folder in versions/"))?;
 
     let vanilla_str = std::fs::read_to_string(&vanilla_path)
         .map_err(|e| anyhow!("Failed to read vanilla manifest: {}", e))?;

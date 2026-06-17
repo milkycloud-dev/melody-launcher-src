@@ -4,6 +4,7 @@ import { IoExitOutline, IoPlayOutline } from "react-icons/io5";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { exit } from "@tauri-apps/plugin-process";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import SettingsModal from "../settings/SettingsModal";
 import Modal from "../modal/Modal";
 import { FaShop } from "react-icons/fa6";
@@ -186,7 +187,7 @@ const Sidebar = () => {
   const openLink = async (url: string) => {
     if (!url) return;
     try {
-      await invoke("open_url", { url });
+      await openUrl(url);
     } catch {
       window.open(url, "_blank", "noopener,noreferrer");
     }
@@ -284,7 +285,7 @@ const Sidebar = () => {
                 ? "bg-white/5 text-gray-500 cursor-not-allowed border border-white/5"
                 : canPlay
                   ? "bg-green-500/20 hover:bg-green-500/30 active:scale-[0.98] text-green-400 border border-green-500/30 cursor-pointer"
-                  : "bg-white/5 text-gray-600 border border-white/5 cursor-not-allowed"
+                  : "bg-blue-500/20 text-blue-400 border border-blue-500/30 opacity-70 cursor-not-allowed"
           }`}
         >
           <IoPlayOutline className="text-base shrink-0" />

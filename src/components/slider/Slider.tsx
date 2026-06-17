@@ -18,6 +18,13 @@ const FALLBACK_NEWS: NewsItem[] = [
     image_url: "/images/note.jpg",
     link: "https://t.me/inflexus",
   },
+  {
+    id: "fb2",
+    title: "Присоединяйтесь к Discord",
+    description: "Общайтесь с другими игроками, находите команду и узнавайте новости первыми!",
+    image_url: "/images/note.jpg",
+    link: "https://discord.gg/wH4Dz62fFD",
+  },
 ];
 
 export default function Slider() {
