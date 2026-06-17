@@ -9,6 +9,51 @@ use tauri::AppHandle;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+pub struct DownloadProgress {
+    pub total_bytes: u64,
+    pub downloaded_bytes: AtomicU64,
+    pub start_time: Instant,
+    pub last_emit: tokio::sync::Mutex<Instant>,
+    pub app: AppHandle,
+}
+
+impl DownloadProgress {
+    pub fn update(&self, chunk_len: u64) {
+        let dl = self.downloaded_bytes.fetch_add(chunk_len, Ordering::Relaxed) + chunk_len;
+        
+        if let Ok(mut last) = self.last_emit.try_lock() {
+            let now = Instant::now();
+            if now.duration_since(*last).as_millis() > 200 {
+                *last = now;
+                let elapsed = now.duration_since(self.start_time).as_secs_f64();
+                let speed = if elapsed > 0.0 { (dl as f64 / 1024.0 / 1024.0) / elapsed } else { 0.0 };
+                let dl_mb = dl as f64 / 1024.0 / 1024.0;
+                let total_mb = self.total_bytes as f64 / 1024.0 / 1024.0;
+                let remaining_mb = total_mb - dl_mb;
+                let eta = if speed > 0.0 { (remaining_mb / speed) as u64 } else { 0 };
+                
+                let pct = if self.total_bytes > 0 {
+                    (dl as f64 / self.total_bytes as f64 * 100.0) as u8
+                } else {
+                    0
+                };
+                
+                crate::emit_launch_ext(
+                    &self.app,
+                    "Скачивание файлов...",
+                    pct.clamp(0, 100),
+                    speed,
+                    eta,
+                    dl_mb,
+                    total_mb,
+                );
+            }
+        }
+    }
+}
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct IndexManifest {
@@ -73,7 +118,7 @@ async fn dir_items_size(base: &Path, items: &[String]) -> u64 {
     .unwrap_or(0)
 }
 
-async fn download_file(client: &Client, url: &str, dest: &Path) -> Result<(), String> {
+async fn download_file(client: &Client, url: &str, dest: &Path, progress: Option<Arc<DownloadProgress>>) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)
             .await
@@ -101,6 +146,10 @@ async fn download_file(client: &Client, url: &str, dest: &Path) -> Result<(), St
         f.write_all(&chunk)
             .await
             .map_err(|e| format!("Запись {}: {}", dest.display(), e))?;
+        
+        if let Some(ref p) = progress {
+            p.update(chunk.len() as u64);
+        }
     }
 
     f.flush()
@@ -151,6 +200,8 @@ async fn process_archive(
     name: String,
     entry: ArchiveEntry,
     dl_sem: Arc<Semaphore>,
+    progress: Arc<DownloadProgress>,
+    allow_missing: bool,
 ) -> Result<(), String> {
     let extract_dir = if entry.extract_to.is_empty() {
         game_dir.clone()
@@ -180,13 +231,22 @@ async fn process_archive(
     };
 
     if !needs_update {
+        progress.update(entry.size);
         return Ok(());
     }
 
     let _permit = dl_sem.acquire().await.map_err(|e| e.to_string())?;
 
     let tmp = game_dir.join(format!(".tmp_{}", name));
-    download_file(&client, &entry.url, &tmp).await?;
+    if let Err(e) = download_file(&client, &entry.url, &tmp, Some(Arc::clone(&progress))).await {
+        if allow_missing {
+            println!("Warning: Skipping archive {}: {}", name, e);
+            progress.update(entry.size);
+            return Ok(());
+        } else {
+            return Err(e);
+        }
+    }
 
     let valid = crate::utils::hash::verify_hash(tmp.to_str().unwrap_or(""), &entry.hash)
         .await
@@ -194,6 +254,11 @@ async fn process_archive(
 
     if !valid {
         let _ = fs::remove_file(&tmp).await;
+        if allow_missing {
+            println!("Warning: Invalid hash for archive {}", name);
+            progress.update(entry.size);
+            return Ok(());
+        }
         return Err(format!("SHA256 архива {} не совпал", name));
     }
 
@@ -217,6 +282,8 @@ async fn process_file(
     rel_path: String,
     entry: FileEntry,
     dl_sem: Arc<Semaphore>,
+    progress: Arc<DownloadProgress>,
+    allow_missing: bool,
 ) -> Result<(), String> {
     let dest = game_dir.join(normalize_path(&rel_path));
     let is_mod = rel_path.starts_with("mods/") || rel_path.starts_with("mods\\");
@@ -224,7 +291,7 @@ async fn process_file(
 
     if dest.exists() {
         if is_options {
-            // Проверяем только наличие, игнорируем изменения пользователя
+            progress.update(entry.size);
             return Ok(());
         }
 
@@ -233,11 +300,13 @@ async fn process_file(
                 .await
                 .unwrap_or(false);
             if ok {
+                progress.update(entry.size);
                 return Ok(());
             }
             let _ = fs::remove_file(&dest).await;
         } else if let Ok(meta) = fs::metadata(&dest).await {
             if meta.len() == entry.size {
+                progress.update(entry.size);
                 return Ok(());
             }
         }
@@ -245,7 +314,15 @@ async fn process_file(
 
     let _permit = dl_sem.acquire().await.map_err(|e| e.to_string())?;
 
-    download_file(&client, &entry.url, &dest).await?;
+    if let Err(e) = download_file(&client, &entry.url, &dest, Some(Arc::clone(&progress))).await {
+        if allow_missing {
+            println!("Warning: Skipping file {}: {}", rel_path, e);
+            progress.update(entry.size);
+            return Ok(());
+        } else {
+            return Err(e);
+        }
+    }
 
     if is_mod {
         let ok = crate::utils::hash::verify_hash(dest.to_str().unwrap_or(""), &entry.hash)
@@ -253,6 +330,11 @@ async fn process_file(
             .unwrap_or(false);
         if !ok {
             let _ = fs::remove_file(&dest).await;
+            if allow_missing {
+                println!("Warning: Invalid hash for file {}", rel_path);
+                progress.update(entry.size);
+                return Ok(());
+            }
             return Err(format!("SHA1 мода {} не совпал после загрузки", rel_path));
         }
     }
@@ -264,6 +346,7 @@ pub async fn sync_and_download_game(
     game_dir: &Path,
     manifest: &IndexManifest,
     app: &AppHandle,
+    config: &crate::launcher::config::LauncherConfig,
 ) -> Result<(), String> {
     let client = Arc::new(crate::utils::fetchmanifest::build_download_client()?);
 
@@ -273,6 +356,17 @@ pub async fn sync_and_download_game(
 
     let archive_sem = Arc::new(Semaphore::new(2));
     let file_sem = Arc::new(Semaphore::new(8));
+
+    let total_bytes: u64 = manifest.archives.values().map(|a| a.size).sum::<u64>() +
+                           manifest.files.values().map(|f| f.size).sum::<u64>();
+
+    let progress = Arc::new(DownloadProgress {
+        total_bytes,
+        downloaded_bytes: AtomicU64::new(0),
+        start_time: Instant::now(),
+        last_emit: tokio::sync::Mutex::new(Instant::now()),
+        app: app.clone(),
+    });
 
     emit_launch(app, "Проверка архивов...", 56);
 
@@ -286,6 +380,8 @@ pub async fn sync_and_download_game(
                 name.clone(),
                 entry.clone(),
                 Arc::clone(&archive_sem),
+                Arc::clone(&progress),
+                config.allow_launch_on_missing_files,
             )
         })
         .collect();
@@ -306,6 +402,8 @@ pub async fn sync_and_download_game(
                 rel.clone(),
                 entry.clone(),
                 Arc::clone(&file_sem),
+                Arc::clone(&progress),
+                config.allow_launch_on_missing_files,
             )
         })
         .collect();
