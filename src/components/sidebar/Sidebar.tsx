@@ -32,7 +32,13 @@ type LaunchEvent = {
   total_mb?: number;
 };
 
-// Username validation removed
+function validateUsername(value: string): string {
+  if (!value.trim()) return "";
+  if (value.length < 3) return "Минимум 3 символа";
+  if (value.length > 16) return "Максимум 16 символов";
+  if (!/^[a-zA-Z0-9_]+$/.test(value)) return "Только a–z, A–Z, 0–9 и _";
+  return "";
+}
 
 function formatEta(seconds?: number): string {
   if (seconds === undefined || seconds < 0) return "";
@@ -42,7 +48,20 @@ function formatEta(seconds?: number): string {
   return `${minutes} мин ${remainingSeconds} сек`;
 }
 
-// Avatar functions removed
+function getAvatarLetter(name: string) {
+  return name ? name[0].toUpperCase() : "?";
+}
+
+function getAvatarColor(name: string) {
+  const colors = [
+    "bg-green-500/30 text-green-400",
+    "bg-blue-500/30 text-blue-400",
+    "bg-purple-500/30 text-purple-400",
+    "bg-orange-500/30 text-orange-400",
+    "bg-pink-500/30 text-pink-400",
+  ];
+  return colors[name ? name.charCodeAt(0) % colors.length : 0];
+}
 
 type NavItemProps = {
   icon: React.ReactNode;
@@ -84,6 +103,7 @@ const DEFAULT_CONFIG: Config = {
 const Sidebar = () => {
   const [status, setStatus] = useState<Status>("idle");
   const [errorModal, setErrorModal] = useState("");
+  const [nickError, setNickError] = useState("");
   const [progress, setProgress] = useState<LaunchEvent | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [config, setConfig] = useState<Config>(DEFAULT_CONFIG);
@@ -92,6 +112,7 @@ const Sidebar = () => {
     invoke<Config>("get_config")
       .then((c) => {
         setConfig(c);
+        setNickError(validateUsername(c.username));
       })
       .catch(() => {});
   }, []);
@@ -118,7 +139,25 @@ const Sidebar = () => {
     };
   }, [loadConfig]);
 
+  const handleNickChange = useCallback(
+    (value: string) => {
+      const updated = { ...config, username: value };
+      setConfig(updated);
+      const err = validateUsername(value);
+      setNickError(err);
+      if (!err && value.trim()) {
+        invoke("save_config", { config: updated }).catch(() => {});
+      }
+    },
+    [config],
+  );
+
   const handlePlay = async () => {
+    const err = validateUsername(config.username);
+    if (err || !config.username.trim()) {
+      setErrorModal(err || "Введите никнейм перед запуском");
+      return;
+    }
     setStatus("loading");
     setProgress(null);
     try {
@@ -132,7 +171,9 @@ const Sidebar = () => {
     }
   };
 
-// Keyboard shortcut removed
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") handlePlay();
+  };
 
   const quit = async () => {
     try {
@@ -153,7 +194,12 @@ const Sidebar = () => {
 
   const isLoading = status === "loading";
   const isLaunched = status === "launched";
-  const canPlay = !isLoading && !isLaunched;
+  const nickValid = !nickError && config.username.trim().length >= 3;
+  const canPlay =
+    !isLoading &&
+    !isLaunched &&
+    !nickError &&
+    config.username.trim().length >= 3;
 
   return (
     <aside className="w-64 shrink-0 h-screen flex flex-col bg-black/40 backdrop-blur-xl border-r border-white/5">
@@ -170,7 +216,63 @@ const Sidebar = () => {
       </div>
 
       <div className="flex-1 flex flex-col gap-2 px-3 py-4 overflow-y-auto scrollbar-thin scrollbar-thumb-white/10">
-        {/* Profile removed */}
+        <p className="text-xs text-gray-600 uppercase tracking-wider px-3 mb-1 select-none">
+          Профиль
+        </p>
+
+        <div className="bg-white/5 rounded-xl p-3 border border-white/5">
+          <div className="relative mb-2">
+            <div className="absolute z-40 left-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md overflow-hidden flex items-center justify-center bg-black/50">
+              {nickValid ? (
+                <img 
+                  src={`https://minotar.net/helm/${config.username}/24.png`} 
+                  alt="avatar" 
+                  className="w-full h-full object-cover"
+                  onError={(e) => {
+                    e.currentTarget.style.display = "none";
+                    if (e.currentTarget.nextElementSibling) {
+                      (e.currentTarget.nextElementSibling as HTMLElement).style.display = "flex";
+                    }
+                  }}
+                />
+              ) : null}
+              <span
+                className={`w-full h-full flex items-center justify-center text-xs font-bold select-none ${getAvatarColor(config.username)} ${nickValid ? "hidden" : ""}`}
+              >
+                {getAvatarLetter(config.username)}
+              </span>
+            </div>
+            <input
+              value={config.username}
+              onChange={(e) => handleNickChange(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="Ваш никнейм..."
+              maxLength={16}
+              disabled={isLoading || isLaunched}
+              autoComplete="off"
+              spellCheck={false}
+              className={`w-full pl-11 pr-3 py-2 rounded-xl bg-black/30 text-white text-sm outline-none border transition-colors placeholder:text-gray-600 disabled:opacity-50 disabled:cursor-not-allowed ${
+                nickError
+                  ? "border-red-500/50 focus:border-red-500/80"
+                  : nickValid
+                    ? "border-green-500/30 focus:border-green-500/60"
+                    : "border-white/10 focus:border-white/25"
+              }`}
+            />
+          </div>
+          <p
+            className={`text-xs px-1 transition-colors ${
+              nickError
+                ? "text-red-400"
+                : nickValid
+                  ? "text-green-400"
+                  : "text-gray-600"
+            }`}
+          >
+            {nickError ||
+              (nickValid ? "✓ Готово к игре" : "3–16 символов, a-z, 0-9, _")}
+          </p>
+        </div>
 
         <button
           onClick={handlePlay}
@@ -232,7 +334,7 @@ const Sidebar = () => {
         <NavItem
           icon={<FaShop />}
           label="Магазин"
-          onClick={() => openLink("https://notebuns.easydonate.ru/")}
+          onClick={() => openLink(config.link_shop)}
         />
       </div>
 
