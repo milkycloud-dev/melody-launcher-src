@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { exit } from "@tauri-apps/plugin-process";
 import SettingsModal from "../settings/SettingsModal";
 import Modal from "../modal/Modal";
+import ResourcesModal from "../modal/ResourcesModal";
 import { FaNewspaper, FaShop } from "react-icons/fa6";
 
 type Status = "idle" | "loading" | "launched" | "error";
@@ -107,6 +108,7 @@ const Sidebar = () => {
   const [nickError, setNickError] = useState("");
   const [progress, setProgress] = useState<LaunchEvent | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [resourcesOpen, setResourcesOpen] = useState(false);
   const [config, setConfig] = useState<Config>(DEFAULT_CONFIG);
 
   const loadConfig = useCallback(() => {
@@ -345,7 +347,7 @@ const Sidebar = () => {
         <NavItem
           icon={<GrResources />}
           label="Ресурсы"
-          onClick={() => openLink(config.link_resources)}
+          onClick={() => setResourcesOpen(true)}
         />
       </div>
 
@@ -371,6 +373,16 @@ const Sidebar = () => {
           loadConfig();
         }}
       />
+      {resourcesOpen && (
+        <ResourcesModal
+          onClose={() => setResourcesOpen(false)}
+          onVerify={() => {
+            // "Проверить ресурсы" triggers the same sync process but forcefully
+            // For now, handlePlay does that effectively if it's already launched or not
+            handlePlay();
+          }}
+        />
+      )}
       <Modal
         open={!!errorModal}
         message={errorModal}

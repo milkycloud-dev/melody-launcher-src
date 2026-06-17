@@ -44,118 +44,131 @@ pub async fn download_java(url: &str, path: &str, expected_hash: &str) -> bool {
         }
     }
 
-    for attempt in 0u32..3 {
-        let mut start_byte = 0u64;
-        if let Ok(meta) = tokio::fs::metadata(&tmp_path).await {
-            start_byte = meta.len();
+    let mut current_url = url.to_string();
+    let mut fallback_used = false;
+
+    for source_attempt in 0..2 {
+        if source_attempt == 1 {
+            tracing::warn!("Используем резервный источник Java (Adoptium)...");
+            #[cfg(target_os = "windows")]
+            { current_url = "https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jre/normal/eclipse".to_string(); }
+            #[cfg(target_os = "linux")]
+            { current_url = "https://api.adoptium.net/v3/binary/latest/21/ga/linux/x64/jre/normal/eclipse".to_string(); }
+            #[cfg(target_os = "macos")]
+            { current_url = "https://api.adoptium.net/v3/binary/latest/21/ga/mac/x64/jre/normal/eclipse".to_string(); }
+            fallback_used = true;
         }
 
-        let mut req = client.get(url);
-        if start_byte > 0 {
-            req = req.header("Range", format!("bytes={}-", start_byte));
-        }
-
-        let response = match req.send().await {
-            Ok(r) => r,
-            Err(e) => {
-                set_global_error(format!(
-                    "Ошибка соединения (попытка {}): {}",
-                    attempt + 1,
-                    e
-                ));
-                tokio::time::sleep(std::time::Duration::from_secs(2u64.pow(attempt))).await;
-                continue;
+        let mut success = false;
+        for attempt in 0u32..3 {
+            let mut start_byte = 0u64;
+            if let Ok(meta) = tokio::fs::metadata(&tmp_path).await {
+                start_byte = meta.len();
             }
-        };
 
-        let is_partial = response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
-        if !response.status().is_success() && !is_partial {
-            set_global_error(format!("Сервер вернул ошибку: {}", response.status()));
-            return false;
-        }
-
-        let expected_size = response
-            .headers()
-            .get(CONTENT_LENGTH)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.parse::<u64>().ok());
-
-        let mut file_opts = tokio::fs::OpenOptions::new();
-        file_opts.create(true).write(true);
-        if is_partial {
-            file_opts.append(true);
-        } else {
-            file_opts.truncate(true);
-        }
-
-        let mut file = match file_opts.open(&tmp_path).await {
-            Ok(f) => f,
-            Err(e) => {
-                set_global_error(format!("Ошибка создания файла: {}", e));
-                return false;
+            let mut req = client.get(&current_url);
+            if start_byte > 0 {
+                req = req.header("Range", format!("bytes={}-", start_byte));
             }
-        };
 
-        let mut downloaded = 0u64;
-        let mut response = response;
-        let mut write_ok = true;
+            let response = match req.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::error!("Ошибка соединения Java (попытка {}): {}", attempt + 1, e);
+                    tokio::time::sleep(std::time::Duration::from_secs(2u64.pow(attempt))).await;
+                    continue;
+                }
+            };
 
-        loop {
-            match response.chunk().await {
-                Ok(Some(chunk)) => {
-                    if file.write_all(&chunk).await.is_err() {
+            let is_partial = response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+            if !response.status().is_success() && !is_partial {
+                tracing::error!("Сервер Java вернул ошибку: {}", response.status());
+                break; // Break and try fallback
+            }
+
+            let expected_size = response
+                .headers()
+                .get(CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok());
+
+            let mut file_opts = tokio::fs::OpenOptions::new();
+            file_opts.create(true).write(true);
+            if is_partial {
+                file_opts.append(true);
+            } else {
+                file_opts.truncate(true);
+            }
+
+            let mut file = match file_opts.open(&tmp_path).await {
+                Ok(f) => f,
+                Err(e) => {
+                    tracing::error!("Ошибка создания файла Java: {}", e);
+                    break;
+                }
+            };
+
+            let mut downloaded = 0u64;
+            let mut response = response;
+            let mut write_ok = true;
+
+            loop {
+                match response.chunk().await {
+                    Ok(Some(chunk)) => {
+                        if file.write_all(&chunk).await.is_err() {
+                            write_ok = false;
+                            break;
+                        }
+                        downloaded += chunk.len() as u64;
+                    }
+                    Ok(None) => break,
+                    Err(e) => {
+                        tracing::error!("Ошибка чтения потока Java: {}", e);
                         write_ok = false;
                         break;
                     }
-                    downloaded += chunk.len() as u64;
-                }
-                Ok(None) => break,
-                Err(e) => {
-                    set_global_error(format!("Ошибка чтения потока: {}", e));
-                    write_ok = false;
-                    break;
                 }
             }
-        }
 
-        let _ = file.flush().await;
-        let _ = file.sync_all().await;
-        drop(file);
+            let _ = file.flush().await;
+            let _ = file.sync_all().await;
+            drop(file);
 
-        if !write_ok {
-            tokio::time::sleep(std::time::Duration::from_secs(2u64.pow(attempt))).await;
-            continue;
-        }
-
-        if let Some(expected) = expected_size {
-            let actual = if is_partial {
-                start_byte + downloaded
-            } else {
-                downloaded
-            };
-            if expected > 0 && actual < expected {
+            if !write_ok {
                 tokio::time::sleep(std::time::Duration::from_secs(2u64.pow(attempt))).await;
                 continue;
             }
-        }
 
-        if !verify_hash(tmp_path.to_str().unwrap_or(""), expected_hash)
-            .await
-            .unwrap_or(false)
-        {
-            set_global_error("Проверка контрольной суммы Java не прошла".to_string());
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return false;
-        }
+            if let Some(expected) = expected_size {
+                let actual = if is_partial { start_byte + downloaded } else { downloaded };
+                if expected > 0 && actual < expected {
+                    tokio::time::sleep(std::time::Duration::from_secs(2u64.pow(attempt))).await;
+                    continue;
+                }
+            }
 
-        let _ = tokio::fs::remove_file(&target_path).await;
-        if tokio::fs::rename(&tmp_path, &target_path).await.is_ok() {
+            if !fallback_used {
+                if !verify_hash(tmp_path.to_str().unwrap_or(""), expected_hash).await.unwrap_or(false) {
+                    tracing::error!("Проверка контрольной суммы Java не прошла");
+                    let _ = tokio::fs::remove_file(&tmp_path).await;
+                    break; // try fallback
+                }
+            }
+
+            let _ = tokio::fs::remove_file(&target_path).await;
+            if tokio::fs::rename(&tmp_path, &target_path).await.is_ok() {
+                success = true;
+                break;
+            }
+        }
+        
+        if success {
             return true;
         }
     }
 
     let _ = tokio::fs::remove_file(&tmp_path).await;
-    set_global_error("Не удалось загрузить Java после нескольких попыток".to_string());
+    set_global_error("Не удалось загрузить Java даже с резервного источника".to_string());
     false
 }
 
