@@ -50,6 +50,48 @@ export default function Slider() {
     return () => clearInterval(interval);
   }, [news.length]);
 
+  useEffect(() => {
+    // Dynamic welcome slide link
+    invoke<any>("get_config").then((config) => {
+      if (config?.link_discord) {
+        setNews((prev) => {
+          const newNews = [...prev];
+          const wIndex = newNews.findIndex((n) => n.id === "fb1");
+          if (wIndex !== -1 && newNews[wIndex].link === "https://t.me/inflexus") {
+            newNews[wIndex] = { ...newNews[wIndex], link: config.link_discord };
+          }
+          return newNews;
+        });
+      }
+    }).catch(console.error);
+
+    // Dynamic Twitch status check for VTubers slide
+    const checkTwitch = async () => {
+      try {
+        const cina = await invoke<boolean>("check_broadcast", { channel: "cinaminnie" });
+        const melody = await invoke<boolean>("check_broadcast", { channel: "meowlody_note" });
+        
+        setNews((prev) => {
+          const newNews = [...prev];
+          const vtIndex = newNews.findIndex((n) => n.id === "fb2");
+          if (vtIndex !== -1) {
+            let targetLink = "https://twitch.tv/meowlody_note"; // Priority Melodi, or default to Melodi if offline
+            if (cina && !melody) {
+              targetLink = "https://twitch.tv/cinaminnie";
+            }
+            newNews[vtIndex] = { ...newNews[vtIndex], link: targetLink };
+          }
+          return newNews;
+        });
+      } catch (e) {
+        console.error("Failed to check twitch status", e);
+      }
+    };
+    checkTwitch();
+    const interval = setInterval(checkTwitch, 60000);
+    return () => clearInterval(interval);
+  }, []);
+
   const openLink = async (url: string) => {
     if (!url || url === "#") return;
     try {

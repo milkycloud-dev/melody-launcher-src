@@ -28,6 +28,8 @@ pub struct LauncherConfig {
     pub enable_news: bool,
     pub launcher_bg: String,
     pub launcher_logo: String,
+    #[serde(default = "default_true")]
+    pub allow_launch_on_missing_files: bool,
     pub java_args: String,
     pub manifest_url: String,
 }
@@ -38,8 +40,15 @@ fn default_true() -> bool {
 
 impl Default for LauncherConfig {
     fn default() -> Self {
+        let names = [
+            "FluffyBunny", "CuteKitten", "SweetPaws", "MagicCloud", "StarDust", "ChocoBun",
+            "SugarPlum", "SnowDrop", "LittleFox", "MoonLight", "DreamWalker", "SkyWhisper"
+        ];
+        let ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+        let index = (ms % names.len() as u128) as usize;
+        
         Self {
-            username: String::new(),
+            username: names[index].to_string(),
             memory_mb: 5120,
             width: 1280,
             height: 720,
@@ -59,6 +68,7 @@ impl Default for LauncherConfig {
             launcher_logo: "/images/bun.png".to_string(),
             java_args: "".to_string(),
             manifest_url: "https://download.inflexus.world/new/manifest.json".to_string(),
+            allow_launch_on_missing_files: true,
         }
     }
 }
@@ -90,18 +100,6 @@ impl LauncherConfig {
 
         if self.username.len() > 16 {
             self.username.truncate(16);
-        }
-
-        if self.username.len() < 3 {
-            let names = [
-                "FluffyBunny", "CuteKitten", "SweetPaws", "MagicCloud", "StarDust", "ChocoBun",
-                "SugarPlum", "SnowDrop", "LittleFox", "MoonLight", "DreamWalker", "SkyWhisper"
-            ];
-            let start = SystemTime::now();
-            let since_the_epoch = start.duration_since(UNIX_EPOCH).unwrap_or_default();
-            let ms = since_the_epoch.as_millis();
-            let index = (ms % names.len() as u128) as usize;
-            self.username = names[index].to_string();
         }
     }
 }

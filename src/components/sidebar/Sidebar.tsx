@@ -27,6 +27,10 @@ type Config = {
 type LaunchEvent = {
   status: string;
   progress: number;
+  speed_mb_s?: number;
+  eta_seconds?: number;
+  downloaded_mb?: number;
+  total_mb?: number;
 };
 
 function validateUsername(value: string): string {
@@ -285,14 +289,28 @@ const Sidebar = () => {
         {isLoading && progress && (
           <div className="space-y-1.5 px-1 animate-fade-in">
             <div className="flex justify-between items-center">
-              <p className="text-xs text-gray-400 truncate max-w-[80%]">
+              <p className="text-xs text-gray-400 truncate max-w-[70%]">
                 {progress.status}
               </p>
               <span className="text-xs text-gray-500 shrink-0">
                 {progress.progress}%
               </span>
             </div>
-            <div className="h-1 w-full bg-white/10 rounded-full overflow-hidden">
+            
+            {progress.total_mb && progress.total_mb > 0 ? (
+              <div className="flex justify-between items-center text-[10px] text-gray-500 mt-0.5">
+                <span>
+                  {progress.downloaded_mb?.toFixed(1)} / {progress.total_mb?.toFixed(1)} МБ
+                </span>
+                {progress.speed_mb_s !== undefined && progress.speed_mb_s > 0 && (
+                  <span>
+                    {progress.speed_mb_s?.toFixed(1)} МБ/с • {progress.eta_seconds} сек
+                  </span>
+                )}
+              </div>
+            ) : null}
+            
+            <div className="h-1 w-full bg-white/10 rounded-full overflow-hidden mt-1">
               <div
                 className="h-full bg-green-500/70 rounded-full transition-all duration-300 ease-out"
                 style={{ width: `${progress.progress}%` }}

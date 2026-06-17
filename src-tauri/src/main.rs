@@ -27,9 +27,17 @@ use std::ffi::OsString;
 use std::os::windows::process::CommandExt;
 
 #[derive(Serialize, Clone)]
-struct LaunchEvent {
-    status: String,
-    progress: u8,
+pub struct LaunchEvent {
+    pub status: String,
+    pub progress: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speed_mb_s: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eta_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub downloaded_mb: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_mb: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -56,6 +64,24 @@ pub fn emit_launch(app: &AppHandle, status: impl Into<String>, progress: u8) {
         LaunchEvent {
             status: status.into(),
             progress,
+            speed_mb_s: None,
+            eta_seconds: None,
+            downloaded_mb: None,
+            total_mb: None,
+        },
+    );
+}
+
+pub fn emit_launch_ext(app: &AppHandle, status: impl Into<String>, progress: u8, speed: f64, eta: u64, dl: f64, total: f64) {
+    let _ = app.emit(
+        "launch-status",
+        LaunchEvent {
+            status: status.into(),
+            progress,
+            speed_mb_s: Some(speed),
+            eta_seconds: Some(eta),
+            downloaded_mb: Some(dl),
+            total_mb: Some(total),
         },
     );
 }
@@ -497,9 +523,9 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 
     emit_launch(app, "Синхронизация файлов...", 55);
 
-    minecraft::sync::sync_and_download_game(&game_dir, &index_manifest, app)
+    minecraft::sync::sync_and_download_game(&game_dir, &index_manifest, app, &config)
         .await
-        .map_err(|e| set_client_error(e.to_string()))?;
+        .map_err(|e| set_client_error(format!("Ошибка синхронизации: {}", e)))?;
 
     #[cfg(target_os = "windows")]
     let natives_dir = {
