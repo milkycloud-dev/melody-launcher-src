@@ -75,7 +75,6 @@ function NavItem({ icon, label, onClick, active }: NavItemProps) {
   );
 }
 
-type ActiveSection = "shop" | "news" | "resources" | null;
 
 const DEFAULT_CONFIG: Config = {
   username: "",

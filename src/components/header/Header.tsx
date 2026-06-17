@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { RiDiscordLine, RiTelegram2Fill, RiYoutubeLine } from "react-icons/ri";
+import { RiDiscordLine, RiTelegram2Fill } from "react-icons/ri";
 import { invoke } from "@tauri-apps/api/core";
 import { TwitchChip } from "./TwitchChip";
 import { SocialIconGroup } from "./SocialIconGroup";
