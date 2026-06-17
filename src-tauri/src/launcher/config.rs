@@ -26,8 +26,6 @@ pub struct LauncherConfig {
     pub enable_vtubers: bool,
     #[serde(default = "default_true")]
     pub enable_news: bool,
-    #[serde(default = "default_true")]
-    pub gamelog: bool,
     pub launcher_bg: String,
     pub launcher_logo: String,
     pub java_args: String,
@@ -57,7 +55,6 @@ impl Default for LauncherConfig {
             link_resources: "https://notebuns.inflexus.world/resources".to_string(),
             enable_vtubers: true,
             enable_news: true,
-            gamelog: true,
             launcher_bg: "/images/note.jpg".to_string(),
             launcher_logo: "/images/bun.png".to_string(),
             java_args: "".to_string(),
