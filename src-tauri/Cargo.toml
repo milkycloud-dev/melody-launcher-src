@@ -48,3 +48,8 @@ strip = true
 opt-level = "z"
 codegen-units = 1
 panic = "abort"
+
+[[bin]]
+name = "test_telemetry"
+path = "src/test_telemetry.rs"
+
