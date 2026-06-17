@@ -457,8 +457,8 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
-        eprintln!("=== Minecraft stdout ===\n{}", stdout);
-        eprintln!("=== Minecraft stderr ===\n{}", stderr);
+        tracing::error!("=== Minecraft stdout ===\n{}", stdout);
+        tracing::error!("=== Minecraft stderr ===\n{}", stderr);
         return Err(set_client_error(format!(
             "Игра завершилась с ошибкой (код {:?}):\n{}",
             output.status.code(),
@@ -504,9 +504,66 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+#[tauri::command]
+fn open_folder(folder: String) -> Result<(), String> {
+    let base = dirs::data_local_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("NoteBuns");
+    let target = base.join(folder);
+    if !target.exists() {
+        return Err("Папка еще не существует (игра не установлена)".into());
+    }
+    
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+
+    // Initialize logging
+    let log_dir = dirs::data_local_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("NoteBuns");
+    let _ = std::fs::create_dir_all(&log_dir);
+    let file_appender = tracing_appender::rolling::never(log_dir, "launcher.log");
+    // Store _guard in a static or just leak it so it flushes until process ends
+    let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
+    // Leak the guard so we don't drop it and lose logs at the end, or store it.
+    Box::leak(Box::new(_guard));
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::builder()
+                .with_default_directive(tracing::Level::INFO.into())
+                .from_env_lossy(),
+        )
+        .with_writer(non_blocking)
+        .with_ansi(false)
+        .init();
+
+    tracing::info!("NoteBuns Launcher started");
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -541,6 +598,7 @@ fn main() {
             status::check_broadcast,
             crate::launcher::config::get_config,
             crate::launcher::config::save_config,
+            open_folder,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

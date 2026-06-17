@@ -53,6 +53,30 @@ impl DownloadProgress {
             }
         }
     }
+
+    pub fn emit_status(&self, status: &str) {
+        let dl = self.downloaded_bytes.load(Ordering::Relaxed);
+        let speed = 0.0;
+        let dl_mb = dl as f64 / 1024.0 / 1024.0;
+        let total_mb = self.total_bytes as f64 / 1024.0 / 1024.0;
+        let remaining_mb = total_mb - dl_mb;
+        let eta = 0;
+        let pct = if self.total_bytes > 0 {
+            (dl as f64 / self.total_bytes as f64 * 100.0) as u8
+        } else {
+            0
+        };
+        
+        crate::emit_launch_ext(
+            &self.app,
+            status,
+            pct.clamp(0, 100),
+            speed,
+            eta,
+            dl_mb,
+            total_mb,
+        );
+    }
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -118,21 +142,31 @@ async fn dir_items_size(base: &Path, items: &[String]) -> u64 {
     .unwrap_or(0)
 }
 
-async fn download_file(client: &Client, url: &str, dest: &Path, progress: Option<Arc<DownloadProgress>>) -> Result<(), String> {
+async fn download_file(client: &Client, url: &str, fallback_url: Option<&str>, dest: &Path, progress: Option<Arc<DownloadProgress>>) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)
             .await
             .map_err(|e| format!("mkdir {}: {}", parent.display(), e))?;
     }
 
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("GET {}: {}", url, e))?;
+    let mut current_url = url.to_string();
+    let mut resp = client.get(&current_url).send().await;
+
+    if resp.is_err() || resp.as_ref().unwrap().status() != StatusCode::OK {
+        if let Some(fallback) = fallback_url {
+            tracing::warn!("Не удалось скачать {}. Пробуем резервный источник: {}", current_url, fallback);
+            if let Some(ref p) = progress {
+                p.emit_status(&format!("Используется резервный источник для файла..."));
+            }
+            current_url = fallback.to_string();
+            resp = client.get(&current_url).send().await;
+        }
+    }
+
+    let resp = resp.map_err(|e| format!("GET {}: {}", current_url, e))?;
 
     if resp.status() != StatusCode::OK {
-        return Err(format!("HTTP {} для {}", resp.status(), url));
+        return Err(format!("HTTP {} для {}", resp.status(), current_url));
     }
 
     let mut f = fs::File::create(dest)
@@ -238,9 +272,12 @@ async fn process_archive(
     let _permit = dl_sem.acquire().await.map_err(|e| e.to_string())?;
 
     let tmp = game_dir.join(format!(".tmp_{}", name));
-    if let Err(e) = download_file(&client, &entry.url, &tmp, Some(Arc::clone(&progress))).await {
+    
+    // For archives (like natives, resourcepacks), if they are standard Minecraft libraries, we don't have a direct Mojang fallback because they are zipped.
+    // For vanilla things we could provide fallback, but let's stick to simple None for custom zip archives unless we know it's a specific library.
+    if let Err(e) = download_file(&client, &entry.url, None, &tmp, Some(Arc::clone(&progress))).await {
         if allow_missing {
-            println!("Warning: Skipping archive {}: {}", name, e);
+            tracing::warn!("Warning: Skipping archive {}: {}", name, e);
             progress.update(entry.size);
             return Ok(());
         } else {
@@ -255,7 +292,7 @@ async fn process_archive(
     if !valid {
         let _ = fs::remove_file(&tmp).await;
         if allow_missing {
-            println!("Warning: Invalid hash for archive {}", name);
+            tracing::warn!("Warning: Invalid hash for archive {}", name);
             progress.update(entry.size);
             return Ok(());
         }
@@ -329,9 +366,22 @@ async fn process_file(
 
     let _permit = dl_sem.acquire().await.map_err(|e| e.to_string())?;
 
-    if let Err(e) = download_file(&client, &entry.url, &dest, Some(Arc::clone(&progress))).await {
+    // Create an owned string to hold the fallback URL if we need it
+    let fallback_url = if rel_path.starts_with("libraries/") {
+        Some(format!("https://libraries.minecraft.net/{}", &rel_path["libraries/".len()..]))
+    } else if rel_path.starts_with("assets/objects/") {
+        // Assets fallback from Mojang: https://resources.download.minecraft.net/
+        Some(format!("https://resources.download.minecraft.net/{}", &rel_path["assets/objects/".len()..]))
+    } else if rel_path.starts_with("versions/") {
+        // Try Piston Meta fallback? It's too specific. Let's stick to libraries and assets.
+        None
+    } else {
+        None
+    };
+
+    if let Err(e) = download_file(&client, &entry.url, fallback_url.as_deref(), &dest, Some(Arc::clone(&progress))).await {
         if allow_missing {
-            println!("Warning: Skipping file {}: {}", rel_path, e);
+            tracing::warn!("Warning: Skipping file {}: {}", rel_path, e);
             progress.update(entry.size);
             return Ok(());
         } else {
@@ -346,7 +396,7 @@ async fn process_file(
         if !ok {
             let _ = fs::remove_file(&dest).await;
             if allow_missing {
-                println!("Warning: Invalid hash for file {}", rel_path);
+                tracing::warn!("Warning: Invalid hash for file {}", rel_path);
                 progress.update(entry.size);
                 return Ok(());
             }

@@ -143,6 +143,10 @@ pub fn build_launch_command(
     );
     subs.insert("classpath_separator".to_string(), cp_sep.to_string());
     subs.insert("version_name".to_string(), "1.21.1".to_string());
+    tracing::info!(
+        "[LAUNCHER] Natives directory: {}",
+        path_to_string(&natives_dir)
+    );
     subs.insert(
         "natives_directory".to_string(),
         path_to_string(&natives_dir),
@@ -367,11 +371,6 @@ fn prepare_natives(
         }
     }
 
-    eprintln!(
-        "[LAUNCHER] allowed_versions from manifests: {:?}",
-        allowed_versions
-    );
-
     let mut extracted: HashSet<String> = HashSet::new();
 
     // Шаг 2: сканируем папки natives-{os}, но извлекаем JAR только нужной версии
@@ -383,10 +382,10 @@ fn prepare_natives(
         &mut extracted,
     )?;
 
-    eprintln!("[LAUNCHER] natives dir after extraction:");
+    tracing::info!("[LAUNCHER] natives dir after extraction:");
     if let Ok(entries) = std::fs::read_dir(natives_dir) {
         for e in entries.flatten() {
-            eprintln!("  {}", e.file_name().to_string_lossy());
+            tracing::info!("  {}", e.file_name().to_string_lossy());
         }
     }
 
@@ -442,11 +441,6 @@ fn extract_versioned_jars(
     // Ищем разрешённую версию. Если не нашли точное совпадение — берём любую версию
     let allowed_ver = allowed_versions.get(&key).cloned();
 
-    eprintln!(
-        "[LAUNCHER] native artifact: {}, group: {}, key: {}, allowed_ver: {:?}",
-        artifact_name, group, key, allowed_ver
-    );
-
     let Ok(rd) = std::fs::read_dir(artifact_dir) else {
         return Ok(());
     };
@@ -484,10 +478,10 @@ fn extract_versioned_jars(
                 continue;
             }
 
-            eprintln!("[LAUNCHER] Extracting (v{}): {}", ver_name, path.display());
+            tracing::info!("[LAUNCHER] Extracting (v{}): {}", ver_name, path.display());
             match extract_native_jar(&path, natives_dir) {
-                Ok(n) => eprintln!("[LAUNCHER]   -> {} files", n),
-                Err(e) => eprintln!("[LAUNCHER]   -> ERROR: {}", e),
+                Ok(n) => tracing::info!("[LAUNCHER]   -> {} files", n),
+                Err(e) => tracing::error!("[LAUNCHER]   -> ERROR: {}", e),
             }
         }
     }
