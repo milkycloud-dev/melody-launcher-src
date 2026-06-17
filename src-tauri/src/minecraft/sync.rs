@@ -17,6 +17,7 @@ pub struct DownloadProgress {
     pub downloaded_bytes: AtomicU64,
     pub start_time: Instant,
     pub last_emit: tokio::sync::Mutex<Instant>,
+    pub status_text: tokio::sync::Mutex<String>,
     pub app: AppHandle,
 }
 
@@ -41,9 +42,15 @@ impl DownloadProgress {
                     0
                 };
                 
+                let status = if let Ok(guard) = self.status_text.try_lock() {
+                    guard.clone()
+                } else {
+                    "Проверка файлов...".to_string()
+                };
+                
                 crate::emit_launch_ext(
                     &self.app,
-                    "Скачивание файлов...",
+                    &status,
                     pct.clamp(0, 100),
                     speed,
                     eta,
@@ -388,6 +395,7 @@ pub async fn sync_and_download_game(
         downloaded_bytes: AtomicU64::new(0),
         start_time: Instant::now(),
         last_emit: tokio::sync::Mutex::new(Instant::now()),
+        status_text: tokio::sync::Mutex::new("Проверка файлов...".to_string()),
         app: app.clone(),
     });
 
@@ -414,6 +422,8 @@ pub async fn sync_and_download_game(
 
     emit_launch(app, "Загрузка и проверка файлов...", 80);
 
+    *progress.status_text.try_lock().unwrap() = "Скачивание файлов...".to_string();
+
     let file_tasks: Vec<_> = manifest.files
         .iter()
         .map(|(rel, entry)| {
@@ -434,4 +444,32 @@ pub async fn sync_and_download_game(
     }
 
     Ok(())
+}
+
+pub async fn verify_mods_integrity(game_dir: &Path, manifest: &IndexManifest) -> bool {
+    let mut tasks = Vec::new();
+
+    for (rel, entry) in &manifest.files {
+        if rel.starts_with("mods/") && !entry.hash.is_empty() {
+            let dest = game_dir.join(crate::minecraft::sync::normalize_path(rel));
+            let hash = entry.hash.clone();
+            tasks.push(tokio::task::spawn(async move {
+                if !dest.exists() {
+                    return false;
+                }
+                crate::utils::hash::verify_hash(dest.to_str().unwrap_or(""), &hash).await.unwrap_or(false)
+            }));
+        }
+    }
+
+    for result in join_all(tasks).await {
+        if let Ok(valid) = result {
+            if !valid {
+                return false; // Found a tampered mod
+            }
+        } else {
+            return false; // Error joining task
+        }
+    }
+    true // All mods are intact
 }

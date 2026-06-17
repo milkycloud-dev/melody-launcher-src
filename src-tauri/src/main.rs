@@ -429,7 +429,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         cmd.creation_flags(0x08000000);
     }
 
-    let _child = cmd
+    let mut child = cmd
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -438,8 +438,40 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             set_client_error(format!("Не удалось запустить игру: {}", e))
         })?;
 
-    tracing::info!("Minecraft запущен. Закрываем лаунчер...");
-    app.exit(0);
+    tracing::info!("Minecraft запущен. Переход в фоновый режим ожидания...");
+    
+    let app_handle = app.clone();
+    let game_dir_clone = game_dir.clone();
+    let manifest_clone = index_manifest.clone();
+
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+
+            match child.try_wait() {
+                Ok(Some(_status)) => {
+                    tracing::info!("Игра закрыта. Завершаем лаунчер.");
+                    app_handle.exit(0);
+                    break;
+                }
+                Ok(None) => {
+                    // Игра еще работает, проверяем целостность модов
+                    let intact = crate::minecraft::sync::verify_mods_integrity(&game_dir_clone, &manifest_clone).await;
+                    if !intact {
+                        tracing::error!("Обнаружена подмена ресурсов модов! Принудительное закрытие игры.");
+                        let _ = child.kill().await;
+                        app_handle.exit(0);
+                        break;
+                    }
+                }
+                Err(e) => {
+                    tracing::error!("Ошибка ожидания процесса игры: {}", e);
+                    app_handle.exit(0);
+                    break;
+                }
+            }
+        }
+    });
 
     Ok(())
 }
