@@ -29,6 +29,7 @@ pub struct LauncherConfig {
     pub launcher_bg: String,
     pub launcher_logo: String,
     pub java_args: String,
+    pub manifest_url: String,
 }
 
 fn default_true() -> bool {
@@ -57,6 +58,7 @@ impl Default for LauncherConfig {
             launcher_bg: "/images/note.jpg".to_string(),
             launcher_logo: "/images/bun.png".to_string(),
             java_args: "".to_string(),
+            manifest_url: "https://download.inflexus.world/new/manifest.json".to_string(),
         }
     }
 }
