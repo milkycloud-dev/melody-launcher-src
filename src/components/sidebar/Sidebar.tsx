@@ -41,14 +41,6 @@ function validateUsername(value: string): string {
   return "";
 }
 
-function formatEta(seconds?: number): string {
-  if (seconds === undefined || seconds < 0) return "";
-  if (seconds < 60) return `${seconds} сек`;
-  const minutes = Math.floor(seconds / 60);
-  const remainingSeconds = seconds % 60;
-  return `${minutes} мин ${remainingSeconds} сек`;
-}
-
 function getAvatarLetter(name: string) {
   return name ? name[0].toUpperCase() : "?";
 }
