@@ -3,10 +3,15 @@
 // =============================================================================
 //
 // Отвечает за:
+// Responsible for:
 // - Чтение манифестов Minecraft (Vanilla) и NeoForge (JSON)
+//   Reading Minecraft (Vanilla) and NeoForge manifests (JSON)
 // - Построение правильного classpath из установленных библиотек и ядра игры
+//   Building the correct classpath from installed libraries and the game core
 // - Формирование аргументов запуска JVM (включая подстановку переменных)
+//   Generating JVM launch arguments (including variable substitution)
 // - Распаковку нативных библиотек (natives - .dll, .so, .dylib)
+//   Extracting native libraries (natives - .dll, .so, .dylib)
 // =============================================================================
 
 use anyhow::{anyhow, Result};
@@ -16,6 +21,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// Перечисление поддерживаемых операционных систем
+/// Enum for supported operating systems
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Os {
     Windows,
@@ -24,7 +30,9 @@ enum Os {
 }
 
 /// Строит финальный список аргументов командной строки для запуска процесса `java`.
+/// Builds the final list of command-line arguments to launch the `java` process.
 /// Собирает JVM аргументы и аргументы самой игры из JSON манифестов (vanilla + neoforge).
+/// Assembles JVM arguments and game arguments from JSON manifests (vanilla + neoforge).
 pub fn build_launch_command(
     java_path: &str,
     game_dir: &Path,
@@ -39,6 +47,7 @@ pub fn build_launch_command(
     java_args: &str,
 ) -> Result<Vec<String>> {
     // Определяем текущую ОС для применения правильных правил (rules) из JSON-манифеста
+    // Determine the current OS to apply the correct rules from the JSON manifest
     let os = if cfg!(target_os = "windows") {
         Os::Windows
     } else if cfg!(target_os = "linux") {
@@ -50,10 +59,13 @@ pub fn build_launch_command(
     };
 
     // Путь к оригинальному JSON файлу Minecraft 1.21.1
+    // Path to the original Minecraft 1.21.1 JSON file
     let vanilla_path = game_dir.join("versions").join("1.21.1").join("1.21.1.json");
     
     // Динамический поиск папки и JSON файла NeoForge.
+    // Dynamic search for the NeoForge folder and JSON file.
     // NeoForge может менять версию патча, поэтому мы ищем по префиксу "neoforge-"
+    // NeoForge can change patch versions, so we search by the "neoforge-" prefix
     let mut neoforge_path = None;
     if let Ok(entries) = std::fs::read_dir(game_dir.join("versions")) {
         for entry in entries.flatten() {
@@ -63,6 +75,7 @@ pub fn build_launch_command(
                     if potential_json.exists() {
                         neoforge_path = Some(potential_json);
                         // Нашли валидный файл NeoForge, берём последний найденный (самый свежий)
+                        // Found a valid NeoForge file, taking the last one found (the newest)
                     }
                 }
             }
@@ -70,9 +83,11 @@ pub fn build_launch_command(
     }
     
     // Если NeoForge не установлен, играть нельзя — возвращаем ошибку
+    // If NeoForge is not installed, the game cannot be played — return an error
     let neoforge_path = neoforge_path.ok_or_else(|| anyhow!("Could not find neoforge version folder with valid json in versions/"))?;
 
     // Читаем манифесты в строки и парсим как JSON-объекты
+    // Read manifests into strings and parse them as JSON objects
     let vanilla_str = std::fs::read_to_string(&vanilla_path)
         .map_err(|e| anyhow!("Failed to read vanilla manifest: {}", e))?;
     let neoforge_str = std::fs::read_to_string(&neoforge_path)
@@ -82,17 +97,20 @@ pub fn build_launch_command(
     let vanilla: serde_json::Value = serde_json::from_str(&vanilla_str)?;
 
     // Базовые пути для игры
+    // Base paths for the game
     let library_dir = game_dir.join("libraries");
     let natives_dir = game_dir.join("versions").join("1.21.1").join("natives");
     let assets_root = game_dir.join("assets");
     
     // Получаем версию ассетов из ванильного манифеста (обычно "17" для 1.21.x)
+    // Get the assets version from the vanilla manifest (usually "17" for 1.21.x)
     let assets_index_name = vanilla["assetIndex"]["id"]
         .as_str()
         .unwrap_or("17")
         .to_string();
         
     // Разделитель classpath отличается на Windows (;) и Unix (:)
+    // The classpath separator differs between Windows (;) and Unix (:)
     let cp_sep = if cfg!(target_os = "windows") {
         ";"
     } else {
@@ -100,6 +118,7 @@ pub fn build_launch_command(
     };
     
     // Дефолтный (пиратский) UUID, если авторизация через сервер выключена
+    // Default (cracked) UUID if server authorization is disabled
     let auth_uuid = uuid
         .unwrap_or("00000000-0000-0000-0000-000000000000")
         .to_string();
@@ -110,27 +129,33 @@ pub fn build_launch_command(
     }
 
     // Собираем Classpath из обоих манифестов
+    // Build Classpath from both manifests
     // В classpath_entries кладем пути к .jar файлам всех нужных библиотек
+    // Add paths to .jar files of all required libraries into classpath_entries
     let mut classpath_entries: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new(); // Для дедупликации
     
     // Сначала добавляем главный JAR-файл игры
+    // First, add the main game JAR file
     seen.insert(client_jar.to_string_lossy().to_string());
     classpath_entries.push(client_jar.clone());
 
     // Проходимся сначала по библиотекам NeoForge, затем по Vanilla
+    // Iterate first over NeoForge libraries, then Vanilla
     for libs_json in [&neoforge["libraries"], &vanilla["libraries"]] {
         let Some(libs) = libs_json.as_array() else {
             continue;
         };
         for lib in libs {
             // Проверяем правила (rules) — например, библиотека нужна только под macOS
+            // Check rules — e.g., a library might only be needed on macOS
             if let Some(rules) = lib.get("rules") {
                 if !should_include(rules, os, &HashMap::new())? {
                     continue;
                 }
             }
             // Формируем путь и добавляем в список, если файл реально существует на диске
+            // Construct the path and add it to the list if the file actually exists on disk
             if let Some(path) = lib
                 .get("downloads")
                 .and_then(|d| d.get("artifact"))
@@ -149,10 +174,13 @@ pub fn build_launch_command(
     }
 
     // Распаковываем нативные библиотеки (DLL, SO) из JAR-архивов в отдельную папку
+    // Extract native libraries (DLL, SO) from JAR archives into a separate folder
     prepare_natives(&vanilla, &neoforge, &library_dir, &natives_dir, os)?;
 
     // Поиск аргумента module-path (-p) в манифесте NeoForge. 
+    // Search for the module-path argument (-p) in the NeoForge manifest.
     // Начиная с 1.17, Forge/NeoForge загружает игру через Java Modules (Jigsaw)
+    // Starting with 1.17, Forge/NeoForge loads the game via Java Modules (Jigsaw)
     let mut neoforge_module_path = None;
     if let Some(arr) = neoforge["arguments"]["jvm"].as_array() {
         let mut i = 0;
@@ -175,6 +203,7 @@ pub fn build_launch_command(
         .ok_or_else(|| anyhow!("Could not find -p argument in NeoForge manifest"))?;
 
     // Склеиваем список путей classpath в одну строку (через ';' или ':')
+    // Concatenate the list of classpath paths into a single string (using ';' or ':')
     let classpath_str = classpath_entries
         .iter()
         .map(|p| p.to_string_lossy().to_string())
@@ -182,6 +211,7 @@ pub fn build_launch_command(
         .join(cp_sep);
 
     // Словарь переменных (подстановок) для замены ${переменная} в JSON-строках Mojang
+    // Dictionary of variables (substitutions) to replace ${variable} in Mojang JSON strings
     let mut subs = HashMap::new();
     subs.insert("library_directory".to_string(), path_to_string(&library_dir));
     subs.insert("classpath_separator".to_string(), cp_sep.to_string());
@@ -206,6 +236,7 @@ pub fn build_launch_command(
     subs.insert("resolution_height".to_string(), height.to_string());
 
     // Функция-замыкание, которая заменяет все ${key} в строке на значения из словаря `subs`
+    // Closure function that replaces all ${key} in a string with values from the `subs` dictionary
     let substitute = |s: &str| -> String {
         let mut res = s.to_string();
         for (k, v) in &subs {
@@ -215,6 +246,7 @@ pub fn build_launch_command(
     };
 
     // Базовые аргументы JVM для оптимизации (Сборщик мусора ZGC)
+    // Base JVM arguments for optimization (ZGC Garbage Collector)
     let mut jvm_args: Vec<String> = vec![
         format!("-Xmx{}M", ram_mb),         // Максимум ОЗУ
         "-Xms512M".into(),                  // Минимум ОЗУ
@@ -241,16 +273,18 @@ pub fn build_launch_command(
     ];
 
     // Добавляем Module Path аргументы для NeoForge
+    // Add Module Path arguments for NeoForge
     jvm_args.push("-p".into());
     jvm_args.push(substitute(&neoforge_module_path));
 
     // Добавляем оставшиеся JVM аргументы из манифеста NeoForge (исключая уже добавленный -p)
+    // Add the remaining JVM arguments from the NeoForge manifest (excluding the already added -p)
     if let Some(arr) = neoforge["arguments"]["jvm"].as_array() {
         let mut i = 0;
         while i < arr.len() {
             if let Some(s) = arr[i].as_str() {
                 if s == "-p" || s == "--module-path" {
-                    i += 2; // Пропускаем сам ключ и его значение
+                    i += 2; // Пропускаем сам ключ и его значение / Skip the key and its value
                     continue;
                 }
                 jvm_args.push(substitute(s));
@@ -260,15 +294,18 @@ pub fn build_launch_command(
     }
 
     // Добавляем JVM аргументы из ванильного манифеста, применяя правила
+    // Add JVM arguments from the vanilla manifest, applying rules
     if let Some(arr) = vanilla["arguments"]["jvm"].as_array() {
         for arg in arr {
             match arg {
                 serde_json::Value::String(s) => {
                     // Просто строка - добавляем
+                    // Just a string - add it
                     jvm_args.push(substitute(s));
                 }
                 serde_json::Value::Object(obj) => {
                     // Объект с правилами включения (например, специфичные флаги macOS)
+                    // Object with inclusion rules (e.g., macOS-specific flags)
                     if let (Some(rules), Some(value)) = (obj.get("rules"), obj.get("value")) {
                         if should_include(rules, os, &HashMap::new())? {
                             match value {
@@ -293,6 +330,7 @@ pub fn build_launch_command(
     }
 
     // Подключение XML-конфига для логирования log4j2 (если есть в манифесте)
+    // Include the XML config for log4j2 logging (if present in the manifest)
     if let Some(logging) = vanilla.get("logging") {
         if let Some(client) = logging.get("client") {
             if let Some(arg) = client.get("argument").and_then(|a| a.as_str()) {
@@ -309,9 +347,11 @@ pub fn build_launch_command(
     }
 
     // Собираем аргументы для самой игры (Game Arguments)
+    // Collect arguments for the game itself (Game Arguments)
     let mut game_args: Vec<String> = Vec::new();
 
     // Сначала NeoForge (например --launchTarget, --fml.neoforgeVersion)
+    // First NeoForge (e.g., --launchTarget, --fml.neoforgeVersion)
     if let Some(arr) = neoforge["arguments"]["game"].as_array() {
         for arg in arr {
             if let Some(s) = arg.as_str() {
@@ -321,6 +361,7 @@ pub fn build_launch_command(
     }
 
     // Затем Vanilla (например --username, --version)
+    // Then Vanilla (e.g., --username, --version)
     if let Some(arr) = vanilla["arguments"]["game"].as_array() {
         for arg in arr {
             match arg {
@@ -350,18 +391,22 @@ pub fn build_launch_command(
     }
 
     // Получаем класс входа (Main Class). Для NeoForge это BootstrapLauncher
+    // Get the entry class (Main Class). For NeoForge this is BootstrapLauncher
     let main_class = neoforge["mainClass"]
         .as_str()
         .unwrap_or("cpw.mods.bootstraplauncher.BootstrapLauncher")
         .to_string();
 
     // Применяем флаг полного экрана, если запрошено пользователем
+    // Apply the fullscreen flag if requested by the user
     if fullscreen {
         game_args.push("--fullscreen".into());
     }
 
     // Сборка финального списка аргументов для std::process::Command
+    // Build the final list of arguments for std::process::Command
     // Формат: java [JVM_ARGS] MainClass [GAME_ARGS]
+    // Format: java [JVM_ARGS] MainClass [GAME_ARGS]
     let mut command = vec![java_path.to_string()];
     command.extend(jvm_args);
     command.push(main_class);
@@ -373,7 +418,9 @@ pub fn build_launch_command(
 // ─── Распаковка Нативов (Natives) ───────────────────────────────────────────
 
 /// Подготавливает папку natives, удаляя старую и распаковывая .dll/.so/.dylib
+/// Prepares the natives folder by removing the old one and extracting .dll/.so/.dylib
 /// файлы из JAR-архивов нужных библиотек для текущей ОС (LWJGL и т.д.).
+/// files from JAR archives of required libraries for the current OS (LWJGL, etc.).
 fn prepare_natives(
     vanilla: &serde_json::Value,
     neoforge: &serde_json::Value,
@@ -382,6 +429,7 @@ fn prepare_natives(
     os: Os,
 ) -> Result<()> {
     // Очищаем папку natives перед каждым запуском
+    // Clear the natives folder before each launch
     if natives_dir.exists() {
         std::fs::remove_dir_all(natives_dir)?;
     }
@@ -394,9 +442,13 @@ fn prepare_natives(
     };
 
     // Шаг 1: собираем разрешённые версии нативов из манифестов.
+    // Step 1: collect allowed native versions from the manifests.
     // Это важно, чтобы случайно не распаковать устаревшие версии библиотек,
+    // This is important to avoid accidentally extracting outdated versions of libraries
     // лежащие в кеше libraries.
+    // sitting in the libraries cache.
     // Пример словаря: "org.lwjgl:lwjgl" → "3.3.3"
+    // Dictionary example: "org.lwjgl:lwjgl" → "3.3.3"
     let mut allowed_versions: HashMap<String, String> = HashMap::new();
 
     for manifest in [vanilla, neoforge] {
@@ -405,6 +457,7 @@ fn prepare_natives(
         };
         for lib in libs {
             // Проверка: нужно ли использовать либу на этой ОС
+            // Check: should the library be used on this OS
             if let Some(rules) = lib.get("rules") {
                 if !should_include(rules, os, &HashMap::new()).unwrap_or(false) {
                     continue;
@@ -412,9 +465,11 @@ fn prepare_natives(
             }
             if let Some(name) = lib["name"].as_str() {
                 // name имеет формат: "group:artifact:version"
+                // name is in the format: "group:artifact:version"
                 let parts: Vec<&str> = name.splitn(3, ':').collect();
                 if parts.len() >= 3 {
                     // Запоминаем разрешенную версию по ключу "group:artifact"
+                    // Remember the allowed version by the "group:artifact" key
                     let version = parts[2].split(':').next().unwrap_or(parts[2]).to_string();
                     let key = format!("{}:{}", parts[0], parts[1]);
                     allowed_versions.insert(key, version);
@@ -424,6 +479,7 @@ fn prepare_natives(
     }
 
     // Шаг 2: сканируем все подпапки libraries/ и извлекаем нативы из JAR нужной версии
+    // Step 2: scan all subfolders in libraries/ and extract natives from the JAR of the required version
     scan_and_extract_all_natives(
         library_dir,
         natives_dir,
@@ -442,6 +498,7 @@ fn prepare_natives(
 }
 
 /// Рекурсивно проходит по папке libraries/ и ищет JAR файлы, содержащие "natives-{os}".
+/// Recursively iterates through the libraries/ folder and looks for JAR files containing "natives-{os}".
 fn scan_and_extract_all_natives(
     root: &Path,
     natives_dir: &Path,
@@ -456,9 +513,11 @@ fn scan_and_extract_all_natives(
             } else if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("jar") {
                 let file_name = path.file_name().unwrap_or_default().to_string_lossy();
                 // Если имя JAR'ника указывает, что он содержит нативы для нашей ОС
+                // If the JAR's name indicates that it contains natives for our OS
                 if file_name.contains(os_tag) {
                     let mut allowed = false;
                     // Проверяем, является ли версия в имени файла разрешенной
+                    // Check if the version in the filename is allowed
                     for version in allowed_versions.values() {
                         if file_name.contains(version) {
                             allowed = true;
@@ -480,6 +539,7 @@ fn scan_and_extract_all_natives(
 }
 
 /// Распаковывает .dll, .so и .dylib файлы из ZIP (JAR) архива в папку natives.
+/// Extracts .dll, .so, and .dylib files from a ZIP (JAR) archive to the natives folder.
 fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> Result<usize> {
     let file = File::open(jar_path)?;
     let mut archive = zip::ZipArchive::new(file)?;
@@ -496,6 +556,7 @@ fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> Result<usize> {
 
         let name = entry.name().replace('\\', "/");
         // Распаковываем только бинарные динамические библиотеки
+        // Extract only binary dynamic libraries
         if !name.ends_with(".so") && !name.ends_with(".dll") && !name.ends_with(".dylib") {
             continue;
         }
@@ -511,6 +572,7 @@ fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> Result<usize> {
         count += 1;
 
         // Даем права на исполнение библиотекам на Unix системах
+        // Grant execution permissions to libraries on Unix systems
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -524,7 +586,9 @@ fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> Result<usize> {
 // ─── Вспомогательные функции (Helpers) ───────────────────────────────────────
 
 /// Проверяет правила Mojang (rules). Возвращает true, если элемент должен быть 
+/// Checks Mojang rules. Returns true if the element should be
 /// включён для текущей ОС.
+/// included for the current OS.
 fn should_include(
     rules: &serde_json::Value,
     os: Os,

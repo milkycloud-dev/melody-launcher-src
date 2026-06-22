@@ -28,9 +28,12 @@ use tauri::{AppHandle, Manager};
 // UserConfig — пользовательские настройки / User-editable settings
 // =============================================================================
 // Сохраняется в config.json в директории конфигурации приложения.
+// Saved to config.json in the application's configuration directory.
 // Эти настройки пользователь может свободно менять через интерфейс лаунчера.
+// The user can freely change these settings through the launcher interface.
 
 /// Структура пользовательской конфигурации (настройки игры)
+/// User configuration structure (game settings)
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct UserConfig {
     /// Игровой никнейм (3-16 символов, a-z, 0-9, _)
@@ -38,25 +41,34 @@ pub struct UserConfig {
     pub username: String,
 
     /// Объём выделяемой оперативной памяти в MB (5120-12288)
+    /// Allocated RAM size in MB (5120-12288)
     /// Эта память будет передана Java машине через аргумент -Xmx
+    /// This memory will be passed to the Java machine via the -Xmx argument
     pub memory_mb: u32,
 
     /// Ширина окна игры при запуске (800-1920)
+    /// Game window width on launch (800-1920)
     pub width: u32,
 
     /// Высота окна игры при запуске (600-1080)
+    /// Game window height on launch (600-1080)
     pub height: u32,
 
     /// Пользовательская директория игры (None = ~/.NoteBuns)
+    /// User's custom game directory (None = ~/.NoteBuns)
     /// Позволяет пользователю выбрать другой диск для установки игры
+    /// Allows the user to select a different drive for game installation
     pub game_dir: Option<String>,
 
     /// Полноэкранный режим (передает игре аргумент --fullscreen)
+    /// Fullscreen mode (passes the --fullscreen argument to the game)
     #[serde(default)]
     pub fullscreen: bool,
 }
 
 /// Значения по умолчанию для новых игроков, у которых еще нет config.json
+/// Default values for new players who don't have a config.json yet
+impl Default for UserConfig {
     fn default() -> Self {
         Self {
             username: "".to_string(),
@@ -122,48 +134,62 @@ impl UserConfig {
 
 // =============================================================================
 // RemoteConfig — серверные настройки (read-only для пользователя)
+// RemoteConfig — server settings (read-only for the user)
 // =============================================================================
 // Сохраняется в remote_settings.json. Пользователь НЕ МОЖЕТ их менять через UI или код.
+// Saved to remote_settings.json. The user CANNOT change them via UI or code.
 // Они нужны для динамического обновления ссылок, баннеров и логотипов без обновления лаунчера.
+// They are needed for dynamic updates of links, banners, and logos without a launcher update.
 // Загружаются только через функцию fetch_remote_settings() из удалённого URL.
+// Loaded only via the fetch_remote_settings() function from a remote URL.
 
 /// Структура серверной (глобальной) конфигурации
+/// Server (global) configuration structure
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct RemoteConfig {
     /// Ссылка на Telegram канал (открывается по кнопке в лаунчере)
+    /// Link to the Telegram channel (opened via a button in the launcher)
     #[serde(default = "default_link_telegram")]
     pub link_telegram: String,
 
     /// Ссылка на Discord сервер проекта
+    /// Link to the project's Discord server
     #[serde(default = "default_link_discord")]
     pub link_discord: String,
 
     /// Ссылка на магазин (донат-услуги)
+    /// Link to the shop (donation services)
     #[serde(default = "default_link_shop")]
     pub link_shop: String,
 
     /// Ссылка на новости или группу
+    /// Link to news or the group page
     #[serde(default = "default_link_news")]
     pub link_news: String,
 
     /// Включает или отключает блок с новостями в интерфейсе лаунчера
+    /// Enables or disables the news block in the launcher interface
     #[serde(default = "default_true")]
     pub enable_news: bool,
 
     /// Прямая ссылка на картинку для фона лаунчера (.jpg / .png)
+    /// Direct link to the launcher background image (.jpg / .png)
     #[serde(default)]
     pub launcher_bg: String,
 
     /// Прямая ссылка на логотип проекта (.png)
+    /// Direct link to the project logo (.png)
     #[serde(default)]
     pub launcher_logo: String,
 
     /// Дополнительные глобальные аргументы JVM, которые будут добавлены ко всем клиентам
+    /// Additional global JVM arguments that will be added to all clients
     #[serde(default)]
     pub java_args: String,
 }
 
 /// Функции для предоставления значений по умолчанию (для serde deserialization)
+/// Functions providing default values (for serde deserialization)
 fn default_link_telegram() -> String { "https://t.me/inflexus".to_string() }
 fn default_link_discord() -> String { "https://discord.gg/wH4Dz62fFD".to_string() }
 fn default_link_shop() -> String { "https://notebuns.easydonate.ru/".to_string() }
@@ -210,9 +236,12 @@ fn get_remote_config_path(app: &AppHandle) -> Result<PathBuf, String> {
 // Tauri-команды / Tauri commands
 // =============================================================================
 // Эти функции могут быть вызваны прямо из JavaScript (frontend'а) через invoke()
+// These functions can be called directly from JavaScript (frontend) via invoke()
 
 /// Запрашивает текущие пользовательские настройки (config.json)
+/// Requests the current user settings (config.json)
 /// Применяет нормализацию, чтобы исправить повреждённые значения
+/// Applies normalization to fix any corrupted values
 #[tauri::command]
 pub fn get_config(app: AppHandle) -> UserConfig {
     let mut config = match get_user_config_path(&app) {
@@ -223,15 +252,17 @@ pub fn get_config(app: AppHandle) -> UserConfig {
         _ => UserConfig::default(),
     };
 
-    config.normalize(); // Фильтруем некорректные данные (память, плохие символы)
+    config.normalize(); // Фильтруем некорректные данные (память, плохие символы) / Filter invalid data
     config
 }
 
 /// Сохраняет пользовательские настройки (config.json)
+/// Saves user settings (config.json)
 /// Гарантированно НЕ затрагивает серверные настройки `RemoteConfig`
+/// Guaranteed NOT to affect server settings `RemoteConfig`
 #[tauri::command]
 pub fn save_config(app: AppHandle, mut config: UserConfig) -> Result<(), String> {
-    config.normalize(); // Обязательная нормализация перед сохранением на диск
+    config.normalize(); // Обязательная нормализация перед сохранением на диск / Mandatory normalization before saving
     let path = get_user_config_path(&app)?;
     let json_data = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
     fs::write(path, json_data).map_err(|e| e.to_string())?;
@@ -239,7 +270,9 @@ pub fn save_config(app: AppHandle, mut config: UserConfig) -> Result<(), String>
 }
 
 /// Запрашивает локально кэшированные серверные настройки (remote_settings.json)
+/// Requests locally cached server settings (remote_settings.json)
 /// У пользователя нет команды `save_remote_config`, что защищает файл от подмены из JS
+/// There is no `save_remote_config` command for the user, protecting the file from tampering via JS
 #[tauri::command]
 pub fn get_remote_config(app: AppHandle) -> RemoteConfig {
     match get_remote_config_path(&app) {
@@ -247,11 +280,12 @@ pub fn get_remote_config(app: AppHandle) -> RemoteConfig {
             .ok()
             .and_then(|data| serde_json::from_str::<RemoteConfig>(&data).ok())
             .unwrap_or_default(),
-        _ => RemoteConfig::default(), // Если файла нет, возвращаем дефолтные ссылки
+        _ => RemoteConfig::default(), // Если файла нет, возвращаем дефолтные ссылки / If no file, return defaults
     }
 }
 
 /// Адреса для получения серверных настроек (основной - GitHub, резервный - сервер Inflexus)
+/// URLs for fetching server settings (primary - GitHub, fallback - Inflexus server)
 const REMOTE_SETTINGS_PRIMARY: &str =
     "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/settings.json";
 const REMOTE_SETTINGS_FALLBACK: &str =
@@ -277,19 +311,19 @@ pub async fn fetch_remote_settings(app: AppHandle) -> Result<RemoteConfig, Strin
         if resp.status().is_success() {
             if let Ok(config) = resp.json::<RemoteConfig>().await {
                 remote = Some(config);
-                tracing::info!("Remote settings загружены с GitHub");
+                tracing::info!("Remote settings загружены с GitHub / Remote settings loaded from GitHub");
             }
         }
     }
 
     // Попытка 2: Сервер (резервный) / Attempt 2: Server (fallback)
     if remote.is_none() {
-        tracing::warn!("GitHub недоступен для settings, пробуем сервер...");
+        tracing::warn!("GitHub недоступен для settings, пробуем сервер... / GitHub unavailable for settings, trying server...");
         if let Ok(resp) = client.get(REMOTE_SETTINGS_FALLBACK).send().await {
             if resp.status().is_success() {
                 if let Ok(config) = resp.json::<RemoteConfig>().await {
                     remote = Some(config);
-                    tracing::info!("Remote settings загружены с резервного сервера");
+                    tracing::info!("Remote settings загружены с резервного сервера / Remote settings loaded from fallback server");
                 }
             }
         }
