@@ -194,6 +194,7 @@ fn default_link_telegram() -> String { "https://t.me/inflexus".to_string() }
 fn default_link_discord() -> String { "https://discord.gg/wH4Dz62fFD".to_string() }
 fn default_link_shop() -> String { "https://notebuns.easydonate.ru/".to_string() }
 fn default_link_news() -> String { "https://t.me/inflexus".to_string() }
+fn default_true() -> bool { true }
 
 impl Default for RemoteConfig {
     fn default() -> Self {

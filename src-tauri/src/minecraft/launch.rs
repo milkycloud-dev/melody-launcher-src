@@ -44,7 +44,7 @@ pub fn build_launch_command(
     width: u32,
     height: u32,
     fullscreen: bool,
-    java_args: &str,
+    _java_args: &str,
 ) -> Result<Vec<String>> {
     // Определяем текущую ОС для применения правильных правил (rules) из JSON-манифеста
     // Determine the current OS to apply the correct rules from the JSON manifest
