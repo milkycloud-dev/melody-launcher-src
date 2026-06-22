@@ -1,25 +1,27 @@
+// Настройки компилятора TypeScript для React-клиента
+// TypeScript compiler settings for React client
 {
   "compilerOptions": {
-    "target": "ES2020",
+    "target": "ES2020", // Версия ECMAScript / ECMAScript version
     "useDefineForClassFields": true,
-    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "lib": ["ES2020", "DOM", "DOM.Iterable"], // Библиотеки / Libraries
     "module": "ESNext",
-    "skipLibCheck": true,
+    "skipLibCheck": true, // Ускоряет сборку / Speeds up build
 
-    /* Bundler mode */
+    /* Bundler mode (Режим сборщика Vite) */
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
-    "resolveJsonModule": true,
+    "resolveJsonModule": true, // Импорт .json файлов / Importing .json files
     "isolatedModules": true,
-    "noEmit": true,
+    "noEmit": true, // Компилятор не создает файлы, это делает Vite / Compiler doesn't emit files, Vite does it
     "jsx": "react-jsx",
 
-    /* Linting */
+    /* Linting (Строгие проверки кода / Strict code checks) */
     "strict": true,
-    "noUnusedLocals": true,
+    "noUnusedLocals": true, // Запрет неиспользуемых переменных / Ban unused variables
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"],
-  "references": [{ "path": "./tsconfig.node.json" }]
+  "include": ["src"], // Исходный код для компиляции / Source code to compile
+  "references": [{ "path": "./tsconfig.node.json" }] // Ссылка на конфиг Node (Vite) / Link to Node config (Vite)
 }

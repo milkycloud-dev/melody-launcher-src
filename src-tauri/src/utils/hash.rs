@@ -28,6 +28,11 @@ use tokio::io::AsyncReadExt;
 /// - Префикс "b3:" → Используется быстрый BLAKE3 (64 hex после префикса)
 /// - Строка из 40 символов → Используется SHA-1
 /// - Строка из 64 символов → Используется SHA-256
+///
+/// Verifies a file hash by path. Algorithm is auto-detected:
+/// - Prefix "b3:" → Uses ultrafast BLAKE3 (64 hex chars after prefix)
+/// - 40 chars string → Uses SHA-1
+/// - 64 chars string → Uses SHA-256
 pub async fn verify_hash(path: &str, expected_hash: &str) -> std::io::Result<bool> {
     let path = Path::new(path);
     // Если файла нет, хэш точно не совпадает
@@ -79,6 +84,8 @@ pub async fn verify_hash(path: &str, expected_hash: &str) -> std::io::Result<boo
 
 /// Проверяет BLAKE3 хэш файла (ожидает строку без префикса "b3:").
 /// Оптимизирован для проверки больших файлов модов.
+/// Verifies BLAKE3 hash of a file (expects string without "b3:" prefix).
+/// Optimized for checking large mod files.
 async fn verify_blake3(path: &Path, expected_hex: &str) -> std::io::Result<bool> {
     let expected_lower = expected_hex.trim().to_lowercase();
     let mut file = File::open(path).await?;
@@ -97,6 +104,8 @@ async fn verify_blake3(path: &Path, expected_hex: &str) -> std::io::Result<bool>
 
 /// Вычисляет BLAKE3 хэш файла и возвращает строку с префиксом "b3:".
 /// (Используется для генерации manifest-файлов и скриптов администрирования)
+/// Computes the BLAKE3 hash of a file and returns a string with "b3:" prefix.
+/// (Used for generating manifest files and admin scripts)
 #[allow(dead_code)]
 pub async fn compute_blake3(path: &str) -> std::io::Result<String> {
     let path = Path::new(path);

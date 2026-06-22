@@ -1,11 +1,17 @@
+/* Подключение Tailwind CSS директив / Tailwind CSS directives import */
 @import "tailwindcss";
 
+/* Глобальные стили для body / Global body styles */
 body {
   font-family: "Inter", sans-serif;
   color: white;
 }
 
+/* Определение кастомных тем и анимаций для Tailwind */
+/* Custom theme and animations definitions for Tailwind */
 @theme {
+  /* Анимация переливания (shimmer) для прогресс-баров и кнопок */
+  /* Shimmer animation for progress bars and buttons */
   --animate-shimmer: shimmer 1.5s infinite linear;
   @keyframes shimmer {
     0% { transform: translateX(-100%) skewX(-12deg); }
