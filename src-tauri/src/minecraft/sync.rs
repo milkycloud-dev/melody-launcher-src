@@ -495,6 +495,46 @@ async fn process_file(
 
     Ok(())
 }
+// =============================================================================
+// Очистка старых/лишних файлов / Cleanup old/extra files
+// =============================================================================
+
+/// Удалить файлы из папки `mods`, которых нет в `index.json`.
+/// Delete files from `mods` folder that are not present in `index.json`.
+async fn cleanup_obsolete_mods(game_dir: &Path, manifest: &IndexManifest, progress: Arc<DownloadProgress>) {
+    let mods_dir = game_dir.join("mods");
+    if !mods_dir.exists() {
+        return;
+    }
+
+    // Собираем все пути ожидаемых модов из манифеста
+    // Collect all expected mod paths from the manifest
+    let mut expected_mods = std::collections::HashSet::new();
+    for rel_path in manifest.files.keys() {
+        if rel_path.starts_with("mods/") {
+            expected_mods.insert(game_dir.join(normalize_path(rel_path)));
+        }
+    }
+
+    // Сканируем папку mods/ и удаляем всё, чего нет в expected_mods
+    // Scan mods/ folder and delete everything not in expected_mods
+    let mut stack = vec![mods_dir];
+    while let Some(dir) = stack.pop() {
+        if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let p = entry.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.is_file() && p.extension().map_or(false, |ext| ext == "jar") {
+                    if !expected_mods.contains(&p) {
+                        progress.emit_status(&format!("Удаление старого мода: {}", p.file_name().unwrap_or_default().to_string_lossy()));
+                        let _ = tokio::fs::remove_file(&p).await;
+                    }
+                }
+            }
+        }
+    }
+}
 
 // =============================================================================
 // Главная функция синхронизации / Main Synchronization Function
@@ -579,6 +619,11 @@ pub async fn sync_and_download_game(
     for result in join_all(file_tasks).await {
         result?;
     }
+
+    // Фаза 3: Очистка старых/лишних модов
+    // Phase 3: Cleanup old/obsolete mods
+    progress.emit_status("Очистка старых модов...");
+    cleanup_obsolete_mods(game_dir, manifest, progress.clone()).await;
 
     Ok(())
 }
