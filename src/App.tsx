@@ -17,7 +17,6 @@ import "./App.css";
 import Header from "./components/header/Header";
 import Sidebar from "./components/sidebar/Sidebar";
 import Slider from "./components/slider/Slider";
-import Slider from "./components/slider/Slider";
 
 // Тип серверных настроек (read-only, загружается из Rust)
 // Remote settings type (read-only, loaded from Rust)
