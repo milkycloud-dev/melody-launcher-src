@@ -410,7 +410,7 @@ const Sidebar = () => {
         </button>
         <div className="text-center mt-2">
           <span className="text-[10px] text-gray-600 font-medium select-none tracking-widest">
-            v1.2.4
+            v2.0.0
           </span>
         </div>
       </div>
