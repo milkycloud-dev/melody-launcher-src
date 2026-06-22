@@ -1,0 +1,10 @@
+{
+  "link_telegram": "https://t.me/inflexus",
+  "link_discord": "https://discord.gg/wH4Dz62fFD",
+  "link_shop": "https://notebuns.easydonate.ru/",
+  "link_news": "https://t.me/inflexus",
+  "enable_news": true,
+  "launcher_bg": "https://download.inflexus.world/assets/launcher_bg.jpg",
+  "launcher_logo": "https://download.inflexus.world/assets/bun.png",
+  "java_args": "-Xmx{RAM}m -Xms256m -Dfile.encoding=UTF-8"
+}

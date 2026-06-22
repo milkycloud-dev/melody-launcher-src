@@ -1,3 +1,17 @@
+// =============================================================================
+// Главный модуль лаунчера NoteBuns / NoteBuns Launcher Main Module
+// =============================================================================
+//
+// Точка входа приложения. Управляет:
+// Application entry point. Manages:
+//   - Регистрацией Tauri-команд / Tauri command registration
+//   - Окном приложения (показ/скрытие) / Application window (show/hide)
+//   - Пайплайном запуска игры / Game launch pipeline
+//   - Обновлением лаунчера / Launcher self-update
+//   - Фоновым мониторингом целостности модов / Background mod integrity monitoring
+//   - Логированием / Logging
+// =============================================================================
+
 #![windows_subsystem = "windows"]
 
 mod error;
@@ -6,6 +20,7 @@ mod launcher;
 mod minecraft;
 mod utils;
 mod twitch;
+
 use crate::error::{set_global_error, GLOBAL_ERROR};
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -13,24 +28,36 @@ use tauri::{
 };
 
 #[cfg(target_os = "windows")]
-use std::ffi::OsString;
-#[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
+// =============================================================================
+// Структуры событий / Event Structures
+// =============================================================================
+
+/// Событие статуса запуска, транслируемое во фронтенд.
+/// Launch status event, broadcast to the frontend.
 #[derive(Serialize, Clone)]
 pub struct LaunchEvent {
+    /// Текстовый статус для отображения / Status text for display
     pub status: String,
+    /// Прогресс в процентах (0-100) / Progress percentage (0-100)
     pub progress: u8,
+    /// Скорость загрузки в MB/s / Download speed in MB/s
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed_mb_s: Option<f64>,
+    /// Оставшееся время в секундах / Remaining time in seconds
     #[serde(skip_serializing_if = "Option::is_none")]
     pub eta_seconds: Option<u64>,
+    /// Скачано MB / Downloaded MB
     #[serde(skip_serializing_if = "Option::is_none")]
     pub downloaded_mb: Option<f64>,
+    /// Всего MB / Total MB
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_mb: Option<f64>,
 }
 
+/// Структура новостной записи.
+/// News item structure.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct NewsItem {
     pub title: String,
@@ -38,6 +65,10 @@ pub struct NewsItem {
     pub image: String,
     pub link: String,
 }
+
+// =============================================================================
+// Глобальная ошибка / Global Error
+// =============================================================================
 
 fn get_last_error_value() -> String {
     GLOBAL_ERROR.read().unwrap().clone().unwrap_or_default()
@@ -49,6 +80,12 @@ fn set_client_error(message: impl Into<String>) -> String {
     message
 }
 
+// =============================================================================
+// Эмиттеры событий / Event Emitters
+// =============================================================================
+
+/// Отправить простое событие статуса (без данных о скорости).
+/// Emit a simple status event (without speed data).
 pub fn emit_launch(app: &AppHandle, status: impl Into<String>, progress: u8) {
     let _ = app.emit(
         "launch-status",
@@ -63,6 +100,8 @@ pub fn emit_launch(app: &AppHandle, status: impl Into<String>, progress: u8) {
     );
 }
 
+/// Отправить расширенное событие статуса (с данными о скорости, ETA, объёме).
+/// Emit an extended status event (with speed, ETA, volume data).
 pub fn emit_launch_ext(app: &AppHandle, status: impl Into<String>, progress: u8, speed: f64, eta: u64, dl: f64, total: f64) {
     let _ = app.emit(
         "launch-status",
@@ -77,6 +116,12 @@ pub fn emit_launch_ext(app: &AppHandle, status: impl Into<String>, progress: u8,
     );
 }
 
+// =============================================================================
+// Управление окном / Window Management
+// =============================================================================
+
+/// Показать главное окно лаунчера.
+/// Show the main launcher window.
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -85,19 +130,27 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// Скрыть главное окно лаунчера.
+/// Hide the main launcher window.
 fn hide_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
 }
 
+// =============================================================================
+// Tauri-команды / Tauri Commands
+// =============================================================================
+
+/// Получить последнюю ошибку (для отображения в UI).
+/// Get the last error (for UI display).
 #[tauri::command]
 fn get_last_error() -> String {
     get_last_error_value()
 }
 
-/// Проверяет наличие обновления лаунчера, сравнивая локальную версию с удаленным `manifest.json`.
-/// Checks for a launcher update by comparing the local version with the remote `manifest.json`.
+/// Проверить наличие обновления лаунчера через GitHub API.
+/// Check for a launcher update via GitHub API.
 #[tauri::command]
 async fn check_launcher_update(app: AppHandle) -> Result<Option<String>, String> {
     let release = utils::fetchmanifest::fetch_github_release().await;
@@ -116,19 +169,22 @@ async fn check_launcher_update(app: AppHandle) -> Result<Option<String>, String>
     }
 }
 
-/// Загружает и устанавливает обновление лаунчера (Windows/Linux), после чего перезапускает его.
-/// Downloads and installs the launcher update (Windows/Linux), then restarts the application.
+/// Скачать и установить обновление лаунчера (Windows/Linux).
+/// Download and install a launcher update (Windows/Linux).
+/// После установки лаунчер перезапускается через временный скрипт.
+/// After installation, the launcher restarts via a temporary script.
 async fn perform_launcher_update(
-    app: &AppHandle,    release: &utils::fetchmanifest::GithubRelease,
+    app: &AppHandle, release: &utils::fetchmanifest::GithubRelease,
 ) -> Result<(), String> {
-    let expected_sha: Option<String> = None; 
-    
-    // Find the right asset (.exe or .AppImage/tar.gz)
+    let expected_sha: Option<String> = None;
+
+    // Определяем суффикс файла для текущей ОС
+    // Determine file suffix for the current OS
     #[cfg(target_os = "windows")]
     let suffix = ".exe";
     #[cfg(target_os = "linux")]
-    let suffix = "AppImage"; // Adjust if necessary
-    
+    let suffix = "AppImage";
+
     let update_url = release.assets.iter()
         .find(|a| a.name.ends_with(suffix))
         .map(|a| a.browser_download_url.clone())
@@ -166,6 +222,8 @@ async fn perform_launcher_update(
         .await
         .map_err(|e| format!("Ошибка сохранения обновления: {}", e))?;
 
+    // Проверка SHA-256 обновления (если доступна)
+    // Verify SHA-256 of the update (if available)
     if let Some(sha) = expected_sha {
         if !sha.is_empty() {
             emit_launch(app, "Проверка обновления...", 12);
@@ -182,6 +240,10 @@ async fn perform_launcher_update(
 
     emit_launch(app, "Применение обновления...", 14);
 
+    // Создаём скрипт для замены исполняемого файла после закрытия лаунчера.
+    // Create a script to replace the executable after the launcher closes.
+    // Это необходимо, т.к. запущенный .exe нельзя перезаписать на Windows.
+    // This is needed because a running .exe can't be overwritten on Windows.
     #[cfg(target_os = "windows")]
     {
         let upd = update_path.to_string_lossy().to_string();
@@ -223,16 +285,18 @@ async fn perform_launcher_update(
     Ok(())
 }
 
+/// Tauri-команда для запуска обновления лаунчера.
+/// Tauri command to trigger a launcher update.
 #[tauri::command]
 async fn do_launcher_update(app: AppHandle) -> Result<(), String> {
     let release = utils::fetchmanifest::fetch_github_release().await
         .ok_or_else(|| "Не удалось получить информацию о релизе с GitHub".to_string())?;
-    
+
     perform_launcher_update(&app, &release).await
 }
 
-
-
+/// Вставить или заменить JVM-свойство (-D) в массив аргументов.
+/// Insert or replace a JVM property (-D) in the argument array.
 fn insert_or_replace_jvm_property(command: &mut Vec<String>, key: &str, value: &str) {
     let prefix = format!("-D{}=", key);
     command.retain(|arg| !arg.starts_with(&prefix));
@@ -250,12 +314,17 @@ fn insert_or_replace_jvm_property(command: &mut Vec<String>, key: &str, value: &
     }
 }
 
-/// Главная функция запуска игры. 
-/// Выполняет синхронизацию файлов, скачивает Java, генерирует аргументы JVM и запускает Minecraft.
-/// The main game launch function. 
-/// Performs file synchronization, downloads Java, generates JVM arguments, and launches Minecraft.
+// =============================================================================
+// Пайплайн запуска игры / Game Launch Pipeline
+// =============================================================================
+
+/// Главная Tauri-команда запуска игры.
+/// Main Tauri command to start the game.
+/// Обёртка над execute_launch_pipeline с обработкой ошибок.
+/// Wrapper around execute_launch_pipeline with error handling.
 #[tauri::command]
-async fn start_game(app: AppHandle) -> Result<(), String> {    match execute_launch_pipeline(&app).await {
+async fn start_game(app: AppHandle) -> Result<(), String> {
+    match execute_launch_pipeline(&app).await {
         Ok(_) => Ok(()),
         Err(e) => {
             let e = set_client_error(e);
@@ -266,17 +335,54 @@ async fn start_game(app: AppHandle) -> Result<(), String> {    match execute_lau
     }
 }
 
+/// Основной пайплайн запуска игры. Последовательность:
+/// Main game launch pipeline. Sequence:
+///
+/// 1. Загрузка конфигурации и проверка никнейма
+///    Load configuration and validate username
+/// 2. Получение манифеста (GitHub → сервер fallback)
+///    Fetch manifest (GitHub → server fallback)
+/// 3. Проверка обновлений лаунчера
+///    Check for launcher updates
+/// 4. Проверка/скачивание Java
+///    Check/download Java
+/// 5. Синхронизация файлов клиента
+///    Synchronize client files
+/// 6. Проверка ванильных библиотек
+///    Check vanilla libraries
+/// 7. Построение JVM-команды и запуск Minecraft
+///    Build JVM command and launch Minecraft
+/// 8. Фоновый мониторинг целостности модов
+///    Background mod integrity monitoring
 async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
+    // --- Шаг 1: Загрузка конфигурации / Step 1: Load configuration ---
     let config = crate::launcher::config::get_config(app.clone());
+    let remote_config = crate::launcher::config::get_remote_config(app.clone());
     let app_version = app.package_info().version.to_string();
     let game_dir = config.get_absolute_game_dir(app);
 
+    // Проверка никнейма. Предотвращает баг "MissingName" —
+    // когда пустой username проходил в JVM аргументы.
+    // Username validation. Prevents the "MissingName" bug —
+    // when an empty username leaked into JVM args.
+    if config.username.len() < 3 {
+        return Err("Введите никнейм (минимум 3 символа)".to_string());
+    }
+
+    // --- Шаг 2: Получение манифеста / Step 2: Fetch manifest ---
     emit_launch(app, "Получение манифеста...", 5);
 
+    // Основной источник — GitHub, резервный — сервер
+    // Primary source — GitHub, fallback — server
     let manifest_future = async {
-        let mut res = utils::fetchmanifest::fetch_manifest(&config.manifest_url).await;
+        // Попытка 1: GitHub (основной) / Attempt 1: GitHub (primary)
+        let github_url = "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/manifest.json";
+        let mut res = utils::fetchmanifest::fetch_manifest(github_url).await;
+
+        // Попытка 2: Сервер (резервный) / Attempt 2: Server (fallback)
         if res.is_none() {
-            res = utils::fetchmanifest::fetch_manifest("https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/manifest.json").await;
+            tracing::warn!("GitHub manifest недоступен, пробуем сервер...");
+            res = utils::fetchmanifest::fetch_manifest("https://download.inflexus.world/manifest.json").await;
         }
         res
     };
@@ -294,6 +400,8 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                 set_client_error(err)
             }
         })?;
+
+    // --- Шаг 3: Проверка обновлений лаунчера / Step 3: Check launcher updates ---
     if let Some(release) = release_result {
         let remote_version = release.tag_name.trim_start_matches('v').trim().to_string();
         if !remote_version.is_empty() && app_version.as_str() != remote_version {
@@ -306,6 +414,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         }
     }
 
+    // --- Шаг 4: Проверка/скачивание Java / Step 4: Check/download Java ---
     #[cfg(target_os = "windows")]
     let (java_url, java_hash, archive_name) = (
         manifest_data
@@ -314,7 +423,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             .first()
             .cloned()
             .ok_or_else(|| set_client_error("В manifest отсутствует ссылка на Java для Windows"))?,
-        manifest_data.java_windows.sha256.clone(),
+        manifest_data.java_windows.hash.clone(),
         "java.zip",
     );
 
@@ -326,7 +435,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             .first()
             .cloned()
             .ok_or_else(|| set_client_error("В manifest отсутствует ссылка на Java для Linux"))?,
-        manifest_data.java_linux.sha256.clone(),
+        manifest_data.java_linux.hash.clone(),
         "java.tar.gz",
     );
 
@@ -338,6 +447,8 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 
     emit_launch(app, "Проверка Java...", 15);
 
+    // Проверяем, есть ли уже распакованная Java с правильным хэшем
+    // Check if Java is already extracted with the correct hash
     if !java::download::check_extracted_java(java_dest_str, &java_hash) {
         emit_launch(app, "Загрузка Java...", 18);
         if !java::download::download_java(
@@ -379,6 +490,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     let java_bin = java::download::find_java_bin(&java_dest_dir)
         .ok_or_else(|| set_client_error("Не удалось найти бинарник Java после распаковки"))?;
 
+    // --- Шаг 5: Синхронизация файлов клиента / Step 5: Synchronize client files ---
     emit_launch(app, "Получение списка файлов...", 45);
 
     let index_url = manifest_data
@@ -397,10 +509,12 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| set_client_error(format!("Ошибка синхронизации: {}", e)))?;
 
+    // --- Шаг 6: Проверка ванильных библиотек / Step 6: Check vanilla libraries ---
     emit_launch(app, "Проверка ванильных библиотек...", 90);
     crate::minecraft::sync::download_missing_vanilla_libraries(&game_dir, app).await
         .map_err(|e| set_client_error(format!("Ошибка докачки библиотек: {}", e)))?;
 
+    // --- Шаг 7: Построение JVM-команды / Step 7: Build JVM command ---
     emit_launch(app, "Подготовка запуска...", 92);
 
     let command = minecraft::launch::build_launch_command(
@@ -416,25 +530,30 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         config.width,
         config.height,
         config.fullscreen,
-        &config.java_args,
+        &remote_config.java_args,
     )
     .map_err(|e| set_client_error(format!("Ошибка построения команды: {}", e)))?;
 
-
     emit_launch(app, "Запуск Minecraft...", 100);
 
-
+    // --- Шаг 8: Запуск игры и мониторинг / Step 8: Launch game and monitor ---
+    // Скрываем окно лаунчера — он работает в фоне, пока игра запущена
+    // Hide the launcher window — it runs in the background while the game is running
     hide_main_window(app);
 
     let mut cmd = tokio::process::Command::new(&command[0]);
     cmd.args(&command[1..]);
     cmd.current_dir(&game_dir);
 
+    // CREATE_NO_WINDOW (0x08000000) — скрыть консольное окно на Windows
+    // CREATE_NO_WINDOW (0x08000000) — hide console window on Windows
     #[cfg(target_os = "windows")]
     {
         cmd.creation_flags(0x08000000);
     }
 
+    // Перенаправление stdout/stderr игры в файл для диагностики
+    // Redirect game stdout/stderr to a file for diagnostics
     let log_path = game_dir.join("launcher_debug_game.log");
     let log_file = std::fs::File::create(&log_path).unwrap_or_else(|_| {
         std::fs::File::create("launcher_debug_game_fallback.log").unwrap()
@@ -450,7 +569,15 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         })?;
 
     tracing::info!("Minecraft запущен. Переход в фоновый режим ожидания...");
-    
+
+    // Фоновая задача: мониторинг процесса игры.
+    // Background task: game process monitoring.
+    // - Каждые 2 секунды проверяем, жив ли процесс
+    //   Every 2 seconds, check if the process is alive
+    // - Каждые 60 секунд (30 тиков × 2 сек) — проверка целостности модов
+    //   Every 60 seconds (30 ticks × 2 sec) — mod integrity check
+    // - При закрытии игры — показываем окно лаунчера (НЕ выход!)
+    //   On game close — show launcher window (NOT exit!)
     let app_handle = app.clone();
     let game_dir_clone = game_dir.clone();
     let manifest_clone = index_manifest.clone();
@@ -462,20 +589,31 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 
             match child.try_wait() {
                 Ok(Some(_status)) => {
-                    tracing::info!("Игра закрыта. Завершаем лаунчер.");
-                    app_handle.exit(0);
+                    // Игра закрыта нормально — показываем лаунчер обратно
+                    // Game closed normally — show the launcher window again
+                    tracing::info!("Игра закрыта. Показываем лаунчер.");
+                    show_main_window(&app_handle);
+                    // Уведомляем фронтенд что игра закрылась
+                    // Notify frontend that the game has closed
+                    let _ = app_handle.emit("game-closed", ());
                     break;
                 }
                 Ok(None) => {
+                    // Игра ещё работает / Game still running
                     checks += 1;
                     if checks >= 30 {
                         checks = 0;
-                        // Игра еще работает, проверяем целостность модов
+                        // Проверка целостности модов (античит)
+                        // Mod integrity verification (anti-cheat)
+                        // Если файлы модов были изменены во время игры —
+                        // принудительно закрываем игру и показываем ошибку.
+                        // If mod files were modified while the game is running —
+                        // force-close the game and show an error.
                         let intact = crate::minecraft::sync::verify_mods_integrity(&game_dir_clone, &manifest_clone).await;
                         if !intact {
                             tracing::error!("Обнаружена подмена ресурсов модов! Принудительное закрытие игры.");
                             let _ = child.kill().await;
-                            
+
                             use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
                             app_handle.dialog()
                                 .message("Моды были изменены во время игры. Это запрещено. Игра будет закрыта.")
@@ -490,7 +628,8 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                 }
                 Err(e) => {
                     tracing::error!("Ошибка ожидания процесса игры: {}", e);
-                    app_handle.exit(0);
+                    show_main_window(&app_handle);
+                    let _ = app_handle.emit("game-closed", ());
                     break;
                 }
             }
@@ -500,6 +639,12 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+// =============================================================================
+// Открытие папок / Folder Opening
+// =============================================================================
+
+/// Открыть папку в файловом менеджере ОС.
+/// Open a folder in the OS file manager.
 #[tauri::command]
 fn open_folder(folder: String) -> Result<(), String> {
     let base = dirs::data_local_dir()
@@ -509,7 +654,7 @@ fn open_folder(folder: String) -> Result<(), String> {
     if !target.exists() {
         return Err("Папка еще не существует (игра не установлена)".into());
     }
-    
+
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("explorer")
@@ -534,19 +679,25 @@ fn open_folder(folder: String) -> Result<(), String> {
     Ok(())
 }
 
+// =============================================================================
+// Точка входа / Entry Point
+// =============================================================================
+
 fn main() {
+    // Фикс для WebKitGTK на некоторых конфигурациях Linux
+    // Fix for WebKitGTK on some Linux configurations
     #[cfg(target_os = "linux")]
     std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
 
-    // Initialize logging
+    // Инициализация логирования в файл launcher.log
+    // Initialize logging to launcher.log file
     let log_dir = dirs::data_local_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
         .join("NoteBuns");
     let _ = std::fs::create_dir_all(&log_dir);
     let file_appender = tracing_appender::rolling::never(log_dir, "launcher.log");
-    // Store _guard in a static or just leak it so it flushes until process ends
     let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
-    // Leak the guard so we don't drop it and lose logs at the end, or store it.
+    // Leak the guard so logging continues until process exits
     Box::leak(Box::new(_guard));
 
     tracing_subscriber::fmt()
@@ -561,9 +712,13 @@ fn main() {
 
     tracing::info!("NoteBuns Launcher started");
 
+    // Сборка Tauri-приложения с регистрацией всех плагинов и команд
+    // Build the Tauri application with all plugins and commands registered
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
+        // Защита от запуска нескольких копий лаунчера
+        // Prevent running multiple launcher instances
         .plugin(tauri_plugin_single_instance::init(
             |app: &AppHandle, _args: Vec<String>, _cwd: String| {
                 show_main_window(app);
@@ -585,12 +740,15 @@ fn main() {
             start_game,
             check_launcher_update,
             do_launcher_update,
+            // Пользовательские настройки / User settings
             crate::launcher::config::get_config,
             crate::launcher::config::save_config,
+            // Серверные настройки / Server settings (read-only)
+            crate::launcher::config::get_remote_config,
+            crate::launcher::config::fetch_remote_settings,
             open_folder,
             twitch::status::check_broadcast,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
-

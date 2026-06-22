@@ -67,3 +67,5 @@ logs/
 .signing/
 *.pfx
 *.p12
+_dev_scripts/
+
