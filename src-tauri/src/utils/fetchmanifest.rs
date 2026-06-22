@@ -24,11 +24,14 @@ use serde::Deserialize;
 use std::time::Duration;
 
 // Секретные заголовки для проверки, что запрос пришел именно от нашего лаунчера, а не от скрипта
+// Secret headers to verify the request comes strictly from our launcher, not from a script
 pub const LAUNCHER_AUTH_HEADER: &str = "X-Launcher-Auth";
 pub const LAUNCHER_AUTH_VALUE: &str = "NoteBuns-Authorized-Request-2026";
 
 /// Создает базовые заголовки (headers) для запросов лаунчера.
 /// Добавляет наш секретный токен `x-launcher-auth` к каждому HTTP запросу.
+/// Creates base headers for launcher requests.
+/// Adds our secret token `x-launcher-auth` to each HTTP request.
 pub fn get_launcher_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(
@@ -40,6 +43,8 @@ pub fn get_launcher_headers() -> HeaderMap {
 
 /// Резервные пути для скачивания (fallbacks).
 /// Используются, если основные сервера недоступны (например, блокировки РКН).
+/// Fallback download paths.
+/// Used if main servers are unavailable (e.g., due to ISP blocking).
 #[derive(Deserialize, Debug, Clone)]
 pub struct Fallbacks {
     /// Резервная ссылка на Java для Windows
@@ -56,6 +61,8 @@ pub struct Fallbacks {
 
 /// Манифест для загрузки Java.
 /// Указывает ссылки на архивы (zip/tar.gz) и их SHA-256 хэш для проверки.
+/// Manifest for Java downloading.
+/// Specifies archive links (zip/tar.gz) and their SHA-256 hash for verification.
 #[derive(Deserialize, Debug, Clone)]
 pub struct JavaManifest {
     pub urls: Vec<String>, // Список ссылок (основная и зеркала)
@@ -64,6 +71,8 @@ pub struct JavaManifest {
 
 /// Главный манифест приложения (`manifest.json`).
 /// Содержит информацию о версиях, путях для обновлений и серверах скачивания файлов игры.
+/// Main application manifest (`manifest.json`).
+/// Contains version info, update paths, and game files download servers.
 #[derive(Deserialize, Debug, Clone)]
 pub struct Manifest {
     pub java_version: String,           // Требуемая версия Java (например, "21")
@@ -99,6 +108,7 @@ pub struct GithubRelease {
 }
 
 /// Создает обычный HTTP-клиент для небольших API-запросов (таймаут 10 минут).
+/// Creates a standard HTTP client for small API requests (10 min timeout).
 pub fn build_client() -> Result<Client, String> {
     Client::builder()
         .connect_timeout(Duration::from_secs(5)) // Ждем соединения 5 секунд
@@ -111,6 +121,8 @@ pub fn build_client() -> Result<Client, String> {
 
 /// Создает оптимизированный клиент для массового скачивания файлов (таймаут 2 часа).
 /// Настроен на долгие загрузки модов и библиотек при слабом интернете.
+/// Creates an optimized client for mass file downloading (2 hours timeout).
+/// Configured for long downloads of mods and libraries on slow connections.
 pub fn build_download_client() -> Result<Client, String> {
     Client::builder()
         .connect_timeout(Duration::from_secs(30))
@@ -129,6 +141,8 @@ pub fn build_download_client() -> Result<Client, String> {
 
 /// Скачивает и парсит `manifest.json` по указанному URL.
 /// Возвращает None в случае ошибки, записывая текст ошибки в глобальный статус.
+/// Fetches and parses `manifest.json` at the specified URL.
+/// Returns None in case of an error, logging the error text to the global status.
 pub async fn fetch_manifest(url: &str) -> Option<Manifest> {
     let client = match build_client() {
         Ok(c) => c,
@@ -165,6 +179,8 @@ pub async fn fetch_manifest(url: &str) -> Option<Manifest> {
 
 /// Запрашивает последний релиз лаунчера через GitHub API.
 /// Используется для показа ченджлога (списка изменений) при обновлениях.
+/// Fetches the latest launcher release via GitHub API.
+/// Used to display the changelog during updates.
 pub async fn fetch_github_release() -> Option<GithubRelease> {
     let client = reqwest::Client::builder()
         .user_agent("NoteBuns Launcher")
@@ -184,6 +200,8 @@ pub async fn fetch_github_release() -> Option<GithubRelease> {
 
 /// Скачивает и парсит индекс всех файлов игры (`index.json`).
 /// Этот файл содержит список всех модов, библиотек и ассетов с их хэшами.
+/// Fetches and parses the index of all game files (`index.json`).
+/// This file contains a list of all mods, libraries, and assets with their hashes.
 pub async fn fetch_index(url: &str) -> Result<IndexManifest, String> {
     let client = build_client()?;
     let response = client
