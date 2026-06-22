@@ -1,9 +1,12 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 
+// Открывает внешние ссылки / Opens external links
 function openLink(url: string) {
   openUrl(url).catch(console.error);
 }
 
+// Компонент плашки (чипа) Twitch-стримера
+// Twitch streamer chip component
 export function TwitchChip({
   login,
   label,

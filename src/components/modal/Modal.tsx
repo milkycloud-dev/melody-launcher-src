@@ -2,11 +2,12 @@ import { useEffect } from "react";
 import { IoClose, IoWarningOutline } from "react-icons/io5";
 import { Portal } from "../Portal";
 
+// Свойства модального окна / Modal component properties
 type ModalProps = {
-  open: boolean;
-  title?: string;
-  message: string;
-  onClose: () => void;
+  open: boolean; // Флаг видимости / Visibility flag
+  title?: string; // Заголовок окна / Modal title
+  message: string; // Текст сообщения / Message text
+  onClose: () => void; // Функция закрытия / Close function
 };
 
 export default function Modal({
@@ -15,6 +16,7 @@ export default function Modal({
   message,
   onClose,
 }: ModalProps) {
+  // Закрытие по нажатию клавиши Escape / Close on Escape key press
   useEffect(() => {
     if (!open) return;
     const handler = (e: KeyboardEvent) => {
@@ -26,6 +28,8 @@ export default function Modal({
 
   if (!open) return null;
 
+  // Возвращаем окно внутри портала, чтобы оно было поверх всех элементов
+  // Return the modal inside a portal so it's above all other elements
   return (
     <Portal>
       <div

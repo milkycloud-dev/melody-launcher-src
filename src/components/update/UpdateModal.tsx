@@ -1,13 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Download } from "lucide-react";
 
+// Свойства окна обновления / Update modal properties
 interface UpdateModalProps {
-  version: string;
-  updateUrl: string;
-  onClose: () => void;
+  version: string; // Новая версия лаунчера / New launcher version
+  updateUrl: string; // Ссылка на скачивание / Download URL
+  onClose: () => void; // Обработчик закрытия / Close handler
 }
 
 export default function UpdateModal({ version, updateUrl, onClose }: UpdateModalProps) {
+  // Скачивание и открытие ссылки / Download and open link
   const handleDownload = async () => {
     try {
       await invoke("open_url", { url: updateUrl });

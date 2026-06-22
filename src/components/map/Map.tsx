@@ -7,6 +7,8 @@ import {
   IoLocateOutline,
 } from "react-icons/io5";
 
+// Открывает внешние ссылки либо через Tauri API, либо через window.open
+// Opens external links either via Tauri API or window.open
 async function openExternal(url: string) {
   if (!url) return;
   try {
@@ -16,12 +18,17 @@ async function openExternal(url: string) {
   }
 }
 
+// URL карты BlueMap из окружения или дефолтный
+// BlueMap URL from environment or default
 const BLUEMAP_URL = import.meta.env.VITE_BLUEMAP_URL ?? "https://map.null/";
 
+// Компонент интерактивной карты / Interactive map component
 function Map() {
   const [frameKey, setFrameKey] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
 
+  // Анимация появления карточек карты при монтировании компонента
+  // Animation for map cards appearing on component mount
   useLayoutEffect(() => {
     if (!rootRef.current) return;
     gsap.fromTo(
@@ -78,6 +85,7 @@ function Map() {
         </div>
       </div>
 
+      {/* Блок iframe с картой BlueMap / iframe block with BlueMap */}
       <div className="map-card min-h-0 overflow-hidden rounded-[30px] border border-white/10 bg-[#09131d] shadow-[0_20px_90px_rgba(0,0,0,0.35)]">
         <div className="flex items-center justify-between border-b border-white/8 px-[clamp(14px,1.6vw,18px)] py-3">
           <div className="flex items-center gap-3">
