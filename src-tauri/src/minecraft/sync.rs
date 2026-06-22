@@ -508,7 +508,7 @@ pub async fn sync_and_download_game(
     game_dir: &Path,
     manifest: &IndexManifest,
     app: &AppHandle,
-    config: &crate::launcher::config::UserConfig,
+    _config: &crate::launcher::config::UserConfig,
     fallbacks: Option<&crate::utils::fetchmanifest::Fallbacks>,
 ) -> Result<(), String> {
     let client = Arc::new(crate::utils::fetchmanifest::build_download_client()?);

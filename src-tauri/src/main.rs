@@ -28,6 +28,7 @@ use tauri::{
 };
 
 #[cfg(target_os = "windows")]
+#[allow(unused_imports)]
 use std::os::windows::process::CommandExt;
 
 // =============================================================================

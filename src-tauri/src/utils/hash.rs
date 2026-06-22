@@ -19,6 +19,7 @@
 // =============================================================================
 
 use sha1::{Digest as Sha1Digest, Sha1};
+#[allow(unused_imports)]
 use sha2::{Digest as Sha256Digest, Sha256};
 use std::path::Path;
 use tokio::fs::File;
