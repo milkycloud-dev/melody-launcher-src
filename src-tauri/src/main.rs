@@ -70,10 +70,12 @@ pub struct NewsItem {
 // Глобальная ошибка / Global Error
 // =============================================================================
 
+/// Читает последнее сообщение об ошибке из глобального состояния
 fn get_last_error_value() -> String {
     GLOBAL_ERROR.read().unwrap().clone().unwrap_or_default()
 }
 
+/// Записывает новую ошибку в глобальное состояние и возвращает её же
 fn set_client_error(message: impl Into<String>) -> String {
     let message = message.into();
     set_global_error(message.clone());
@@ -170,15 +172,16 @@ async fn check_launcher_update(app: AppHandle) -> Result<Option<String>, String>
 }
 
 /// Скачать и установить обновление лаунчера (Windows/Linux).
-/// Download and install a launcher update (Windows/Linux).
-/// После установки лаунчер перезапускается через временный скрипт.
-/// After installation, the launcher restarts via a temporary script.
+/// Эта функция запускается, когда версия в манифесте GitHub новее локальной версии.
+/// После успешного скачивания, лаунчер создает временный скрипт (.bat или .sh)
+/// который закрывает старый лаунчер, заменяет файл и запускает новый лаунчер.
 async fn perform_launcher_update(
     app: &AppHandle, release: &utils::fetchmanifest::GithubRelease,
 ) -> Result<(), String> {
+    // В будущем здесь можно добавить SHA-256 проверку файла обновления
     let expected_sha: Option<String> = None;
 
-    // Определяем суффикс файла для текущей ОС
+    // Определяем суффикс исполняемого файла для текущей ОС
     // Determine file suffix for the current OS
     #[cfg(target_os = "windows")]
     let suffix = ".exe";
@@ -194,9 +197,11 @@ async fn perform_launcher_update(
         return Err("В релизе на GitHub отсутствует файл для вашей ОС".to_string());
     }
 
+    // Получаем абсолютный путь к текущему исполняемому файлу лаунчера
     let current_exe = std::env::current_exe()
         .map_err(|e| format!("Не удалось определить путь к лаунчеру: {}", e))?;
 
+    // Путь к папке временных файлов ОС (Temp / /tmp)
     let tmp_dir = std::env::temp_dir();
     let update_path = tmp_dir.join("NoteBuns.update");
 
@@ -241,13 +246,11 @@ async fn perform_launcher_update(
     emit_launch(app, "Применение обновления...", 14);
 
     // Создаём скрипт для замены исполняемого файла после закрытия лаунчера.
-    // Create a script to replace the executable after the launcher closes.
-    // Это необходимо, т.к. запущенный .exe нельзя перезаписать на Windows.
-    // This is needed because a running .exe can't be overwritten on Windows.
+    // Это необходимо, т.к. запущенный .exe нельзя перезаписать на Windows (файл заблокирован ОС).
     #[cfg(target_os = "windows")]
     {
-        let upd = update_path.to_string_lossy().to_string();
-        let exe = current_exe.to_string_lossy().to_string();
+        let upd = update_path.to_string_lossy().to_string(); // Новый скачанный лаунчер
+        let exe = current_exe.to_string_lossy().to_string(); // Текущий запущенный лаунчер
         let bat = format!(
             "@echo off\r\ntimeout /t 2 /nobreak >nul\r\nmove /y \"{}\" \"{}\"\r\nstart \"\" \"{}\"\r\n",
             upd, exe, exe
@@ -295,10 +298,11 @@ async fn do_launcher_update(app: AppHandle) -> Result<(), String> {
     perform_launcher_update(&app, &release).await
 }
 
-/// Вставить или заменить JVM-свойство (-D) в массив аргументов.
-/// Insert or replace a JVM property (-D) in the argument array.
+/// Вставить или заменить JVM-свойство (-D...) в массив аргументов.
+/// Если свойство уже существует, оно удаляется и заменяется новым.
 fn insert_or_replace_jvm_property(command: &mut Vec<String>, key: &str, value: &str) {
     let prefix = format!("-D{}=", key);
+    // Удаляем все старые аргументы с таким ключом
     command.retain(|arg| !arg.starts_with(&prefix));
 
     let arg = format!("{}{}", prefix, value);
@@ -318,10 +322,9 @@ fn insert_or_replace_jvm_property(command: &mut Vec<String>, key: &str, value: &
 // Пайплайн запуска игры / Game Launch Pipeline
 // =============================================================================
 
-/// Главная Tauri-команда запуска игры.
-/// Main Tauri command to start the game.
-/// Обёртка над execute_launch_pipeline с обработкой ошибок.
-/// Wrapper around execute_launch_pipeline with error handling.
+/// Главная Tauri-команда запуска игры. Вызывается из фронтенда при нажатии на кнопку "Играть".
+/// Обёртка над `execute_launch_pipeline`, которая перехватывает ошибки 
+/// и показывает их пользователю, а также возвращает окно лаунчера обратно в случае падения игры.
 #[tauri::command]
 async fn start_game(app: AppHandle) -> Result<(), String> {
     match execute_launch_pipeline(&app).await {
@@ -541,9 +544,10 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     // Hide the launcher window — it runs in the background while the game is running
     hide_main_window(app);
 
+    // Инициализация процесса Minecraft (Java)
     let mut cmd = tokio::process::Command::new(&command[0]);
-    cmd.args(&command[1..]);
-    cmd.current_dir(&game_dir);
+    cmd.args(&command[1..]); // Добавляем все JVM и Game аргументы
+    cmd.current_dir(&game_dir); // Рабочая папка - директория игры
 
     // CREATE_NO_WINDOW (0x08000000) — скрыть консольное окно на Windows
     // CREATE_NO_WINDOW (0x08000000) — hide console window on Windows
@@ -560,9 +564,9 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     });
 
     let mut child = cmd
-        .stdout(log_file.try_clone().unwrap())
-        .stderr(log_file)
-        .spawn()
+        .stdout(log_file.try_clone().unwrap()) // Пишем стандартный вывод (system.out)
+        .stderr(log_file)                      // Пишем поток ошибок (system.err)
+        .spawn()                               // Запускаем процесс не блокируя лаунчер
         .map_err(|e| {
             show_main_window(app);
             set_client_error(format!("Не удалось запустить игру: {}", e))
@@ -643,10 +647,11 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 // Открытие папок / Folder Opening
 // =============================================================================
 
-/// Открыть папку в файловом менеджере ОС.
-/// Open a folder in the OS file manager.
+/// Открыть системную папку пользователя в файловом менеджере ОС (Проводник, Nautilus, Finder)
+/// Например: папка со скриншотами, модами или ресурсами.
 #[tauri::command]
 fn open_folder(folder: String) -> Result<(), String> {
+    // Получаем путь к AppData/Local или ~/.local/share
     let base = dirs::data_local_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
         .join("NoteBuns");

@@ -23,11 +23,12 @@ use reqwest::{
 use serde::Deserialize;
 use std::time::Duration;
 
+// Секретные заголовки для проверки, что запрос пришел именно от нашего лаунчера, а не от скрипта
 pub const LAUNCHER_AUTH_HEADER: &str = "X-Launcher-Auth";
 pub const LAUNCHER_AUTH_VALUE: &str = "NoteBuns-Authorized-Request-2026";
 
-/// Создает базовые заголовки для запросов лаунчера.
-/// Creates base headers for launcher requests.
+/// Создает базовые заголовки (headers) для запросов лаунчера.
+/// Добавляет наш секретный токен `x-launcher-auth` к каждому HTTP запросу.
 pub fn get_launcher_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(
@@ -38,42 +39,47 @@ pub fn get_launcher_headers() -> HeaderMap {
 }
 
 /// Резервные пути для скачивания (fallbacks).
-/// Fallback paths for downloads.
+/// Используются, если основные сервера недоступны (например, блокировки РКН).
 #[derive(Deserialize, Debug, Clone)]
 pub struct Fallbacks {
+    /// Резервная ссылка на Java для Windows
     pub java_windows: Option<String>,
+    /// Резервная ссылка на Java для Linux
     pub java_linux: Option<String>,
+    /// Резервная ссылка на Java для MacOS
     pub java_macos: Option<String>,
+    /// Резервный сервер для библиотек Minecraft
     pub libraries_base_url: Option<String>,
+    /// Резервный сервер для ассетов (звуки, текстуры) Minecraft
     pub assets_base_url: Option<String>,
 }
 
 /// Манифест для загрузки Java.
-/// Manifest for Java downloads.
+/// Указывает ссылки на архивы (zip/tar.gz) и их SHA-256 хэш для проверки.
 #[derive(Deserialize, Debug, Clone)]
 pub struct JavaManifest {
-    pub urls: Vec<String>,
-    pub hash: String,
+    pub urls: Vec<String>, // Список ссылок (основная и зеркала)
+    pub hash: String,      // SHA-256 хэш архива
 }
 
-/// Главный манифест приложения.
-/// Main application manifest.
+/// Главный манифест приложения (`manifest.json`).
+/// Содержит информацию о версиях, путях для обновлений и серверах скачивания файлов игры.
 #[derive(Deserialize, Debug, Clone)]
 pub struct Manifest {
-    pub java_version: String,
-    pub java_windows: JavaManifest,
-    pub java_linux: JavaManifest,
-    pub minecraft_version: String,
-    pub index_urls: Vec<String>,
-    pub files_base_url: String,
-    pub launcher_version: String,
-    pub launcher_windows_url: String,
-    pub launcher_linux_url: String,
-    // Новые поля — Option, чтобы не сломать старые манифесты
-    // New fields — Option to avoid breaking old manifests
-    pub launcher_windows_hash: Option<String>,
-    pub launcher_linux_hash: Option<String>,
-    pub fallbacks: Option<Fallbacks>,
+    pub java_version: String,           // Требуемая версия Java (например, "21")
+    pub java_windows: JavaManifest,     // Ссылки на Java для Windows
+    pub java_linux: JavaManifest,       // Ссылки на Java для Linux
+    pub minecraft_version: String,      // Версия Minecraft (например, "1.21.1")
+    pub index_urls: Vec<String>,        // Ссылки на `index.json` (индекс всех файлов игры)
+    pub files_base_url: String,         // Базовый URL, откуда качаются файлы модов и ядра
+    pub launcher_version: String,       // Актуальная версия лаунчера (для автообновления)
+    pub launcher_windows_url: String,   // Прямая ссылка на обновление для Windows (.exe)
+    pub launcher_linux_url: String,     // Прямая ссылка на обновление для Linux (AppImage / tar.gz)
+    
+    // Новые поля — Option, чтобы не сломать старые манифесты, если их нет
+    pub launcher_windows_hash: Option<String>, // SHA-256 нового .exe файла
+    pub launcher_linux_hash: Option<String>,   // SHA-256 нового линукс-файла
+    pub fallbacks: Option<Fallbacks>,          // Структура с резервными ссылками
 }
 
 /// Структура файла релиза на GitHub.
@@ -92,30 +98,29 @@ pub struct GithubRelease {
     pub assets: Vec<GithubAsset>,
 }
 
-/// Создает обычный HTTP-клиент для API-запросов (таймаут 10 минут).
-/// Creates a standard HTTP client for API requests (10 min timeout).
+/// Создает обычный HTTP-клиент для небольших API-запросов (таймаут 10 минут).
 pub fn build_client() -> Result<Client, String> {
     Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(600)) // 10 минут суммарно для больших файлов
+        .connect_timeout(Duration::from_secs(5)) // Ждем соединения 5 секунд
+        .timeout(Duration::from_secs(600))       // Ждем ответа до 10 минут
         .user_agent("NoteBuns Launcher")
-        .default_headers(get_launcher_headers())
+        .default_headers(get_launcher_headers()) // Прикрепляем токен X-Launcher-Auth
         .build()
         .map_err(|e| format!("Не удалось создать HTTP клиент: {}", e))
 }
 
 /// Создает оптимизированный клиент для массового скачивания файлов (таймаут 2 часа).
-/// Creates an optimized client for bulk file downloads (2 hour timeout).
+/// Настроен на долгие загрузки модов и библиотек при слабом интернете.
 pub fn build_download_client() -> Result<Client, String> {
     Client::builder()
         .connect_timeout(Duration::from_secs(30))
-        .timeout(Duration::from_secs(7200)) // Большой таймаут для медленного интернета
-        .pool_idle_timeout(Duration::from_secs(120))
-        .pool_max_idle_per_host(32)
+        .timeout(Duration::from_secs(7200)) // 2 часа на скачивание больших файлов
+        .pool_idle_timeout(Duration::from_secs(120)) // Держим соединение открытым 2 минуты
+        .pool_max_idle_per_host(32) // До 32 параллельных соединений к одному серверу
         .tcp_keepalive(Duration::from_secs(30))
         .user_agent("NoteBuns Launcher")
         .default_headers(get_launcher_headers())
-        .no_gzip()    // Отключение сжатия для ускорения
+        .no_gzip()    // Отключаем сжатие, чтобы сэкономить CPU (архивы и jar и так сжаты)
         .no_brotli()
         .no_deflate()
         .build()
@@ -123,7 +128,7 @@ pub fn build_download_client() -> Result<Client, String> {
 }
 
 /// Скачивает и парсит `manifest.json` по указанному URL.
-/// Fetches and parses `manifest.json` from the given URL.
+/// Возвращает None в случае ошибки, записывая текст ошибки в глобальный статус.
 pub async fn fetch_manifest(url: &str) -> Option<Manifest> {
     let client = match build_client() {
         Ok(c) => c,
@@ -132,6 +137,8 @@ pub async fn fetch_manifest(url: &str) -> Option<Manifest> {
             return None;
         }
     };
+    
+    // Пытаемся получить файл манифеста по HTTP(S)
     let response = match client.get(url).send().await {
         Ok(r) => r,
         Err(e) => {
@@ -139,10 +146,14 @@ pub async fn fetch_manifest(url: &str) -> Option<Manifest> {
             return None;
         }
     };
+    
+    // Проверка статуса (200 OK)
     if !response.status().is_success() {
         set_global_error(format!("Сервер вернул ошибку: {}", response.status()));
         return None;
     }
+    
+    // Парсинг JSON
     match response.json::<Manifest>().await {
         Ok(m) => Some(m),
         Err(e) => {
@@ -153,14 +164,17 @@ pub async fn fetch_manifest(url: &str) -> Option<Manifest> {
 }
 
 /// Запрашивает последний релиз лаунчера через GitHub API.
-/// Fetches the latest launcher release via GitHub API.
+/// Используется для показа ченджлога (списка изменений) при обновлениях.
 pub async fn fetch_github_release() -> Option<GithubRelease> {
     let client = reqwest::Client::builder()
         .user_agent("NoteBuns Launcher")
         .build()
         .ok()?;
+        
+    // Обращение к GitHub REST API
     let url = "https://api.github.com/repos/milkycloud-dev/melody-launcher-minecraft/releases/latest";
     let response = client.get(url).send().await.ok()?;
+    
     if response.status().is_success() {
         response.json::<GithubRelease>().await.ok()
     } else {
@@ -168,8 +182,8 @@ pub async fn fetch_github_release() -> Option<GithubRelease> {
     }
 }
 
-/// Скачивает и парсит индекс файлов клиента (`index.json`).
-/// Fetches and parses the client files index (`index.json`).
+/// Скачивает и парсит индекс всех файлов игры (`index.json`).
+/// Этот файл содержит список всех модов, библиотек и ассетов с их хэшами.
 pub async fn fetch_index(url: &str) -> Result<IndexManifest, String> {
     let client = build_client()?;
     let response = client
@@ -177,9 +191,11 @@ pub async fn fetch_index(url: &str) -> Result<IndexManifest, String> {
         .send()
         .await
         .map_err(|e| format!("Ошибка соединения (index): {}", e))?;
+        
     if !response.status().is_success() {
         return Err(format!("Сервер вернул ошибку: {}", response.status()));
     }
+    
     response
         .json::<IndexManifest>()
         .await
