@@ -17,11 +17,7 @@ import "./App.css";
 import Header from "./components/header/Header";
 import Sidebar from "./components/sidebar/Sidebar";
 import Slider from "./components/slider/Slider";
-import UpdateModal from "./components/update/UpdateModal";
-
-// Текущая версия лаунчера. Обновлять при каждом релизе!
-// Current launcher version. Update on every release!
-const CURRENT_VERSION = "1.2.2";
+import Slider from "./components/slider/Slider";
 
 // Тип серверных настроек (read-only, загружается из Rust)
 // Remote settings type (read-only, loaded from Rust)
@@ -37,7 +33,6 @@ type RemoteConfig = {
 };
 
 function App() {
-  const [updateData, setUpdateData] = useState<{ version: string; url: string } | null>(null);
   const [showNews, setShowNews] = useState(true);
 
   useEffect(() => {
@@ -68,38 +63,6 @@ function App() {
           })
           .catch(() => {});
       });
-
-    // Проверка обновлений через GitHub API.
-    // Check for updates via GitHub API.
-    // Сравниваем текущую версию с тегом последнего релиза.
-    // Compare current version with the latest release tag.
-    fetch("https://api.github.com/repos/milkycloud-dev/melody-launcher-minecraft/releases/latest")
-      .then((res) => res.json())
-      .then((release) => {
-        if (release && release.tag_name) {
-          const remoteVersion = release.tag_name.replace(/^v/, "");
-          const currentParts = CURRENT_VERSION.split(".").map(Number);
-          const remoteParts = remoteVersion.split(".").map(Number);
-
-          let needsUpdate = false;
-          for (let i = 0; i < 3; i++) {
-            if (remoteParts[i] > currentParts[i]) {
-              needsUpdate = true;
-              break;
-            } else if (remoteParts[i] < currentParts[i]) {
-              break;
-            }
-          }
-
-          if (needsUpdate) {
-            const asset = release.assets?.find((a: any) => a.name.endsWith(".exe"));
-            if (asset) {
-              setUpdateData({ version: remoteVersion, url: asset.browser_download_url });
-            }
-          }
-        }
-      })
-      .catch((e) => console.log("Failed to fetch github release:", e));
   }, []);
 
   return (
@@ -107,16 +70,6 @@ function App() {
       className="flex h-screen w-screen bg-cover overflow-hidden bg-[#0f1117] transition-all duration-700"
       style={{ backgroundImage: "url('/images/note.jpg')" }}
     >
-      {/* Модальное окно обновления / Update modal */}
-      {updateData && (
-        <UpdateModal
-          version={updateData.version}
-          updateUrl={updateData.url}
-          onClose={() => setUpdateData(null)}
-        />
-      )}
-
-      {/* Боковая панель (профиль, кнопка "Играть", настройки) / Sidebar */}
       <Sidebar />
 
       {/* Основной контент (хедер + слайдер новостей) / Main content */}

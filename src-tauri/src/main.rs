@@ -164,7 +164,7 @@ async fn check_launcher_update(app: AppHandle) -> Result<Option<String>, String>
     };
 
     let current = app.package_info().version.to_string();
-    let remote = release.tag_name.trim_start_matches('v').to_string();
+    let remote = release.tag_name.trim_start_matches(|c| c == 'v' || c == 'V').trim().to_string();
     if !remote.is_empty() && current != remote {
         Ok(Some(remote))
     } else {
@@ -407,7 +407,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 
     // --- Шаг 3: Проверка обновлений лаунчера / Step 3: Check launcher updates ---
     if let Some(release) = release_result {
-        let remote_version = release.tag_name.trim_start_matches('v').trim().to_string();
+        let remote_version = release.tag_name.trim_start_matches(|c| c == 'v' || c == 'V').trim().to_string();
         if !remote_version.is_empty() && app_version.as_str() != remote_version {
             emit_launch(app, "Загрузка обновления лаунчера...", 7);
             if let Err(e) = perform_launcher_update(app, &release).await {
