@@ -25,62 +25,60 @@ use tokio::fs::File;
 use tokio::io::AsyncReadExt;
 
 /// Проверяет хэш файла по пути. Алгоритм определяется автоматически:
-/// Verifies a file's hash at the given path. Algorithm is auto-detected:
-///   - Префикс "b3:" → BLAKE3 (64 hex после префикса)
-///   - Prefix "b3:" → BLAKE3 (64 hex after prefix)
-///   - 40 hex chars → SHA-1
-///   - 64 hex chars → SHA-256
+/// - Префикс "b3:" → Используется быстрый BLAKE3 (64 hex после префикса)
+/// - Строка из 40 символов → Используется SHA-1
+/// - Строка из 64 символов → Используется SHA-256
 pub async fn verify_hash(path: &str, expected_hash: &str) -> std::io::Result<bool> {
     let path = Path::new(path);
+    // Если файла нет, хэш точно не совпадает
     if !path.exists() {
         return Ok(false);
     }
 
     let expected = expected_hash.trim();
 
-    // Определяем алгоритм / Detect algorithm
+    // Быстрое определение алгоритма BLAKE3 по префиксу
     if let Some(blake3_hex) = expected.strip_prefix("b3:") {
-        // BLAKE3: для кастомных файлов (моды, конфиги, архивы)
-        // BLAKE3: for custom files (mods, configs, archives)
+        // BLAKE3: используется для кастомных файлов (моды, конфиги, архивы)
+        // Он невероятно быстрый и обеспечивает криптографическую защиту от подмены
         return verify_blake3(path, blake3_hex).await;
     }
 
     let expected_lower = expected.to_lowercase();
     let mut file = File::open(path).await?;
-    let mut buffer = vec![0u8; 256 * 1024]; // 256 KB buffer (увеличен для скорости)
+    // Чтение происходит блоками по 256 КБ для экономии памяти и максимизации скорости IO
+    let mut buffer = vec![0u8; 256 * 1024];
 
     let hash_string = match expected_lower.len() {
-        // SHA-1: 40 hex chars — ванильные файлы Minecraft (стандарт Mojang)
-        // SHA-1: 40 hex chars — vanilla Minecraft files (Mojang standard)
+        // SHA-1 (40 символов) — используется для ванильных файлов Minecraft (стандарт Mojang)
         40 => {
             let mut hasher = Sha1::new();
             loop {
                 let n = file.read(&mut buffer).await?;
-                if n == 0 { break; }
+                if n == 0 { break; } // Конец файла
                 hasher.update(&buffer[..n]);
             }
             hex::encode(hasher.finalize())
         }
-        // SHA-256: 64 hex chars — Java archive, launcher update
-        // SHA-256: 64 hex chars — Java archive, launcher update
+        // SHA-256 (64 символа) — используется для Java архивов и обновлений самого лаунчера
         64 => {
             let mut hasher = Sha256::new();
             loop {
                 let n = file.read(&mut buffer).await?;
-                if n == 0 { break; }
+                if n == 0 { break; } // Конец файла
                 hasher.update(&buffer[..n]);
             }
             hex::encode(hasher.finalize())
         }
-        // Неизвестный алгоритм / Unknown algorithm
+        // Если длина хэша не распознана, возвращаем false (неизвестный алгоритм)
         _ => return Ok(false),
     };
 
     Ok(hash_string == expected_lower)
 }
 
-/// Проверяет BLAKE3 хэш файла (без префикса "b3:").
-/// Verifies a file's BLAKE3 hash (without the "b3:" prefix).
+/// Проверяет BLAKE3 хэш файла (ожидает строку без префикса "b3:").
+/// Оптимизирован для проверки больших файлов модов.
 async fn verify_blake3(path: &Path, expected_hex: &str) -> std::io::Result<bool> {
     let expected_lower = expected_hex.trim().to_lowercase();
     let mut file = File::open(path).await?;
@@ -98,7 +96,7 @@ async fn verify_blake3(path: &Path, expected_hex: &str) -> std::io::Result<bool>
 }
 
 /// Вычисляет BLAKE3 хэш файла и возвращает строку с префиксом "b3:".
-/// Computes the BLAKE3 hash of a file and returns a string with "b3:" prefix.
+/// (Используется для генерации manifest-файлов и скриптов администрирования)
 #[allow(dead_code)]
 pub async fn compute_blake3(path: &str) -> std::io::Result<String> {
     let path = Path::new(path);
