@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
+// Открывает внешние ссылки / Opens external links
 function openLink(url: string) {
   openUrl(url).catch(console.error);
 }
 
+// Типы для социальных элементов и их групп
+// Types for social items and their groups
 type SocialItem = { label: string; href: string };
 type SocialGroup = {
   kind: string;
@@ -12,11 +15,15 @@ type SocialGroup = {
   items: SocialItem[];
 };
 
+// Компонент группы социальных кнопок / Social buttons group component
+
 export function SocialIconGroup({ group }: { group: SocialGroup }) {
   const Icon = group.icon;
   const [open, setOpen] = useState(false);
   const hasMany = group.items.length > 1;
 
+  // Если элемент только один, отображаем обычную кнопку
+  // If there's only one item, render a simple button
   if (!hasMany) {
     return (
       <button
@@ -29,6 +36,8 @@ export function SocialIconGroup({ group }: { group: SocialGroup }) {
     );
   }
 
+  // Если элементов несколько, отображаем кнопку с выпадающим меню
+  // If there are multiple items, render a button with a dropdown menu
   return (
     <div className="relative">
       <button
