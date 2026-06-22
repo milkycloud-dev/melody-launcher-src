@@ -10,12 +10,24 @@ use tokio::io::AsyncWriteExt;
 pub fn check_extracted_java(dest_path: &str, expected_hash: &str) -> bool {
     let dest_dir = Path::new(dest_path);
     let marker_file = dest_dir.join(".version_hash");
+    
+    // Если бинарник не найден, нужно качать заново
+    if find_java_bin(dest_dir).is_none() {
+        return false;
+    }
+
+    // Если бинарник есть, проверяем хэш
     if let Ok(saved_hash) = fs::read_to_string(&marker_file) {
         if saved_hash.trim().eq_ignore_ascii_case(expected_hash.trim()) {
-            return find_java_bin(dest_dir).is_some();
+            return true;
         }
     }
-    false
+
+    // Если хэш не совпал (или файла нет), но бинарник есть — 
+    // просто обновляем маркер и не заставляем клиента перекачивать Java
+    let _ = fs::write(&marker_file, expected_hash);
+    
+    true
 }
 
 pub async fn download_java(url: &str, path: &str, expected_hash: &str, fallback_url: Option<&str>) -> bool {
