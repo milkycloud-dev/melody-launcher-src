@@ -21,7 +21,7 @@ import UpdateModal from "./components/update/UpdateModal";
 
 // Текущая версия лаунчера. Обновлять при каждом релизе!
 // Current launcher version. Update on every release!
-const CURRENT_VERSION = "1.2.0";
+const CURRENT_VERSION = "1.2.2";
 
 // Тип серверных настроек (read-only, загружается из Rust)
 // Remote settings type (read-only, loaded from Rust)
@@ -38,7 +38,6 @@ type RemoteConfig = {
 
 function App() {
   const [updateData, setUpdateData] = useState<{ version: string; url: string } | null>(null);
-  const [bgImage, setBgImage] = useState("/images/note.jpg");
   const [showNews, setShowNews] = useState(true);
 
   useEffect(() => {
@@ -55,11 +54,6 @@ function App() {
       .then((remote) => {
         if (remote) {
           setShowNews(remote.enable_news !== false);
-          if (remote.launcher_bg) {
-            const img = new Image();
-            img.src = remote.launcher_bg;
-            img.onload = () => setBgImage(remote.launcher_bg);
-          }
         }
       })
       .catch((err) => {
@@ -70,11 +64,6 @@ function App() {
           .then((cached) => {
             if (cached) {
               setShowNews(cached.enable_news !== false);
-              if (cached.launcher_bg) {
-                const img = new Image();
-                img.src = cached.launcher_bg;
-                img.onload = () => setBgImage(cached.launcher_bg);
-              }
             }
           })
           .catch(() => {});
@@ -116,7 +105,7 @@ function App() {
   return (
     <div
       className="flex h-screen w-screen bg-cover overflow-hidden bg-[#0f1117] transition-all duration-700"
-      style={{ backgroundImage: `url('${bgImage}')` }}
+      style={{ backgroundImage: "url('/images/note.jpg')" }}
     >
       {/* Модальное окно обновления / Update modal */}
       {updateData && (
