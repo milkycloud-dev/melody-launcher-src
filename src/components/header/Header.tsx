@@ -1,3 +1,12 @@
+// =============================================================================
+// Компонент шапки / Header Component
+// =============================================================================
+// Отображает:
+// Displays:
+//   - Twitch-чипы с статусом стримов / Twitch chips with stream status
+//   - Кнопки социальных сетей (ссылки из remote config) / Social media buttons (links from remote config)
+// =============================================================================
+
 import { useEffect, useMemo, useState } from "react";
 import { RiDiscordLine, RiTelegram2Fill } from "react-icons/ri";
 import { invoke } from "@tauri-apps/api/core";
@@ -12,6 +21,8 @@ type SocialGroup = {
   items: SocialItem[];
 };
 
+// Базовые определения (ссылки подтянутся из remote config)
+// Base definitions (links will be pulled from remote config)
 const SOCIALS: SocialGroup[] = [
   {
     kind: "telegram",
@@ -25,6 +36,7 @@ const SOCIALS: SocialGroup[] = [
   },
 ];
 
+// Twitch-каналы для отслеживания / Twitch channels to track
 const TWITCH_CHANNELS = [
   {
     login: "cinaminnie",
@@ -38,6 +50,13 @@ const TWITCH_CHANNELS = [
   },
 ];
 
+// Тип серверных настроек (read-only)
+// Remote config type (read-only)
+type RemoteConfig = {
+  link_telegram: string;
+  link_discord: string;
+};
+
 export default function Header() {
   const logins = useMemo(() => TWITCH_CHANNELS.map((c) => c.login), []);
   const [liveMap, setLiveMap] = useState<Record<string, boolean>>({});
@@ -45,13 +64,16 @@ export default function Header() {
   const [telegramLink, setTelegramLink] = useState("https://t.me/inflexus");
   const [discordLink, setDiscordLink] = useState("https://discord.gg/wH4Dz62fFD");
 
+  // Загрузка ссылок из серверных настроек (remote config)
+  // Load links from server settings (remote config)
   useEffect(() => {
-    invoke<any>("get_config").then((c) => {
-      if (c.link_telegram) setTelegramLink(c.link_telegram);
-      if (c.link_discord) setDiscordLink(c.link_discord);
+    invoke<RemoteConfig>("get_remote_config").then((r) => {
+      if (r.link_telegram) setTelegramLink(r.link_telegram);
+      if (r.link_discord) setDiscordLink(r.link_discord);
     }).catch(console.error);
   }, []);
 
+  // Опрос Twitch API каждые 30 сек / Poll Twitch API every 30 sec
   useEffect(() => {
     let cancelled = false;
 
@@ -80,6 +102,7 @@ export default function Header() {
 
   return (
     <header className="flex items-center justify-between px-4 py-2 bg-black/30 backdrop-blur-sm border-b border-white/10 z-50 relative">
+      {/* Twitch-чипы слева / Twitch chips on the left */}
       <div className="flex items-center gap-2">
         {TWITCH_CHANNELS.map((ch) => (
           <TwitchChip
@@ -91,6 +114,7 @@ export default function Header() {
         ))}
       </div>
 
+      {/* Социальные иконки справа / Social icons on the right */}
       <div className="flex items-center gap-2">
         <SocialIconGroup group={{ ...SOCIALS[0], items: [{ label: "Telegram", href: telegramLink }] }} />
         <SocialIconGroup group={{ ...SOCIALS[1], items: [{ label: "Discord", href: discordLink }] }} />

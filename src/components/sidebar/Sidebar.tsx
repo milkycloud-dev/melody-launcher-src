@@ -1,3 +1,16 @@
+// =============================================================================
+// Компонент боковой панели / Sidebar Component
+// =============================================================================
+// Содержит:
+// Contains:
+//   - Логотип и название / Logo and name
+//   - Ввод никнейма с валидацией и аватаром / Username input with validation and avatar
+//   - Кнопку "Играть" с прогресс-баром / "Play" button with progress bar
+//   - Навигацию (Магазин, Настройки, Выход) / Navigation (Shop, Settings, Exit)
+//   - Обработку событий launch-status, launch-error, game-closed
+//     Event handling for launch-status, launch-error, game-closed
+// =============================================================================
+
 import { useState, useEffect, useCallback } from "react";
 import { IoMdSettings } from "react-icons/io";
 import { IoExitOutline, IoPlayOutline } from "react-icons/io5";
@@ -9,21 +22,32 @@ import SettingsModal from "../settings/SettingsModal";
 import Modal from "../modal/Modal";
 import { FaShop } from "react-icons/fa6";
 
+// Статусы кнопки "Играть" / "Play" button states
 type Status = "idle" | "loading" | "launched" | "error";
 
-type Config = {
+// Пользовательские настройки (из config.json)
+// User settings (from config.json)
+type UserConfig = {
   username: string;
   memory_mb: number;
   width: number;
   height: number;
+  fullscreen: boolean;
+  game_dir: string | null;
+};
+
+// Серверные настройки (из remote_settings.json, read-only)
+// Server settings (from remote_settings.json, read-only)
+type RemoteConfig = {
   link_telegram: string;
   link_discord: string;
   link_shop: string;
   link_news: string;
-  link_resources: string;
   launcher_logo: string;
 };
 
+// Событие прогресса загрузки от Rust
+// Download progress event from Rust
 type LaunchEvent = {
   status: string;
   progress: number;
@@ -33,6 +57,8 @@ type LaunchEvent = {
   total_mb?: number;
 };
 
+/// Валидация никнейма: 3-16 символов, a-z, A-Z, 0-9, _
+/// Username validation: 3-16 chars, a-z, A-Z, 0-9, _
 function validateUsername(value: string): string {
   if (!value.trim()) return "";
   if (value.length < 3) return "Минимум 3 символа";
@@ -41,10 +67,14 @@ function validateUsername(value: string): string {
   return "";
 }
 
+/// Первая буква ника для аватара-заглушки
+/// First letter of username for placeholder avatar
 function getAvatarLetter(name: string) {
   return name ? name[0].toUpperCase() : "?";
 }
 
+/// Цвет аватара-заглушки на основе первого символа ника
+/// Placeholder avatar color based on first character
 function getAvatarColor(name: string) {
   const colors = [
     "bg-green-500/30 text-green-400",
@@ -56,6 +86,7 @@ function getAvatarColor(name: string) {
   return colors[name ? name.charCodeAt(0) % colors.length : 0];
 }
 
+// Элемент навигации в боковой панели / Navigation item in sidebar
 type NavItemProps = {
   icon: React.ReactNode;
   label: string;
@@ -79,17 +110,22 @@ function NavItem({ icon, label, onClick, active }: NavItemProps) {
   );
 }
 
-
-const DEFAULT_CONFIG: Config = {
+// Дефолтные значения (используются до загрузки из Rust)
+// Default values (used until loaded from Rust)
+const DEFAULT_USER_CONFIG: UserConfig = {
   username: "",
   memory_mb: 5120,
   width: 1280,
   height: 720,
+  game_dir: null,
+  fullscreen: false,
+};
+
+const DEFAULT_REMOTE_CONFIG: RemoteConfig = {
   link_telegram: "https://t.me/inflexus",
   link_discord: "https://discord.gg/wH4Dz62fFD",
   link_shop: "https://notebuns.easydonate.ru/",
   link_news: "https://t.me/inflexus",
-  link_resources: "https://notebuns.inflexus.world/resources",
   launcher_logo: "/images/bun.png",
 };
 
@@ -99,20 +135,34 @@ const Sidebar = () => {
   const [nickError, setNickError] = useState("");
   const [progress, setProgress] = useState<LaunchEvent | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [config, setConfig] = useState<Config>(DEFAULT_CONFIG);
 
-  const loadConfig = useCallback(() => {
-    invoke<Config>("get_config")
+  // Раздельные конфиги: пользовательский и серверный
+  // Separate configs: user and server
+  const [userConfig, setUserConfig] = useState<UserConfig>(DEFAULT_USER_CONFIG);
+  const [remoteConfig, setRemoteConfig] = useState<RemoteConfig>(DEFAULT_REMOTE_CONFIG);
+
+  // Загрузка обоих конфигов из Rust
+  // Load both configs from Rust
+  const loadConfigs = useCallback(() => {
+    invoke<UserConfig>("get_config")
       .then((c) => {
-        setConfig(c);
+        setUserConfig(c);
         setNickError(validateUsername(c.username));
+      })
+      .catch(() => {});
+
+    invoke<RemoteConfig>("get_remote_config")
+      .then((r) => {
+        setRemoteConfig(r);
       })
       .catch(() => {});
   }, []);
 
   useEffect(() => {
-    loadConfig();
+    loadConfigs();
 
+    // Подписка на события прогресса загрузки от Rust
+    // Subscribe to download progress events from Rust
     const unlistenProgress = listen<LaunchEvent>("launch-status", (e) => {
       setProgress(e.payload);
       if (e.payload.progress === 100) {
@@ -120,8 +170,18 @@ const Sidebar = () => {
       }
     });
 
+    // Подписка на ошибки запуска / Subscribe to launch errors
     const unlistenError = listen<string>("launch-error", (e) => {
       setErrorModal(e.payload);
+      setStatus("idle");
+      setProgress(null);
+    });
+
+    // Подписка на событие закрытия игры: показать лаунчер, сбросить статус.
+    // Subscribe to game-closed event: show launcher, reset status.
+    // Это автооткрытие лаунчера при закрытии Minecraft.
+    // This is the auto-reopen launcher feature when Minecraft closes.
+    const unlistenGameClosed = listen("game-closed", () => {
       setStatus("idle");
       setProgress(null);
     });
@@ -129,25 +189,30 @@ const Sidebar = () => {
     return () => {
       unlistenProgress.then((f) => f());
       unlistenError.then((f) => f());
+      unlistenGameClosed.then((f) => f());
     };
-  }, [loadConfig]);
+  }, [loadConfigs]);
 
+  // Обработка изменения никнейма: валидация + автосохранение
+  // Handle username change: validation + auto-save
   const handleNickChange = useCallback(
     (value: string) => {
-      const updated = { ...config, username: value };
-      setConfig(updated);
+      const updated = { ...userConfig, username: value };
+      setUserConfig(updated);
       const err = validateUsername(value);
       setNickError(err);
+      // Сохраняем только если ник валидный / Save only if nick is valid
       if (!err && value.trim()) {
         invoke("save_config", { config: updated }).catch(() => {});
       }
     },
-    [config],
+    [userConfig],
   );
 
+  // Запуск игры / Start game
   const handlePlay = async () => {
-    const err = validateUsername(config.username);
-    if (err || !config.username.trim()) {
+    const err = validateUsername(userConfig.username);
+    if (err || !userConfig.username.trim()) {
       setErrorModal(err || "Введите никнейм перед запуском");
       return;
     }
@@ -155,8 +220,8 @@ const Sidebar = () => {
     setProgress(null);
     try {
       await invoke("start_game");
-      setStatus("idle");
-      setProgress(null);
+      // Если вернулся без ошибки — игра запущена, статус останется "launched"
+      // If returned without error — game is running, status stays "launched"
     } catch (e) {
       setErrorModal(String(e));
       setStatus("idle");
@@ -164,10 +229,12 @@ const Sidebar = () => {
     }
   };
 
+  // Enter в поле ника → запуск / Enter in nick field → launch
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") handlePlay();
   };
 
+  // Выход из лаунчера / Exit launcher
   const quit = async () => {
     try {
       await exit(0);
@@ -176,6 +243,7 @@ const Sidebar = () => {
     }
   };
 
+  // Открыть ссылку в системном браузере / Open link in system browser
   const openLink = async (url: string) => {
     if (!url) return;
     try {
@@ -187,18 +255,19 @@ const Sidebar = () => {
 
   const isLoading = status === "loading";
   const isLaunched = status === "launched";
-  const nickValid = !nickError && config.username.trim().length >= 3;
+  const nickValid = !nickError && userConfig.username.trim().length >= 3;
   const canPlay =
     !isLoading &&
     !isLaunched &&
     !nickError &&
-    config.username.trim().length >= 3;
+    userConfig.username.trim().length >= 3;
 
   return (
     <aside className="w-64 shrink-0 h-screen flex flex-col bg-black/40 backdrop-blur-xl border-r border-white/5">
+      {/* Шапка с логотипом / Header with logo */}
       <div className="flex items-center h-16 gap-3 px-4 border-b border-white/5 shrink-0">
         <img
-          src={config.launcher_logo || "/images/bun.png"}
+          src={remoteConfig.launcher_logo || "/images/bun.png"}
           alt="logo"
           className="w-8 h-8 rounded-lg object-cover"
           onError={(e) => (e.currentTarget.style.display = "none")}
@@ -213,13 +282,15 @@ const Sidebar = () => {
           Профиль
         </p>
 
+        {/* Блок ввода никнейма / Username input block */}
         <div className="bg-white/5 rounded-xl p-3 border border-white/5">
           <div className="relative mb-2">
+            {/* Аватар (Minotar API или заглушка) / Avatar (Minotar API or placeholder) */}
             <div className="absolute z-40 left-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md overflow-hidden flex items-center justify-center bg-black/50">
               {nickValid ? (
-                <img 
-                  src={`https://minotar.net/helm/${config.username}/24.png`} 
-                  alt="avatar" 
+                <img
+                  src={`https://minotar.net/helm/${userConfig.username}/24.png`}
+                  alt="avatar"
                   className="w-full h-full object-cover"
                   onError={(e) => {
                     e.currentTarget.style.display = "none";
@@ -230,13 +301,13 @@ const Sidebar = () => {
                 />
               ) : null}
               <span
-                className={`w-full h-full flex items-center justify-center text-xs font-bold select-none ${getAvatarColor(config.username)} ${nickValid ? "hidden" : ""}`}
+                className={`w-full h-full flex items-center justify-center text-xs font-bold select-none ${getAvatarColor(userConfig.username)} ${nickValid ? "hidden" : ""}`}
               >
-                {getAvatarLetter(config.username)}
+                {getAvatarLetter(userConfig.username)}
               </span>
             </div>
             <input
-              value={config.username}
+              value={userConfig.username}
               onChange={(e) => handleNickChange(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Ваш никнейм..."
@@ -267,6 +338,7 @@ const Sidebar = () => {
           </p>
         </div>
 
+        {/* Кнопка "Играть" / "Play" button */}
         <button
           onClick={handlePlay}
           disabled={!canPlay}
@@ -286,6 +358,7 @@ const Sidebar = () => {
           </span>
         </button>
 
+        {/* Прогресс-бар загрузки / Download progress bar */}
         {isLoading && progress && (
           <div className="space-y-1.5 px-1 animate-fade-in">
             <div className="flex justify-between items-center">
@@ -296,7 +369,7 @@ const Sidebar = () => {
                 {progress.progress}%
               </span>
             </div>
-            
+
             <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden mt-2 relative">
               <div
                 className="absolute inset-y-0 left-0 bg-gradient-to-r from-green-500/80 to-emerald-400 rounded-full transition-all duration-200 ease-out"
@@ -310,16 +383,18 @@ const Sidebar = () => {
 
         <div className="h-px bg-white/5 my-1" />
 
+        {/* Навигация / Navigation */}
         <p className="text-xs text-gray-600 uppercase tracking-wider px-3 mb-1 select-none">
           Разделы
         </p>
         <NavItem
           icon={<FaShop />}
           label="Магазин"
-          onClick={() => openLink(config.link_shop)}
+          onClick={() => openLink(remoteConfig.link_shop)}
         />
       </div>
 
+      {/* Нижняя панель: Настройки и Выход / Bottom panel: Settings and Exit */}
       <div className="px-3 pb-4 space-y-1 border-t border-white/5 pt-3 shrink-0">
         <NavItem
           icon={<IoMdSettings />}
@@ -333,13 +408,19 @@ const Sidebar = () => {
           <IoExitOutline className="text-lg shrink-0" />
           <span>Выход</span>
         </button>
+        <div className="text-center mt-2">
+          <span className="text-[10px] text-gray-600 font-medium select-none tracking-widest">
+            v1.2.0
+          </span>
+        </div>
       </div>
 
+      {/* Модальные окна / Modals */}
       <SettingsModal
         open={settingsOpen}
         onClose={() => {
           setSettingsOpen(false);
-          loadConfig();
+          loadConfigs();
         }}
       />
       <Modal

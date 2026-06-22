@@ -51,14 +51,15 @@ export default function Slider() {
   }, [news.length]);
 
   useEffect(() => {
-    // Dynamic welcome slide link
-    invoke<any>("get_config").then((config) => {
-      if (config?.link_discord) {
+    // Ссылка для fallback-слайда из серверных настроек (remote config)
+    // Fallback slide link from server settings (remote config)
+    invoke<any>("get_remote_config").then((remote) => {
+      if (remote?.link_discord) {
         setNews((prev) => {
           const newNews = [...prev];
           const wIndex = newNews.findIndex((n) => n.id === "fb1");
           if (wIndex !== -1 && newNews[wIndex].link === "https://t.me/inflexus") {
-            newNews[wIndex] = { ...newNews[wIndex], link: config.link_discord };
+            newNews[wIndex] = { ...newNews[wIndex], link: remote.link_discord };
           }
           return newNews;
         });

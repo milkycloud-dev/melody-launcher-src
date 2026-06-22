@@ -1,3 +1,19 @@
+// =============================================================================
+// Модальное окно настроек / Settings Modal Component
+// =============================================================================
+// Позволяет пользователю изменить:
+// Allows the user to change:
+//   - Папку игры / Game directory
+//   - Объём RAM / RAM amount
+//   - Разрешение окна / Window resolution
+//   - Полноэкранный режим / Fullscreen mode
+//
+// Сохраняет ТОЛЬКО UserConfig (6 полей) через save_config.
+// Серверные настройки (links, bg, logo) НЕ затрагиваются.
+// Saves ONLY UserConfig (6 fields) via save_config.
+// Server settings (links, bg, logo) are NOT affected.
+// =============================================================================
+
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -6,7 +22,9 @@ import { X, Monitor, Cpu, FolderOpen } from "lucide-react";
 import { IoMdSettings } from "react-icons/io";
 import { Portal } from "../Portal";
 
-export interface Config {
+// Тип пользовательского конфига (совпадает с Rust UserConfig)
+// User config type (matches Rust UserConfig)
+export interface UserConfig {
   username: string;
   memory_mb: number;
   width: number;
@@ -20,6 +38,7 @@ interface Props {
   onClose: () => void;
 }
 
+// Пресеты разрешений / Resolution presets
 const PRESETS = [
   { label: "1280×720", w: 1280, h: 720 },
   { label: "1366×768", w: 1366, h: 768 },
@@ -27,9 +46,10 @@ const PRESETS = [
   { label: "1920×1080", w: 1920, h: 1080 },
 ];
 
+// Фиксированные значения RAM (MB) / Fixed RAM values (MB)
 const RAM_MARKS = [5120, 6144, 8192, 10240, 12288];
 
-const DEFAULT_CONFIG: Config = {
+const DEFAULT_CONFIG: UserConfig = {
   username: "",
   memory_mb: 6144,
   width: 1280,
@@ -38,7 +58,9 @@ const DEFAULT_CONFIG: Config = {
   fullscreen: false,
 };
 
-function validateConfig(c: Partial<Config>): Config {
+/// Валидация и нормализация конфигурации на стороне клиента.
+/// Client-side config validation and normalization.
+function validateConfig(c: Partial<UserConfig>): UserConfig {
   return {
     username:
       typeof c.username === "string"
@@ -59,17 +81,19 @@ function validateConfig(c: Partial<Config>): Config {
 }
 
 export default function SettingsModal({ open, onClose }: Props) {
-  const [cfg, setCfg] = useState<Config>(DEFAULT_CONFIG);
+  const [cfg, setCfg] = useState<UserConfig>(DEFAULT_CONFIG);
   const [saved, setSaved] = useState(false);
   const [defaultPath, setDefaultPath] = useState<string>("Загрузка пути...");
 
   useEffect(() => {
     if (open) {
-      invoke<Config>("get_config")
+      // Загрузка пользовательских настроек из Rust (UserConfig)
+      // Load user settings from Rust (UserConfig)
+      invoke<UserConfig>("get_config")
         .then((c) => setCfg(validateConfig(c)))
         .catch(() => setCfg(DEFAULT_CONFIG));
 
-      // Получаем реальный дефолтный путь
+      // Получаем дефолтный путь для отображения / Get default path for display
       homeDir()
         .then((home) => join(home, ".NoteBuns"))
         .then((path) => setDefaultPath(path))
@@ -77,17 +101,19 @@ export default function SettingsModal({ open, onClose }: Props) {
     }
   }, [open]);
 
-  function setField<K extends keyof Config>(key: K, value: Config[K]) {
+  function setField<K extends keyof UserConfig>(key: K, value: UserConfig[K]) {
     setCfg((prev) => ({ ...prev, [key]: value }));
   }
 
+  // Выбор папки игры через нативный диалог
+  // Select game directory via native dialog
   async function handleSelectDirectory() {
     try {
       const selectedPath = await openDialog({
         directory: true,
         multiple: false,
         title: "Выберите папку для игры",
-        defaultPath: cfg.game_dir || defaultPath, // Открываем диалог в текущей папке
+        defaultPath: cfg.game_dir || defaultPath,
       });
 
       if (selectedPath !== null && typeof selectedPath === "string") {
@@ -98,6 +124,10 @@ export default function SettingsModal({ open, onClose }: Props) {
     }
   }
 
+  // Сохранение настроек. Отправляет ТОЛЬКО UserConfig (6 полей).
+  // Save settings. Sends ONLY UserConfig (6 fields).
+  // Серверные настройки в remote_settings.json НЕ затрагиваются.
+  // Server settings in remote_settings.json are NOT affected.
   async function handleSave() {
     try {
       const validCfg = validateConfig(cfg);
@@ -143,6 +173,7 @@ export default function SettingsModal({ open, onClose }: Props) {
           </div>
 
           <div className="px-6 py-5 flex flex-col gap-6">
+            {/* Секция: Папка игры / Section: Game directory */}
             <section>
               <div className="flex items-center gap-2 mb-3 text-gray-400 text-xs uppercase tracking-widest">
                 <FolderOpen size={13} />
@@ -151,7 +182,7 @@ export default function SettingsModal({ open, onClose }: Props) {
               <div className="flex gap-2">
                 <div
                   className="flex-1 bg-[#1a1a1a] rounded-xl px-4 py-2.5 border border-white/10 text-gray-400 text-sm truncate"
-                  title={cfg.game_dir || defaultPath} // Показывает полный путь при наведении
+                  title={cfg.game_dir || defaultPath}
                 >
                   {cfg.game_dir || defaultPath}
                 </div>
@@ -164,6 +195,7 @@ export default function SettingsModal({ open, onClose }: Props) {
               </div>
             </section>
 
+            {/* Секция: Оперативная память / Section: RAM */}
             <section>
               <div className="flex items-center gap-2 mb-3 text-gray-400 text-xs uppercase tracking-widest">
                 <Cpu size={13} />
@@ -225,6 +257,7 @@ export default function SettingsModal({ open, onClose }: Props) {
               </div>
             </section>
 
+            {/* Секция: Разрешение / Section: Resolution */}
             <section>
               <div className="flex items-center gap-2 mb-3 text-gray-400 text-xs uppercase tracking-widest">
                 <Monitor size={13} />
@@ -289,6 +322,7 @@ export default function SettingsModal({ open, onClose }: Props) {
               </div>
             </section>
 
+            {/* Секция: Дополнительно / Section: Additional */}
             <section>
               <div className="flex items-center gap-2 mb-3 text-gray-400 text-xs uppercase tracking-widest">
                 <IoMdSettings size={13} className="text-gray-400" />
@@ -311,6 +345,7 @@ export default function SettingsModal({ open, onClose }: Props) {
             </section>
           </div>
 
+          {/* Кнопки: Отмена / Сохранить / Buttons: Cancel / Save */}
           <div className="flex gap-3 px-6 py-4 border-t border-white/10">
             <button
               onClick={onClose}

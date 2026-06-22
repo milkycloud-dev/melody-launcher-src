@@ -1,3 +1,28 @@
+// =============================================================================
+// Модуль синхронизации файлов / File Synchronization Module
+// =============================================================================
+//
+// Отвечает за скачивание и проверку файлов клиента Minecraft:
+// Responsible for downloading and verifying Minecraft client files:
+//   - Архивы (моды, шейдеры, ресурспаки) / Archives (mods, shaders, resource packs)
+//   - Отдельные файлы (конфиги, библиотеки, ассеты) / Individual files (configs, libs, assets)
+//   - Ванильные библиотеки из манифеста Mojang / Vanilla libraries from Mojang manifest
+//
+// Хэширование:
+// Hashing:
+//   - Кастомные файлы (моды, конфиги, архивы): BLAKE3 с префиксом "b3:"
+//     Custom files (mods, configs, archives): BLAKE3 with "b3:" prefix
+//   - Ванильные файлы (libraries/, assets/): SHA-1 (стандарт Mojang)
+//     Vanilla files (libraries/, assets/): SHA-1 (Mojang standard)
+//
+// Скачивание:
+// Downloading:
+//   - Многопоточное с семафорами (2 архива / 8 файлов одновременно)
+//     Multi-threaded with semaphores (2 archives / 8 files simultaneously)
+//   - Прогресс-бар с ETA и скоростью / Progress bar with ETA and speed
+//   - Поддержка fallback-серверов / Fallback server support
+// =============================================================================
+
 use crate::emit_launch;
 use futures::future::join_all;
 use reqwest::{Client, StatusCode};
@@ -12,21 +37,40 @@ use tokio::sync::Semaphore;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+// =============================================================================
+// Прогресс загрузки / Download Progress
+// =============================================================================
+
+/// Потокобезопасная структура для отслеживания прогресса загрузки.
+/// Thread-safe structure for tracking download progress.
+/// Разделяется между всеми задачами загрузки через Arc.
+/// Shared between all download tasks via Arc.
 pub struct DownloadProgress {
+    /// Общий размер всех файлов в байтах / Total size of all files in bytes
     pub total_bytes: u64,
+    /// Сколько байт уже скачано (атомарный счётчик) / Bytes downloaded so far (atomic counter)
     pub downloaded_bytes: AtomicU64,
+    /// Время начала загрузки / Download start time
     pub start_time: Instant,
+    /// Время последнего emit-события (для throttling) / Last emit time (for throttling)
     pub last_emit: tokio::sync::Mutex<Instant>,
+    /// Текущий текстовый статус / Current status text
     pub status_text: tokio::sync::Mutex<String>,
+    /// Handle приложения для отправки событий / App handle for emitting events
     pub app: AppHandle,
 }
 
 impl DownloadProgress {
+    /// Обновить прогресс: добавить chunk_len байт и (возможно) отправить событие.
+    /// Update progress: add chunk_len bytes and (possibly) emit an event.
+    /// Событие отправляется не чаще чем раз в 200мс для экономии ресурсов.
+    /// Events are emitted no more than once per 200ms to save resources.
     pub fn update(&self, chunk_len: u64) {
         let dl = self.downloaded_bytes.fetch_add(chunk_len, Ordering::Relaxed) + chunk_len;
-        
+
         if let Ok(mut last) = self.last_emit.try_lock() {
             let now = Instant::now();
+            // Throttling: не чаще 200мс / Throttle: no more than 200ms
             if now.duration_since(*last).as_millis() > 200 {
                 *last = now;
                 let elapsed = now.duration_since(self.start_time).as_secs_f64();
@@ -35,19 +79,19 @@ impl DownloadProgress {
                 let total_mb = self.total_bytes as f64 / 1024.0 / 1024.0;
                 let remaining_mb = total_mb - dl_mb;
                 let eta = if speed > 0.0 { (remaining_mb / speed) as u64 } else { 0 };
-                
+
                 let pct = if self.total_bytes > 0 {
                     (dl as f64 / self.total_bytes as f64 * 100.0) as u8
                 } else {
                     0
                 };
-                
+
                 let status = if let Ok(guard) = self.status_text.try_lock() {
                     guard.clone()
                 } else {
                     "Проверка архивов...".to_string()
                 };
-                
+
                 crate::emit_launch_ext(
                     &self.app,
                     &status,
@@ -61,62 +105,96 @@ impl DownloadProgress {
         }
     }
 
+    /// Отправить событие статуса без обновления скорости.
+    /// Emit a status event without updating speed.
     pub fn emit_status(&self, status: &str) {
         let dl = self.downloaded_bytes.load(Ordering::Relaxed);
-        let speed = 0.0;
         let dl_mb = dl as f64 / 1024.0 / 1024.0;
         let total_mb = self.total_bytes as f64 / 1024.0 / 1024.0;
-        let remaining_mb = total_mb - dl_mb;
-        let eta = 0;
         let pct = if self.total_bytes > 0 {
             (dl as f64 / self.total_bytes as f64 * 100.0) as u8
         } else {
             0
         };
-        
+
         crate::emit_launch_ext(
             &self.app,
             status,
             pct.clamp(0, 100),
-            speed,
-            eta,
+            0.0,
+            0,
             dl_mb,
             total_mb,
         );
     }
 }
 
+// =============================================================================
+// Структуры индекс-манифеста / Index Manifest Structures
+// =============================================================================
+
+/// Индекс-манифест: описание всех файлов и архивов клиента.
+/// Index manifest: description of all client files and archives.
 #[derive(Deserialize, Debug, Clone)]
 pub struct IndexManifest {
+    /// Архивы (ZIP-файлы с модами, шейдерами, etc.)
+    /// Archives (ZIP files with mods, shaders, etc.)
     #[serde(default)]
     pub archives: HashMap<String, ArchiveEntry>,
+
+    /// Отдельные файлы (конфиги, библиотеки, ассеты)
+    /// Individual files (configs, libraries, assets)
     #[serde(default)]
     pub files: HashMap<String, FileEntry>,
 }
 
+/// Запись архива в индекс-манифесте.
+/// Archive entry in the index manifest.
 #[derive(Deserialize, Debug, Clone)]
 pub struct ArchiveEntry {
+    /// Хэш архива (BLAKE3 с "b3:" или SHA-256) / Archive hash (BLAKE3 with "b3:" or SHA-256)
     pub hash: String,
+    /// Размер архива в байтах / Archive size in bytes
     pub size: u64,
+    /// URL для скачивания / Download URL
     pub url: String,
+    /// Куда распаковывать (относительно game_dir) / Where to extract (relative to game_dir)
     #[serde(default)]
     pub extract_to: String,
+    /// Ожидаемый размер распакованных данных / Expected size of extracted data
     pub dir_size: Option<u64>,
+    /// Список файлов/папок внутри архива / List of files/folders inside the archive
     #[serde(default)]
     pub items: Vec<String>,
 }
 
+/// Запись файла в индекс-манифесте.
+/// File entry in the index manifest.
 #[derive(Deserialize, Debug, Clone)]
 pub struct FileEntry {
+    /// Хэш файла (BLAKE3 "b3:", SHA-1 40 hex, или SHA-256 64 hex)
+    /// File hash (BLAKE3 "b3:", SHA-1 40 hex, or SHA-256 64 hex)
     pub hash: String,
+    /// Размер файла в байтах / File size in bytes
     pub size: u64,
+    /// URL для скачивания / Download URL
     pub url: String,
 }
 
+// =============================================================================
+// Вспомогательные функции / Utility Functions
+// =============================================================================
+
+/// Нормализация пути: замена обратных слешей на прямые.
+/// Path normalization: replace backslashes with forward slashes.
 fn normalize_path(path: &str) -> String {
     path.replace('\\', "/")
 }
 
+/// Подсчёт суммарного размера файлов по списку items.
+/// Calculate total size of files by items list.
+/// Используется для проверки необходимости обновления архива.
+/// Used to check if an archive needs updating.
 async fn dir_items_size(base: &Path, items: &[String]) -> u64 {
     let base = base.to_path_buf();
     let items = items.to_vec();
@@ -149,6 +227,14 @@ async fn dir_items_size(base: &Path, items: &[String]) -> u64 {
     .unwrap_or(0)
 }
 
+// =============================================================================
+// Скачивание файлов / File Downloading
+// =============================================================================
+
+/// Скачать файл по URL с поддержкой fallback-источника.
+/// Download a file from URL with fallback source support.
+/// Если основной URL недоступен и есть fallback_url — пробуем его.
+/// If the primary URL is unavailable and a fallback_url exists — try it.
 async fn download_file(client: &Client, url: &str, fallback_url: Option<&str>, dest: &Path, progress: Option<Arc<DownloadProgress>>) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)
@@ -159,6 +245,8 @@ async fn download_file(client: &Client, url: &str, fallback_url: Option<&str>, d
     let mut current_url = url.to_string();
     let mut resp = client.get(&current_url).send().await;
 
+    // Если основной URL не сработал — пробуем fallback
+    // If primary URL failed — try fallback
     if resp.is_err() || resp.as_ref().unwrap().status() != StatusCode::OK {
         if let Some(fallback) = fallback_url {
             tracing::warn!("Не удалось скачать {}. Пробуем резервный источник: {}", current_url, fallback);
@@ -187,7 +275,7 @@ async fn download_file(client: &Client, url: &str, fallback_url: Option<&str>, d
         f.write_all(&chunk)
             .await
             .map_err(|e| format!("Запись {}: {}", dest.display(), e))?;
-        
+
         if let Some(ref p) = progress {
             p.update(chunk.len() as u64);
         }
@@ -200,6 +288,12 @@ async fn download_file(client: &Client, url: &str, fallback_url: Option<&str>, d
     Ok(())
 }
 
+// =============================================================================
+// Распаковка архивов / Archive Extraction
+// =============================================================================
+
+/// Распаковать ZIP-архив в указанную директорию.
+/// Extract a ZIP archive to the specified directory.
 fn extract_zip(archive_path: &Path, dest_dir: &Path) -> Result<(), String> {
     let file = std::fs::File::open(archive_path)
         .map_err(|e| format!("Открытие архива {}: {}", archive_path.display(), e))?;
@@ -213,6 +307,8 @@ fn extract_zip(archive_path: &Path, dest_dir: &Path) -> Result<(), String> {
             .map_err(|e| format!("Запись #{}: {}", i, e))?;
 
         let rel = normalize_path(entry.name());
+        // Защита от path traversal (zip-slip)
+        // Protection against path traversal (zip-slip)
         if rel.contains("..") {
             continue;
         }
@@ -235,6 +331,12 @@ fn extract_zip(archive_path: &Path, dest_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+// =============================================================================
+// Обработка архивов / Archive Processing
+// =============================================================================
+
+/// Обработать один архив: проверить необходимость обновления, скачать, проверить хэш, распаковать.
+/// Process one archive: check if update needed, download, verify hash, extract.
 async fn process_archive(
     client: Arc<Client>,
     game_dir: PathBuf,
@@ -249,10 +351,13 @@ async fn process_archive(
         game_dir.join(normalize_path(&entry.extract_to))
     };
 
+    // Шейдеры и ресурспаки — проверяем только наличие, не пересчитываем размер.
+    // Shaders and resource packs — check existence only, don't recalculate size.
+    // Это позволяет пользователю добавлять свои ресурспаки без конфликтов.
+    // This allows users to add their own resource packs without conflicts.
     let is_preserve = name == "shaderpacks.zip" || name == "resourcepacks.zip";
 
     let needs_update = if is_preserve {
-        // Проверяем только наличие самой папки, игнорируем хэши и размеры
         !entry
             .items
             .iter()
@@ -278,20 +383,20 @@ async fn process_archive(
     let _permit = dl_sem.acquire().await.map_err(|e| e.to_string())?;
 
     let tmp = game_dir.join(format!(".tmp_{}", name));
-    
-    // For archives (like natives, resourcepacks), if they are standard Minecraft libraries, we don't have a direct Mojang fallback because they are zipped.
-    // For vanilla things we could provide fallback, but let's stick to simple None for custom zip archives unless we know it's a specific library.
+
     if let Err(e) = download_file(&client, &entry.url, None, &tmp, Some(Arc::clone(&progress))).await {
         return Err(e);
     }
 
+    // Проверка хэша скачанного архива (BLAKE3 или SHA-256)
+    // Verify downloaded archive hash (BLAKE3 or SHA-256)
     let valid = crate::utils::hash::verify_hash(tmp.to_str().unwrap_or(""), &entry.hash)
         .await
         .unwrap_or(false);
 
     if !valid {
         let _ = fs::remove_file(&tmp).await;
-        return Err(format!("SHA256 архива {} не совпал", name));
+        return Err(format!("Хэш архива {} не совпал", name));
     }
 
     fs::create_dir_all(&extract_dir)
@@ -308,6 +413,12 @@ async fn process_archive(
     Ok(())
 }
 
+// =============================================================================
+// Обработка файлов / File Processing
+// =============================================================================
+
+/// Обработать один файл: проверить хэш, скачать если нужно.
+/// Process one file: verify hash, download if needed.
 async fn process_file(
     client: Arc<Client>,
     game_dir: PathBuf,
@@ -318,6 +429,9 @@ async fn process_file(
     fallbacks: Option<&crate::utils::fetchmanifest::Fallbacks>,
 ) -> Result<(), String> {
     let dest = game_dir.join(normalize_path(&rel_path));
+
+    // options.txt — пользовательский файл, не перезаписываем если существует
+    // options.txt — user file, don't overwrite if exists
     let is_options = rel_path == "options.txt";
 
     if dest.exists() {
@@ -326,6 +440,8 @@ async fn process_file(
             return Ok(());
         }
 
+        // Проверяем хэш существующего файла
+        // Verify hash of existing file
         let ok = crate::utils::hash::verify_hash(dest.to_str().unwrap_or(""), &entry.hash)
             .await
             .unwrap_or(false);
@@ -333,19 +449,26 @@ async fn process_file(
             progress.update(entry.size);
             return Ok(());
         } else {
+            // Хэш не совпал — удаляем и перескачиваем
+            // Hash mismatch — delete and redownload
             let _ = fs::remove_file(&dest).await;
         }
     }
 
     let _permit = dl_sem.acquire().await.map_err(|e| e.to_string())?;
 
-    // Create an owned string to hold the fallback URL if we need it
+    // Формируем fallback-URL для ванильных файлов Minecraft
+    // Build fallback URL for vanilla Minecraft files
     let fallback_url = if rel_path.starts_with("libraries/") {
+        // Ванильные библиотеки → Mojang/Maven зеркало
+        // Vanilla libraries → Mojang/Maven mirror
         let base = fallbacks
             .and_then(|f| f.libraries_base_url.as_deref())
             .unwrap_or("https://libraries.minecraft.net/");
         Some(format!("{}{}", base, &rel_path["libraries/".len()..]))
     } else if rel_path.starts_with("assets/objects/") {
+        // Ванильные ассеты → Mojang CDN
+        // Vanilla assets → Mojang CDN
         let base = fallbacks
             .and_then(|f| f.assets_base_url.as_deref())
             .unwrap_or("https://resources.download.minecraft.net/");
@@ -358,24 +481,34 @@ async fn process_file(
         return Err(e);
     }
 
+    // Проверка хэша после скачивания
+    // Verify hash after download
     if !entry.hash.is_empty() {
         let ok = crate::utils::hash::verify_hash(dest.to_str().unwrap_or(""), &entry.hash)
             .await
             .unwrap_or(false);
         if !ok {
             let _ = fs::remove_file(&dest).await;
-            return Err(format!("SHA1 файла {} не совпал после загрузки", rel_path));
+            return Err(format!("Хэш файла {} не совпал после загрузки", rel_path));
         }
     }
 
     Ok(())
 }
 
+// =============================================================================
+// Главная функция синхронизации / Main Synchronization Function
+// =============================================================================
+
+/// Синхронизировать все файлы клиента: архивы и отдельные файлы.
+/// Synchronize all client files: archives and individual files.
+/// Запускает многопоточную загрузку с ограничением параллелизма.
+/// Launches multi-threaded download with concurrency limits.
 pub async fn sync_and_download_game(
     game_dir: &Path,
     manifest: &IndexManifest,
     app: &AppHandle,
-    config: &crate::launcher::config::LauncherConfig,
+    config: &crate::launcher::config::UserConfig,
     fallbacks: Option<&crate::utils::fetchmanifest::Fallbacks>,
 ) -> Result<(), String> {
     let client = Arc::new(crate::utils::fetchmanifest::build_download_client()?);
@@ -384,9 +517,13 @@ pub async fn sync_and_download_game(
         .await
         .map_err(|e| format!("mkdir game_dir: {}", e))?;
 
-    let archive_sem = Arc::new(Semaphore::new(2));
-    let file_sem = Arc::new(Semaphore::new(8));
+    // Семафоры для ограничения параллельных загрузок
+    // Semaphores to limit concurrent downloads
+    let archive_sem = Arc::new(Semaphore::new(2));  // Макс 2 архива одновременно
+    let file_sem = Arc::new(Semaphore::new(8));      // Макс 8 файлов одновременно
 
+    // Подсчёт общего объёма для прогресс-бара
+    // Calculate total size for progress bar
     let total_bytes: u64 = manifest.archives.values().map(|a| a.size).sum::<u64>() +
                            manifest.files.values().map(|f| f.size).sum::<u64>();
 
@@ -401,6 +538,8 @@ pub async fn sync_and_download_game(
 
     emit_launch(app, "Проверка архивов...", 56);
 
+    // Фаза 1: Обработка архивов (моды, шейдеры, ресурспаки)
+    // Phase 1: Process archives (mods, shaders, resource packs)
     let archive_tasks: Vec<_> = manifest
         .archives
         .iter()
@@ -420,8 +559,8 @@ pub async fn sync_and_download_game(
         result?;
     }
 
-    // Removed Загрузка и проверка файлов emit and Скачивание файлов update
-
+    // Фаза 2: Обработка отдельных файлов (конфиги, библиотеки, ассеты)
+    // Phase 2: Process individual files (configs, libraries, assets)
     let file_tasks: Vec<_> = manifest.files
         .iter()
         .map(|(rel, entry)| {
@@ -444,6 +583,16 @@ pub async fn sync_and_download_game(
     Ok(())
 }
 
+// =============================================================================
+// Проверка целостности модов (античит) / Mod Integrity Verification (Anti-cheat)
+// =============================================================================
+
+/// Проверить целостность файлов модов во время игры.
+/// Verify mod file integrity while the game is running.
+/// Вызывается каждые 60 секунд из фоновой задачи в main.rs.
+/// Called every 60 seconds from the background task in main.rs.
+/// Возвращает false если хотя бы один мод был изменён.
+/// Returns false if any mod was modified.
 pub async fn verify_mods_integrity(game_dir: &Path, manifest: &IndexManifest) -> bool {
     let mut tasks = Vec::new();
 
@@ -463,15 +612,23 @@ pub async fn verify_mods_integrity(game_dir: &Path, manifest: &IndexManifest) ->
     for result in join_all(tasks).await {
         if let Ok(valid) = result {
             if !valid {
-                return false; // Found a tampered mod
+                return false; // Обнаружен изменённый мод / Tampered mod detected
             }
         } else {
-            return false; // Error joining task
+            return false; // Ошибка задачи / Task error
         }
     }
-    true // All mods are intact
+    true // Все моды целы / All mods intact
 }
 
+// =============================================================================
+// Скачивание ванильных библиотек / Vanilla Library Download
+// =============================================================================
+
+/// Скачать недостающие ванильные библиотеки из манифеста Minecraft 1.21.1.
+/// Download missing vanilla libraries from the Minecraft 1.21.1 manifest.
+/// Хэши ванильных файлов — SHA-1 (стандарт Mojang).
+/// Vanilla file hashes are SHA-1 (Mojang standard).
 pub async fn download_missing_vanilla_libraries(game_dir: &Path, app: &AppHandle) -> anyhow::Result<()> {
     let vanilla_path = game_dir.join("versions").join("1.21.1").join("1.21.1.json");
     if !vanilla_path.exists() {
@@ -494,8 +651,9 @@ pub async fn download_missing_vanilla_libraries(game_dir: &Path, app: &AppHandle
                         if let Some(parent) = path.parent() {
                             tokio::fs::create_dir_all(parent).await?;
                         }
-                        
-                        // Download the file
+
+                        // Скачиваем библиотеку из Mojang CDN
+                        // Download library from Mojang CDN
                         let mut resp = client.get(url).send().await?.error_for_status()?;
                         let mut file = tokio::fs::File::create(&path).await?;
                         while let Some(chunk) = resp.chunk().await? {
@@ -509,4 +667,3 @@ pub async fn download_missing_vanilla_libraries(game_dir: &Path, app: &AppHandle
 
     Ok(())
 }
-
