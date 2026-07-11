@@ -305,10 +305,18 @@ pub async fn fetch_remote_settings(app: AppHandle) -> Result<RemoteConfig, Strin
         .build()
         .map_err(|e| format!("HTTP client error: {}", e))?;
 
+    // Метка времени для обхода кэша GitHub (CDN кэширует raw-файлы ~5 минут).
+    // Timestamp to bypass GitHub cache (the CDN caches raw files for ~5 minutes).
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
     // Попытка 1: GitHub (основной источник) / Attempt 1: GitHub (primary)
     let mut remote: Option<RemoteConfig> = None;
 
-    if let Ok(resp) = client.get(REMOTE_SETTINGS_PRIMARY).send().await {
+    let primary_url = format!("{}?t={}", REMOTE_SETTINGS_PRIMARY, ts);
+    if let Ok(resp) = client.get(&primary_url).send().await {
         if resp.status().is_success() {
             if let Ok(config) = resp.json::<RemoteConfig>().await {
                 remote = Some(config);
@@ -320,7 +328,8 @@ pub async fn fetch_remote_settings(app: AppHandle) -> Result<RemoteConfig, Strin
     // Попытка 2: Сервер (резервный) / Attempt 2: Server (fallback)
     if remote.is_none() {
         tracing::warn!("GitHub недоступен для settings, пробуем сервер... / GitHub unavailable for settings, trying server...");
-        if let Ok(resp) = client.get(REMOTE_SETTINGS_FALLBACK).send().await {
+        let fallback_url = format!("{}?t={}", REMOTE_SETTINGS_FALLBACK, ts);
+        if let Ok(resp) = client.get(&fallback_url).send().await {
             if resp.status().is_success() {
                 if let Ok(config) = resp.json::<RemoteConfig>().await {
                     remote = Some(config);

@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useRemoteConfig } from "../../context/RemoteConfigContext";
 
 interface NewsItem {
   id: string;
@@ -30,6 +30,7 @@ const FALLBACK_NEWS: NewsItem[] = [
 export default function Slider() {
   const [news, setNews] = useState<NewsItem[]>(FALLBACK_NEWS);
   const [currentIndex, setCurrentIndex] = useState(0);
+  const { config } = useRemoteConfig();
 
   useEffect(() => {
     fetch("https://notebuns.inflexus.world/news.json")
@@ -51,21 +52,22 @@ export default function Slider() {
   }, [news.length]);
 
   useEffect(() => {
-    // Ссылка для fallback-слайда из серверных настроек (remote config)
-    // Fallback slide link from server settings (remote config)
-    invoke<any>("get_remote_config").then((remote) => {
-      if (remote?.link_discord) {
-        setNews((prev) => {
-          const newNews = [...prev];
-          const wIndex = newNews.findIndex((n) => n.id === "fb1");
-          if (wIndex !== -1 && newNews[wIndex].link === "https://t.me/inflexus") {
-            newNews[wIndex] = { ...newNews[wIndex], link: remote.link_discord };
-          }
-          return newNews;
-        });
-      }
-    }).catch(console.error);
-  }, []);
+    // Ссылка для fallback-слайда берётся из общего контекста серверных настроек.
+    // Обновляется автоматически, когда провайдер подтянет свежие данные.
+    // The fallback slide link comes from the shared remote-config context.
+    // It updates automatically once the provider fetches fresh data.
+    const discord = config.link_discord;
+    if (discord) {
+      setNews((prev) => {
+        const newNews = [...prev];
+        const wIndex = newNews.findIndex((n) => n.id === "fb1");
+        if (wIndex !== -1 && newNews[wIndex].link === "https://t.me/inflexus") {
+          newNews[wIndex] = { ...newNews[wIndex], link: discord };
+        }
+        return newNews;
+      });
+    }
+  }, [config.link_discord]);
 
   const openLink = async (url: string) => {
     if (!url || url === "#") return;

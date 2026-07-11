@@ -1,0 +1,119 @@
+// =============================================================================
+// Перевод «сырых» ошибок в понятный текст / Friendly error translation
+// =============================================================================
+//
+// Бэкенд на Rust возвращает ошибки строками. Иногда это системные/сетевые
+// сообщения вроде "reqwest error: connection reset" — они пугают обычных
+// пользователей. Здесь мы сопоставляем такие сообщения с понятным русским
+// текстом. Если совпадений нет — показываем общее сообщение, а оригинал
+// добавляем мелким текстом (для поддержки/диагностики).
+//
+// The Rust backend returns errors as strings. Sometimes these are system/network
+// messages like "reqwest error: connection reset" that scare regular users.
+// Here we map such messages to clear Russian text. If nothing matches, we show a
+// generic message and append the original in small text (for support/diagnostics).
+// =============================================================================
+
+// Правило сопоставления: если в тексте ошибки встречается любой из `match`
+// (регистр не важен), показываем `message`.
+// Matching rule: if the error text contains any of `match` (case-insensitive),
+// show `message`.
+type ErrorRule = { match: string[]; message: string };
+
+const ERROR_RULES: ErrorRule[] = [
+  {
+    match: ["connection reset", "connection closed", "connection aborted", "broken pipe"],
+    message: "Связь с сервером прервалась. Проверьте интернет и попробуйте снова.",
+  },
+  {
+    match: ["timed out", "timeout", "истек", "истёк", "тайм-аут", "operation timed out"],
+    message: "Сервер не отвечает (превышено время ожидания). Проверьте интернет и попробуйте позже.",
+  },
+  {
+    match: [
+      "dns",
+      "failed to lookup",
+      "name or service not known",
+      "nodename nor servname",
+      "resolve",
+    ],
+    message: "Не удалось найти сервер. Проверьте интернет-соединение.",
+  },
+  {
+    match: ["connection refused", "connect error", "connectionreset", "tcp connect"],
+    message: "Не удалось подключиться к серверу. Возможно, он временно недоступен.",
+  },
+  {
+    match: ["certificate", "tls", "ssl", "invalid peer certificate"],
+    message: "Проблема с защищённым соединением. Проверьте дату/время на компьютере и антивирус.",
+  },
+  {
+    match: ["ошибка соединения", "http client error", "reqwest", "error sending request"],
+    message: "Не удалось связаться с сервером. Проверьте интернет и попробуйте снова.",
+  },
+  {
+    match: ["подпись манифеста", "signature", "недействительна"],
+    message: "Проверка подлинности файлов не прошла. Обновите лаунчер до последней версии.",
+  },
+  {
+    match: ["расшифровать", "decrypt", "ключ шифрования", "неверный ключ"],
+    message: "Не удалось прочитать данные сервера. Обновите лаунчер до последней версии.",
+  },
+  {
+    match: ["hash mismatch", "хэш", "hash", "integrity", "целостност"],
+    message: "Файл скачался с ошибкой. Попробуйте запустить снова — лаунчер докачает его заново.",
+  },
+  {
+    match: ["no space", "недостаточно места", "disk full", "not enough space"],
+    message: "На диске недостаточно места. Освободите место и попробуйте снова.",
+  },
+  {
+    match: ["permission denied", "access is denied", "отказано в доступе", "os error 5"],
+    message: "Недостаточно прав. Запустите лаунчер от имени администратора или проверьте антивирус.",
+  },
+  {
+    match: ["java"],
+    message: "Проблема с Java. Лаунчер попробует скачать её заново при следующем запуске.",
+  },
+  {
+    match: ["никнейм", "username", "имя"],
+    message: "Проверьте никнейм: 3–16 символов, латиница, цифры и «_».",
+  },
+];
+
+/** Приводит любую пойманную ошибку к строке. / Coerces any caught error into a string. */
+function errorToString(error: unknown): string {
+  if (error == null) return "";
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
+/**
+ * Возвращает понятное пользователю сообщение об ошибке.
+ * Returns a user-friendly error message.
+ */
+export function toFriendlyError(error: unknown): string {
+  const raw = errorToString(error).trim();
+  if (!raw) return "Произошла неизвестная ошибка. Попробуйте ещё раз.";
+
+  const lower = raw.toLowerCase();
+  const rule = ERROR_RULES.find((r) => r.match.some((m) => lower.includes(m.toLowerCase())));
+
+  if (rule) {
+    // Понятный текст + оригинал мелким шрифтом (в скобках) для диагностики.
+    // Friendly text + the original in small text (in parentheses) for diagnostics.
+    return `${rule.message}\n\n(${raw})`;
+  }
+
+  // Нет совпадений: если сообщение уже похоже на человеческое (русское, короткое) —
+  // показываем как есть; иначе общий текст с оригиналом.
+  // No match: if the message already looks human (Russian, short) — show it as is;
+  // otherwise a generic text with the original.
+  const looksHuman = /[а-яё]/i.test(raw) && raw.length < 160;
+  return looksHuman ? raw : `Произошла ошибка. Попробуйте ещё раз.\n\n(${raw})`;
+}

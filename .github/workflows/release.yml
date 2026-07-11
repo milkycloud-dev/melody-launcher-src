@@ -83,6 +83,12 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Ключи единого manifest V2.1 (build.rs зашивает их в бинарник, XOR-обфускация).
+          # Приватный ключ Ed25519 сюда НЕ добавляется — подпись делает только admin-panel.
+          # Unified V2.1 manifest keys (build.rs embeds them into the binary, XOR-obfuscated).
+          # The Ed25519 private key is NOT added here — only admin-panel signs the manifest.
+          MANIFEST_SYM_KEY: ${{ secrets.MANIFEST_SYM_KEY }}
+          MANIFEST_ED25519_PUB: ${{ secrets.MANIFEST_ED25519_PUB }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "NoteBuns Launcher ${{ github.ref_name }}"

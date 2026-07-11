@@ -83,6 +83,19 @@ fn set_client_error(message: impl Into<String>) -> String {
     message
 }
 
+/// Возвращает текущую метку времени (Unix, секунды) для обхода кэша.
+/// GitHub raw кэширует ответы ~5 минут; добавляя `?t=<ts>`, мы гарантированно
+/// получаем свежую версию файла, а не устаревшую из CDN.
+/// Returns the current Unix timestamp (seconds) for cache busting.
+/// GitHub raw caches responses for ~5 minutes; by appending `?t=<ts>` we always
+/// get a fresh version of the file instead of a stale one from the CDN.
+fn cache_bust_ts() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 // =============================================================================
 // Эмиттеры событий / Event Emitters
 // =============================================================================
@@ -376,17 +389,26 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     // --- Шаг 2: Получение манифеста / Step 2: Fetch manifest ---
     emit_launch(app, "Получение манифеста...", 5);
 
-    // Основной источник — GitHub, резервный — сервер
-    // Primary source — GitHub, fallback — server
+    // Единый зашифрованный манифест из /cloud. Основной источник — сервер,
+    // резервный — GitHub raw. К URL добавляем метку времени `?t=<ts>`, чтобы
+    // обойти 5-минутный CDN-кэш GitHub и промежуточные кэши.
+    // Unified encrypted manifest from /cloud. Primary source — server, fallback —
+    // GitHub raw. We append a timestamp `?t=<ts>` to bypass GitHub's 5-minute CDN
+    // cache and any intermediate caches.
     let manifest_future = async {
-        // Попытка 1: GitHub (основной) / Attempt 1: GitHub (primary)
-        let github_url = "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/manifest.json";
-        let mut res = utils::fetchmanifest::fetch_manifest(github_url).await;
+        let ts = cache_bust_ts();
+        // Попытка 1: сервер /cloud (основной) / Attempt 1: server /cloud (primary)
+        let primary = format!("https://download.inflexus.world/cloud/manifest.json?t={}", ts);
+        let mut res = utils::fetchmanifest::fetch_encrypted_manifest(&primary).await;
 
-        // Попытка 2: Сервер (резервный) / Attempt 2: Server (fallback)
-        if res.is_none() {
-            tracing::warn!("GitHub manifest недоступен, пробуем сервер...");
-            res = utils::fetchmanifest::fetch_manifest("https://download.inflexus.world/manifest.json").await;
+        // Попытка 2: GitHub raw (резервный) / Attempt 2: GitHub raw (fallback)
+        if res.is_err() {
+            tracing::warn!("Основной манифест недоступен, пробуем GitHub...");
+            let fallback = format!(
+                "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/cloud/manifest.json?t={}",
+                ts
+            );
+            res = utils::fetchmanifest::fetch_encrypted_manifest(&fallback).await;
         }
         res
     };
@@ -395,15 +417,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 
     let (manifest_result, release_result) = tokio::join!(manifest_future, release_future);
 
-    let manifest_data = manifest_result
-        .ok_or_else(|| {
-            let err = get_last_error_value();
-            if err.is_empty() {
-                set_client_error("Не удалось получить manifest.json")
-            } else {
-                set_client_error(err)
-            }
-        })?;
+    let manifest_data = manifest_result.map_err(|e| set_client_error(e))?;
 
     // --- Шаг 3: Проверка обновлений лаунчера / Step 3: Check launcher updates ---
     if let Some(release) = release_result {
@@ -420,28 +434,36 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 
     // --- Шаг 4: Проверка/скачивание Java / Step 4: Check/download Java ---
     #[cfg(target_os = "windows")]
-    let (java_url, java_hash, archive_name) = (
-        manifest_data
+    let (java_url, java_hash, archive_name) = {
+        let jm = manifest_data
             .java_windows
-            .urls
-            .first()
-            .cloned()
-            .ok_or_else(|| set_client_error("В manifest отсутствует ссылка на Java для Windows"))?,
-        manifest_data.java_windows.hash.clone(),
-        "java.zip",
-    );
+            .as_ref()
+            .ok_or_else(|| set_client_error("В manifest отсутствует блок Java для Windows"))?;
+        (
+            jm.urls
+                .first()
+                .cloned()
+                .ok_or_else(|| set_client_error("В manifest отсутствует ссылка на Java для Windows"))?,
+            jm.hash.clone(),
+            "java.zip",
+        )
+    };
 
     #[cfg(target_os = "linux")]
-    let (java_url, java_hash, archive_name) = (
-        manifest_data
+    let (java_url, java_hash, archive_name) = {
+        let jm = manifest_data
             .java_linux
-            .urls
-            .first()
-            .cloned()
-            .ok_or_else(|| set_client_error("В manifest отсутствует ссылка на Java для Linux"))?,
-        manifest_data.java_linux.hash.clone(),
-        "java.tar.gz",
-    );
+            .as_ref()
+            .ok_or_else(|| set_client_error("В manifest отсутствует блок Java для Linux"))?;
+        (
+            jm.urls
+                .first()
+                .cloned()
+                .ok_or_else(|| set_client_error("В manifest отсутствует ссылка на Java для Linux"))?,
+            jm.hash.clone(),
+            "java.tar.gz",
+        )
+    };
 
     let java_archive_path = game_dir.join(archive_name);
     let java_dest_dir = game_dir.join("runtime").join("java");
@@ -495,21 +517,13 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         .ok_or_else(|| set_client_error("Не удалось найти бинарник Java после распаковки"))?;
 
     // --- Шаг 5: Синхронизация файлов клиента / Step 5: Synchronize client files ---
-    emit_launch(app, "Получение списка файлов...", 45);
-
-    let index_url = manifest_data
-        .index_urls
-        .first()
-        .cloned()
-        .ok_or_else(|| set_client_error("В manifest отсутствует index_urls[0]"))?;
-
-    let index_manifest = utils::fetchmanifest::fetch_index(&index_url)
-        .await
-        .map_err(|e| set_client_error(e.to_string()))?;
-
+    // Списки архивов и файлов теперь лежат прямо в едином манифесте (manifest_data),
+    // отдельного запроса за index.json больше нет.
+    // Archive and file listings now live directly in the unified manifest
+    // (manifest_data); there is no longer a separate request for index.json.
     emit_launch(app, "Синхронизация файлов...", 55);
 
-    minecraft::sync::sync_and_download_game(&game_dir, &index_manifest, app, &config, manifest_data.fallbacks.as_ref())
+    minecraft::sync::sync_and_download_game(&game_dir, &manifest_data, app, &config, manifest_data.fallbacks.as_ref())
         .await
         .map_err(|e| set_client_error(format!("Ошибка синхронизации: {}", e)))?;
 
@@ -585,7 +599,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     //   On game close — show launcher window (NOT exit!)
     let app_handle = app.clone();
     let game_dir_clone = game_dir.clone();
-    let manifest_clone = index_manifest.clone();
+    let manifest_clone = manifest_data.clone();
 
     tokio::spawn(async move {
         let mut checks = 0;

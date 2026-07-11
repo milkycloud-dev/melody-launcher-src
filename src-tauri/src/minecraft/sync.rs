@@ -133,8 +133,19 @@ impl DownloadProgress {
 // Структуры индекс-манифеста / Index Manifest Structures
 // =============================================================================
 
-/// Индекс-манифест: описание всех файлов и архивов клиента.
-/// Index manifest: description of all client files and archives.
+/// Единый манифест V2.1: и метаданные (Java, версии, обновления), и списки файлов.
+///
+/// Раньше это было два файла: `manifest.json` (метаданные + `index_urls`) и
+/// `index.json` (архивы + файлы). В V2.1 всё объединено в один зашифрованный файл
+/// `/cloud/manifest.json`. Метаданные помечены `Option`, чтобы структура оставалась
+/// совместимой со старым `index.json`, если вдруг встретится.
+///
+/// Unified V2.1 manifest: both metadata (Java, versions, updates) and file listings.
+///
+/// Previously this was two files: `manifest.json` (metadata + `index_urls`) and
+/// `index.json` (archives + files). In V2.1 everything is merged into a single
+/// encrypted file `/cloud/manifest.json`. Metadata fields are `Option` so the struct
+/// stays compatible with the old `index.json` if one is ever encountered.
 #[derive(Deserialize, Debug, Clone)]
 pub struct IndexManifest {
     /// Архивы (ZIP-файлы с модами, шейдерами, etc.)
@@ -146,6 +157,26 @@ pub struct IndexManifest {
     /// Individual files (configs, libraries, assets)
     #[serde(default)]
     pub files: HashMap<String, FileEntry>,
+
+    // --- Метаданные (перенесены из старого manifest.json) / Metadata (moved from the old manifest.json) ---
+    /// Требуемая версия Java (например, "21") / Required Java version (e.g. "21")
+    #[serde(default)]
+    pub java_version: Option<String>,
+    /// Ссылки и хэш Java для Windows / Java links and hash for Windows
+    #[serde(default)]
+    pub java_windows: Option<crate::utils::fetchmanifest::JavaManifest>,
+    /// Ссылки и хэш Java для Linux / Java links and hash for Linux
+    #[serde(default)]
+    pub java_linux: Option<crate::utils::fetchmanifest::JavaManifest>,
+    /// Версия Minecraft (например, "1.21.1") / Minecraft version (e.g. "1.21.1")
+    #[serde(default)]
+    pub minecraft_version: Option<String>,
+    /// Актуальная версия лаунчера / Current launcher version
+    #[serde(default)]
+    pub launcher_version: Option<String>,
+    /// Резервные ссылки (Java, библиотеки, ассеты) / Fallback links (Java, libraries, assets)
+    #[serde(default)]
+    pub fallbacks: Option<crate::utils::fetchmanifest::Fallbacks>,
 }
 
 /// Запись архива в индекс-манифесте.
