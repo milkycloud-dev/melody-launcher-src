@@ -21,6 +21,7 @@ import { homeDir, join } from "@tauri-apps/api/path";
 import { X, Monitor, Cpu, FolderOpen } from "lucide-react";
 import { IoMdSettings } from "react-icons/io";
 import { Portal } from "../Portal";
+import { toFriendlyError } from "../../utils/friendlyError";
 
 // Тип пользовательского конфига (совпадает с Rust UserConfig)
 // User config type (matches Rust UserConfig)
@@ -84,6 +85,9 @@ export default function SettingsModal({ open, onClose }: Props) {
   const [cfg, setCfg] = useState<UserConfig>(DEFAULT_CONFIG);
   const [saved, setSaved] = useState(false);
   const [defaultPath, setDefaultPath] = useState<string>("Загрузка пути...");
+  // Текст ошибки для показа пользователю (перевод «сырых» ошибок Rust).
+  // Error text to show the user (translation of raw Rust errors).
+  const [errorText, setErrorText] = useState<string>("");
 
   useEffect(() => {
     if (open) {
@@ -121,6 +125,7 @@ export default function SettingsModal({ open, onClose }: Props) {
       }
     } catch (e) {
       console.error(e);
+      setErrorText(toFriendlyError(e));
     }
   }
 
@@ -130,6 +135,7 @@ export default function SettingsModal({ open, onClose }: Props) {
   // Server settings in remote_settings.json are NOT affected.
   async function handleSave() {
     try {
+      setErrorText("");
       const validCfg = validateConfig(cfg);
       setCfg(validCfg);
 
@@ -141,6 +147,9 @@ export default function SettingsModal({ open, onClose }: Props) {
       }, 800);
     } catch (e) {
       console.error(e);
+      // Раньше ошибка сохранения молча уходила в консоль — теперь показываем её пользователю.
+      // Previously a save error silently went to the console — now we show it to the user.
+      setErrorText(toFriendlyError(e));
     }
   }
 
@@ -344,6 +353,13 @@ export default function SettingsModal({ open, onClose }: Props) {
               </div>
             </section>
           </div>
+
+          {/* Сообщение об ошибке (если есть) / Error message (if any) */}
+          {errorText && (
+            <div className="mx-6 mb-1 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300 whitespace-pre-line">
+              {errorText}
+            </div>
+          )}
 
           {/* Кнопки: Отмена / Сохранить / Buttons: Cancel / Save */}
           <div className="flex gap-3 px-6 py-4 border-t border-white/10">

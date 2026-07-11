@@ -54,3 +54,21 @@ logs/
 *.p12
 _dev_scripts/
 
+# Архив старого кода (не для репозитория) / Old code archive (not for the repo)
+old/
+
+# Рабочие логи агента, бэкапы и КЛЮЧИ (никогда не коммитить)
+# Agent working logs, backups and KEYS (never commit)
+logs-agent/
+
+# Файлы криптографических ключей manifest V2.1 (см. logs-agent/keys/README-KEYS.md)
+# V2.1 manifest cryptographic key files (see logs-agent/keys/README-KEYS.md)
+*.key
+private_ed25519*
+manifest_key*
+manifest_sym*
+
+# Админ-панель — отдельный проект со своим git-репозиторием (не вкладывать сюда)
+# Admin panel is a separate project with its own git repository (do not embed here)
+admin-panel-minecraft/
+

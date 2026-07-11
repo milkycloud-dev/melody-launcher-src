@@ -19,13 +19,13 @@
     "https://download.inflexus.world/client/index.json"
   ],
   "files_base_url": "https://download.inflexus.world/client/",
-  "launcher_version": "1.2.2",
-  "launcher_windows_url": "https://github.com/milkycloud-dev/melody-launcher-minecraft/releases/latest/download/NoteBuns-Portable-v1.2.2.exe",
-  "launcher_linux_url": "https://download.inflexus.world/client/versions/NoteBuns_1.2.0_amd64.AppImage",
+  "launcher_version": "2.1.0",
+  "launcher_windows_url": "https://github.com/milkycloud-dev/melody-launcher-minecraft/releases/latest/download/NoteBuns-Portable-V2.1.0.exe",
+  "launcher_linux_url": "https://github.com/milkycloud-dev/melody-launcher-minecraft/releases/latest/download/NoteBuns_2.1.0_amd64.AppImage",
   "launcher_windows_hash": "",
   "launcher_linux_hash": "",
   "launcher_windows_sha256": "",
-  "launcher_linux_sha256": "6eb365052c0bc8def3a3706c79ccc36db589348de863636bbd49f1a265b07327",
+  "launcher_linux_sha256": "",
   "fallbacks": {
     "java_windows": "https://download.inflexus.world/java/OpenJDK21U-jdk_x64_windows_hotspot_21.0.9_10.zip",
     "java_linux": "https://download.inflexus.world/java/OpenJDK21U-jdk_x64_linux_hotspot_21.0.9_10.tar.gz",

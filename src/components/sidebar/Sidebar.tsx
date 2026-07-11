@@ -21,6 +21,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import SettingsModal from "../settings/SettingsModal";
 import Modal from "../modal/Modal";
 import { FaShop } from "react-icons/fa6";
+import { useRemoteConfig } from "../../context/RemoteConfigContext";
+import { toFriendlyError } from "../../utils/friendlyError";
 
 // Статусы кнопки "Играть" / "Play" button states
 type Status = "idle" | "loading" | "launched" | "error";
@@ -36,15 +38,10 @@ type UserConfig = {
   game_dir: string | null;
 };
 
-// Серверные настройки (из remote_settings.json, read-only)
-// Server settings (from remote_settings.json, read-only)
-type RemoteConfig = {
-  link_telegram: string;
-  link_discord: string;
-  link_shop: string;
-  link_news: string;
-  launcher_logo: string;
-};
+// Серверные настройки теперь берутся из общего контекста RemoteConfigContext,
+// поэтому локальный тип/состояние здесь больше не нужны.
+// Server settings now come from the shared RemoteConfigContext, so a local
+// type/state is no longer needed here.
 
 // Событие прогресса загрузки от Rust
 // Download progress event from Rust
@@ -121,14 +118,6 @@ const DEFAULT_USER_CONFIG: UserConfig = {
   fullscreen: false,
 };
 
-const DEFAULT_REMOTE_CONFIG: RemoteConfig = {
-  link_telegram: "https://t.me/inflexus",
-  link_discord: "https://discord.gg/wH4Dz62fFD",
-  link_shop: "https://notebuns.easydonate.ru/",
-  link_news: "https://t.me/inflexus",
-  launcher_logo: "/images/bun.png",
-};
-
 const Sidebar = () => {
   const [status, setStatus] = useState<Status>("idle");
   const [errorModal, setErrorModal] = useState("");
@@ -136,24 +125,20 @@ const Sidebar = () => {
   const [progress, setProgress] = useState<LaunchEvent | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Раздельные конфиги: пользовательский и серверный
-  // Separate configs: user and server
+  // Пользовательский конфиг — локально; серверный — из общего контекста
+  // (обновляется на лету, когда провайдер подтянет свежие настройки).
+  // User config — local; server config — from the shared context
+  // (updates on the fly once the provider fetches fresh settings).
   const [userConfig, setUserConfig] = useState<UserConfig>(DEFAULT_USER_CONFIG);
-  const [remoteConfig, setRemoteConfig] = useState<RemoteConfig>(DEFAULT_REMOTE_CONFIG);
+  const { config: remoteConfig } = useRemoteConfig();
 
-  // Загрузка обоих конфигов из Rust
-  // Load both configs from Rust
+  // Загрузка пользовательского конфига из Rust
+  // Load the user config from Rust
   const loadConfigs = useCallback(() => {
     invoke<UserConfig>("get_config")
       .then((c) => {
         setUserConfig(c);
         setNickError(validateUsername(c.username));
-      })
-      .catch(() => {});
-
-    invoke<RemoteConfig>("get_remote_config")
-      .then((r) => {
-        setRemoteConfig(r);
       })
       .catch(() => {});
   }, []);
@@ -171,8 +156,10 @@ const Sidebar = () => {
     });
 
     // Подписка на ошибки запуска / Subscribe to launch errors
+    // Переводим «сырую» ошибку Rust в понятное сообщение перед показом.
+    // Translate the raw Rust error into a user-friendly message before showing it.
     const unlistenError = listen<string>("launch-error", (e) => {
-      setErrorModal(e.payload);
+      setErrorModal(toFriendlyError(e.payload));
       setStatus("idle");
       setProgress(null);
     });
@@ -223,7 +210,7 @@ const Sidebar = () => {
       // Если вернулся без ошибки — игра запущена, статус останется "launched"
       // If returned without error — game is running, status stays "launched"
     } catch (e) {
-      setErrorModal(String(e));
+      setErrorModal(toFriendlyError(e));
       setStatus("idle");
       setProgress(null);
     }
@@ -239,7 +226,7 @@ const Sidebar = () => {
     try {
       await exit(0);
     } catch (e) {
-      setErrorModal(String(e));
+      setErrorModal(toFriendlyError(e));
     }
   };
 
@@ -270,7 +257,15 @@ const Sidebar = () => {
           src={remoteConfig.launcher_logo || "/images/bun.png"}
           alt="logo"
           className="w-8 h-8 rounded-lg object-cover"
-          onError={(e) => (e.currentTarget.style.display = "none")}
+          onError={(e) => {
+            // Битая серверная ссылка -> локальный логотип (без бесконечного цикла).
+            // Broken server link -> local logo (without an endless retry loop).
+            if (!e.currentTarget.src.endsWith("/images/bun.png")) {
+              e.currentTarget.src = "/images/bun.png";
+            } else {
+              e.currentTarget.style.display = "none";
+            }
+          }}
         />
         <span className="text-white font-bold text-base tracking-tight select-none">
           NoteBuns
@@ -390,7 +385,7 @@ const Sidebar = () => {
         <NavItem
           icon={<FaShop />}
           label="Магазин"
-          onClick={() => openLink(remoteConfig.link_shop)}
+          onClick={() => openLink(remoteConfig.link_shop || "https://notebuns.easydonate.ru/")}
         />
       </div>
 
@@ -410,7 +405,7 @@ const Sidebar = () => {
         </button>
         <div className="text-center mt-2">
           <span className="text-[10px] text-gray-600 font-medium select-none tracking-widest">
-            v2.0.0
+            v2.1.0
           </span>
         </div>
       </div>

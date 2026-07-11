@@ -12,6 +12,7 @@ import { RiDiscordLine, RiTelegram2Fill } from "react-icons/ri";
 import { invoke } from "@tauri-apps/api/core";
 import { TwitchChip } from "./TwitchChip";
 import { SocialIconGroup } from "./SocialIconGroup";
+import { useRemoteConfig } from "../../context/RemoteConfigContext";
 
 type SocialKind = "telegram" | "youtube" | "discord";
 type SocialItem = { label: string; href: string };
@@ -50,28 +51,18 @@ const TWITCH_CHANNELS = [
   },
 ];
 
-// Тип серверных настроек (read-only)
-// Remote config type (read-only)
-type RemoteConfig = {
-  link_telegram: string;
-  link_discord: string;
-};
-
 export default function Header() {
   const logins = useMemo(() => TWITCH_CHANNELS.map((c) => c.login), []);
   const [liveMap, setLiveMap] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
-  const [telegramLink, setTelegramLink] = useState("https://t.me/inflexus");
-  const [discordLink, setDiscordLink] = useState("https://discord.gg/wH4Dz62fFD");
 
-  // Загрузка ссылок из серверных настроек (remote config)
-  // Load links from server settings (remote config)
-  useEffect(() => {
-    invoke<RemoteConfig>("get_remote_config").then((r) => {
-      if (r.link_telegram) setTelegramLink(r.link_telegram);
-      if (r.link_discord) setDiscordLink(r.link_discord);
-    }).catch(console.error);
-  }, []);
+  // Ссылки берём из общего контекста серверных настроек. Как только провайдер
+  // подтянет свежие данные с сервера, ссылки обновятся автоматически (без перезапуска).
+  // Links come from the shared remote-config context. As soon as the provider
+  // fetches fresh server data, the links update automatically (no restart).
+  const { config } = useRemoteConfig();
+  const telegramLink = config.link_telegram || "https://t.me/inflexus";
+  const discordLink = config.link_discord || "https://discord.gg/wH4Dz62fFD";
 
   // Опрос Twitch API каждые 30 сек / Poll Twitch API every 30 sec
   useEffect(() => {

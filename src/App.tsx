@@ -12,62 +12,44 @@
 // =============================================================================
 
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
 import Header from "./components/header/Header";
 import Sidebar from "./components/sidebar/Sidebar";
 import Slider from "./components/slider/Slider";
-
-// Тип серверных настроек (read-only, загружается из Rust)
-// Remote settings type (read-only, loaded from Rust)
-type RemoteConfig = {
-  link_telegram: string;
-  link_discord: string;
-  link_shop: string;
-  link_news: string;
-  enable_news: boolean;
-  launcher_bg: string;
-  launcher_logo: string;
-  java_args: string;
-};
+import { useRemoteConfig } from "./context/RemoteConfigContext";
 
 function App() {
-  const [showNews, setShowNews] = useState(true);
+  // Настройки берём из общего контекста. Загрузку/обновление делает провайдер:
+  // сперва мгновенно отдаёт кэш, затем подменяет свежими данными с сервера —
+  // поэтому здесь достаточно просто прочитать актуальное значение.
+  // Settings come from the shared context. The provider handles loading/refreshing:
+  // it returns the cache instantly, then swaps in fresh server data — so here we
+  // just read the current value.
+  const { config } = useRemoteConfig();
 
+  // Фон лаунчера: серверную картинку применяем ТОЛЬКО после успешной предзагрузки,
+  // иначе битая ссылка оставила бы окно без фона. По умолчанию — локальная картинка.
+  // Launcher background: apply the server image ONLY after a successful preload,
+  // otherwise a broken link would leave the window without a background.
+  const [bgUrl, setBgUrl] = useState("/images/note.jpg");
   useEffect(() => {
-    // Загрузка серверных настроек через Rust-команду.
-    // Rust сам делает HTTP-запрос к settings.json (GitHub → сервер fallback),
-    // парсит и сохраняет в remote_settings.json.
-    // Пользователь НЕ МОЖЕТ повлиять на этот процесс.
-    //
-    // Load remote settings via Rust command.
-    // Rust itself makes HTTP request to settings.json (GitHub → server fallback),
-    // parses and saves to remote_settings.json.
-    // User CANNOT influence this process.
-    invoke<RemoteConfig>("fetch_remote_settings")
-      .then((remote) => {
-        if (remote) {
-          setShowNews(remote.enable_news !== false);
-        }
-      })
-      .catch((err) => {
-        console.log("Failed to fetch remote settings:", err);
-        // Fallback: читаем кэшированные настройки
-        // Fallback: read cached settings
-        invoke<RemoteConfig>("get_remote_config")
-          .then((cached) => {
-            if (cached) {
-              setShowNews(cached.enable_news !== false);
-            }
-          })
-          .catch(() => {});
-      });
-  }, []);
+    const remoteBg = config.launcher_bg;
+    if (!remoteBg) return;
+    const probe = new Image();
+    probe.onload = () => setBgUrl(remoteBg);
+    probe.src = remoteBg;
+  }, [config.launcher_bg]);
+
+  const backgroundImage = `url('${bgUrl}')`;
+
+  // Показывать блок новостей, если он не отключён в серверных настройках.
+  // Show the news block unless it is disabled in server settings.
+  const showNews = config.enable_news !== false;
 
   return (
     <div
       className="flex h-screen w-screen bg-cover overflow-hidden bg-[#0f1117] transition-all duration-700"
-      style={{ backgroundImage: "url('/images/note.jpg')" }}
+      style={{ backgroundImage }}
     >
       <Sidebar />
 
