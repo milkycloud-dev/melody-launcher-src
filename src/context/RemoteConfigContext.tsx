@@ -55,7 +55,7 @@ export type RemoteConfig = {
 // Default values (until neither cache nor network has arrived).
 export const DEFAULT_REMOTE_CONFIG: RemoteConfig = {
   link_telegram: "https://t.me/inflexus",
-  link_discord: "https://discord.gg/wH4Dz62fFD",
+  link_discord: "https://discord.gg/KZhbk2UeQz",
   link_shop: "",
   link_news: "",
   enable_news: true,

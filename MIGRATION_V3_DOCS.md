@@ -1,7 +1,8 @@
-# MIGRATION V3 DOCS — NoteBuns Launcher 3.0.0 (milkycloud)
+# MIGRATION V3 DOCS — NoteBuns Launcher 3.0.x (milkycloud)
 
 Внутренняя документация: новая логика, архитектура папок и аварийный откат.
-Дата миграции: 2026-07-18. Сервер: `94.26.249.202` (`download.inflexus.world`).
+Дата миграции 3.0.0: 2026-07-18. Патч 3.0.1: см. §8. Сервер: `94.26.249.202`
+(`download.inflexus.world`).
 
 ---
 
@@ -15,9 +16,9 @@
 | Java | JDK 21.0.9 (zip с сервера) в `{game_dir}/runtime/java`, маркер `.version_hash` | **Portable JRE Temurin 21.0.11+10** в `{game_dir}/runtime/jre-21`. На каждом запуске `java -version` сверяется с точными строками сборки; при несовпадении — чистая переустановка. Старый `runtime/java` удаляется автоматически |
 | Конфиги на сервере | `client-config.zip` (архив) | Распакованы: `/cloud/config/` (264 файла), `/cloud/fancymenu_data/` — правятся прямо на сервере, индексатор подхватывает |
 | Смена папки игры | Баг: путь менялся, файлы не переносились → «вечная загрузка» | Фоновый перенос: глубокое копирование → SHA-256 верификация каждого файла → переключение конфига → удаление старой папки. Прогресс — события `relocate-status` |
-| RAM | 5120–12288 MB | **2048–12288 MB**, дефолт 5120; при ≤ 8 GB системной RAM дефолт безопасно снижается до 3072 |
-| Новости | 2 захардкоженные + `news.json` в корне | `/cloud/news/news_v3.json` (динамически, с размерами карточек 1x1/2x1/1x2/2x2). Пусто/оффлайн → 2 fallback-карточки в лаунчере. Управление — `news-redactor/` (Flet GUI) |
-| Прогресс-бар | Тонкая полоска в сайдбаре | Крупный чанковый бар в стиле Minecraft: %, MB/s, ETA, текущий файл |
+| RAM | 5120–12288 MB | **4096–12288 MB** (жёсткий пол, ниже нельзя ни авто, ни вручную); авто-дефолт 5120 MB (<16 GB системной RAM) или 6144 MB (≥16 GB); жёсткое предупреждение на минимуме 4096 MB *(уточнено в 3.0.1, см. §8)* |
+| Новости | 2 захардкоженные + `news.json` в корне | `/cloud/news/news_v3.json` (динамически, с размерами карточек 1x1/2x1/1x2/2x2, типы `card`/`carousel` *(carousel — с 3.0.1)*). Пусто/оффлайн → 2 fallback-карточки в лаунчере. Управление — `news-redactor/` (Flet GUI) |
+| Прогресс-бар | Тонкая полоска в сайдбаре | Компактный чанковый бар в стиле Minecraft под кнопкой «Играть»: %, текущий файл *(с 3.0.1 — без полноэкранного оверлея, см. §8)* |
 | Диагностика | — | При краше игры: модалка + «Скопировать диагностику» (crash-report, latest.log, launcher.log) |
 
 ## 2. Архитектура сервера (после миграции)
@@ -134,7 +135,7 @@ curl -sI https://download.inflexus.world/cloud/manifest.json | head -1
 | Обрыв сети | Сервер рвёт соединение на середине 2 раза → ретраи, файл цел, `.tmp` очищен, существующий файл не повреждён | OK |
 | Атомарность | Неверный SHA-256 → целевой файл не появляется/не портится | OK |
 | Перенос папки | copy→verify roundtrip (`relocation_copy_and_verify_roundtrip`), включая saves | OK |
-| RAM-лимиты | clamp 1024→2048, 99999→12288, дефолт по системной RAM | OK |
+| RAM-лимиты | clamp 1024→4096, 99999→12288, авто-дефолт по системной RAM (5120/6144) *(обновлено в 3.0.1)* | OK |
 | Java-валидация | Реальный Temurin 21.0.11+10 (Windows) проходит проверку строк; пустая папка — нет | OK |
 | Новости онлайн | Публикация через ServerClient редактора → публичный HTTP fetch со спанами | OK |
 | Новости оффлайн/пусто | `fetch_news` возвращает ошибку/пусто → NewsGrid показывает 2 fallback-карточки (логика фронта) | OK |
@@ -149,7 +150,23 @@ curl -sI https://download.inflexus.world/cloud/manifest.json | head -1
 - `src-tauri/src/java/download.rs` — Portable JRE 21.0.11+10, точные строки версии
 - `src-tauri/src/launcher/config.rs` — RAM-лимиты + systeminfo
 - `src-tauri/src/main.rs` — пайплайн, fetch_news, get_crash_diagnostics, relocate_game_dir
-- `src/components/news/NewsGrid.tsx` — сетка новостей со спанами + fallback
-- `src/components/progress/MinecraftProgress.tsx` — крупный MC-прогресс
-- `news-redactor/news_redactor.py` — Flet GUI редактор новостей
+- `src/components/news/NewsGrid.tsx` — сетка новостей со спанами + fallback + карусели
+- `src/components/progress/SidebarProgress.tsx` — компактный MC-прогресс под кнопкой «Играть»
+- `news-redactor/news_redactor.py` — Flet GUI редактор новостей (card + carousel)
 - `scratch/cloud_indexer_v3.py` — серверный авто-индексатор (копия)
+
+## 8. Changelog 3.0.1
+
+Патч-релиз поверх 3.0.0, без изменений серверной архитектуры (§2) и пайплайна
+запуска (§3) — только уточнение RAM-логики, косметика и новый тип новостей.
+
+| # | Изменение | Где |
+|---|---|---|
+| 1 | Discord-инвайт заменён на `https://discord.gg/KZhbk2UeQz` везде: `settings.json` (сервер), `RemoteConfigContext.tsx` (дефолт), `Header.tsx`, `NewsGrid.tsx` (fallback-карточка), `config.rs` (дефолт на стороне Rust, если используется) | код + сервер |
+| 2 | RAM: жёсткий пол поднят до **4096 MB** (было 2048→1024 в промежуточных итерациях) — ниже нельзя выбрать ни автоматически, ни вручную слайдером. Авто-дефолт: **5120 MB** при системной RAM < 16 GB, **6144 MB** при ≥ 16 GB. UI-подсказка «Оптимально: 6144–8192 MB» сохранена как независимая рекомендация. Жёсткое красное предупреждение показывается при выборе минимума (4096 MB): «Это минимально возможный объём... рекомендуем от 5–6 GB». Старые конфиги с 2048/3072 (< 3.0.1) автоматически поднимаются до 4096 обычным clamp'ом — специальная legacy-логика больше не нужна | `launcher/config.rs` (`MEMORY_MIN_MB`, `MEMORY_DEFAULT_MB`, `MEMORY_HIGH_SYSTEM_MB`, `MEMORY_HIGH_SYSTEM_DEFAULT_MB`, `default_memory_mb()`, `normalize()`), `SettingsModal.tsx`, `tests_v3.rs` |
+| 3 | Брендинг сайдбара: новая иконка `public/images/notebuns_icon.png`, заголовок в две строки — «NoteBuns» (bold) / «Minecraft Launcher» (secondary), высота шапки `h-[4.5rem]`. Заголовок окна/HTML → «NoteBuns Minecraft Launcher» | `Sidebar.tsx`, `index.html`, `tauri.conf.json` |
+| 4 | Убран полноэкранный оверлей `MinecraftProgress.tsx`. Вместо него — компактный чанковый MC-бар прямо под кнопкой «Играть» в сайдбаре (статус, %, текущий файл) | новый `progress/SidebarProgress.tsx` (заменяет удалённый `MinecraftProgress.tsx`), `Sidebar.tsx`, `App.tsx` |
+| 5 | Новости: новый тип карточки `"type": "carousel"` — горизонтальный scroll-snap прокрут массива `slides` (каждый слайд — свои `title`/`description`/`image`/`link`), занимает тот же `span`, что и обычная карточка. Записи без `type` продолжают считаться `"card"` (полная обратная совместимость) | Rust `NewsItem`/`NewsSlide` (`main.rs`), `NewsGrid.tsx` (+ `NewsCarousel`), `news_redactor.py` (переключатель типа + редактор слайдов) |
+| 6 | Документация: этот раздел; `README.md` актуализирован под архитектуру v3.0.x (динамические манифесты, portable JRE, новостная система) — убраны упоминания шифрованного манифеста v2.1 как основного механизма | `MIGRATION_V3_DOCS.md`, `README.md` |
+| 7 | Версия поднята до `3.0.1` во всех точках: `package.json`, `Cargo.toml`, `tauri.conf.json`, лейбл версии в `Sidebar.tsx`, `run.bat`, `dev.bat` | см. список файлов версии |
+| 8 | Пересборка: `npx tauri build --no-bundle --ci` (не `cargo build --release` — вызывает баг с `localhost`), коммит, форс-пуш `main`, тег `V3.0.1`, GitHub Release с портативным exe + SHA-256 | сборочный пайплайн |

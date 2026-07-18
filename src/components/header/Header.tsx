@@ -62,7 +62,7 @@ export default function Header() {
   // fetches fresh server data, the links update automatically (no restart).
   const { config } = useRemoteConfig();
   const telegramLink = config.link_telegram || "https://t.me/inflexus";
-  const discordLink = config.link_discord || "https://discord.gg/wH4Dz62fFD";
+  const discordLink = config.link_discord || "https://discord.gg/KZhbk2UeQz";
 
   // Опрос Twitch API каждые 30 сек / Poll Twitch API every 30 sec
   useEffect(() => {

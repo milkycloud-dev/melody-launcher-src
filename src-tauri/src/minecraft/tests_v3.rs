@@ -464,29 +464,80 @@ fn migration_not_triggered_on_clean_dir() {
 
 #[test]
 fn memory_clamps_to_new_limits() {
-    use crate::launcher::config::UserConfig;
+    use crate::launcher::config::{default_memory_mb, UserConfig};
     let mut c = UserConfig {
         username: "tester".into(),
-        memory_mb: 1024,
+        memory_mb: 99999,
         width: 1280,
         height: 720,
         game_dir: None,
         fullscreen: false,
     };
     c.normalize();
-    assert_eq!(c.memory_mb, 2048, "РјРёРЅРёРјСѓРј 2048 MB");
-
-    c.memory_mb = 2048;
-    c.normalize();
-    assert_eq!(c.memory_mb, 2048, "2048 MB вЂ” РґРѕРїСѓСЃС‚РёРјРѕРµ Р·РЅР°С‡РµРЅРёРµ");
-
-    c.memory_mb = 99999;
-    c.normalize();
-    assert_eq!(c.memory_mb, 12288, "РјР°РєСЃРёРјСѓРј 12288 MB");
+    assert_eq!(c.memory_mb, 12288, "максимум 12288 MB");
 
     c.memory_mb = 5120;
     c.normalize();
-    assert_eq!(c.memory_mb, 5120, "РґРµС„РѕР»С‚ 5120 MB РЅРµ РёСЃРєР°Р¶Р°РµС‚СЃСЏ");
+    assert_eq!(c.memory_mb, 5120, "осознанный выбор >= 4096 не искажается");
+
+    c.memory_mb = 8192;
+    c.normalize();
+    assert_eq!(c.memory_mb, 8192, "осознанный выбор >= 4096 не искажается (2)");
+
+    // Значение ниже пола не может быть осознанным выбором в текущем UI — заменяется
+    // умным авто-дефолтом (5120/6144), а НЕ тупо поднимается до пола 4096.
+    // A value below the floor can't be a deliberate choice in the current UI — it is
+    // replaced with the smart auto-default (5120/6144), NOT dumbly raised to the 4096 floor.
+    c.memory_mb = 1024;
+    c.normalize();
+    assert_eq!(c.memory_mb, default_memory_mb(), "ниже пола -> умный авто-дефолт, а не голый пол 4096");
+}
+
+#[test]
+fn legacy_pre_301_memory_values_bump_to_smart_default_not_bare_floor() {
+    use crate::launcher::config::{default_memory_mb, UserConfig, MEMORY_MIN_MB};
+    let mut c = UserConfig {
+        username: "tester".into(),
+        memory_mb: 2048,
+        width: 1280,
+        height: 720,
+        game_dir: None,
+        fullscreen: false,
+    };
+    c.normalize();
+    assert_eq!(
+        c.memory_mb,
+        default_memory_mb(),
+        "старый минимум 2048 (< 3.0.1) -> умный авто-дефолт (5120/6144), баг: не должен застывать на голом полу 4096"
+    );
+
+    c.memory_mb = 3072;
+    c.normalize();
+    assert_eq!(
+        c.memory_mb,
+        default_memory_mb(),
+        "старый low-system дефолт 3072 (< 3.0.1) -> умный авто-дефолт, а не 4096"
+    );
+
+    // Санити: сам умный дефолт никогда не ниже жёсткого пола.
+    // Sanity: the smart default itself is never below the hard floor.
+    assert!(default_memory_mb() >= MEMORY_MIN_MB);
+}
+
+#[test]
+fn zero_memory_uses_auto_default_never_below_4096() {
+    use crate::launcher::config::{default_memory_mb, UserConfig};
+    let mut c = UserConfig {
+        username: "tester".into(),
+        memory_mb: 0,
+        width: 1280,
+        height: 720,
+        game_dir: None,
+        fullscreen: false,
+    };
+    c.normalize();
+    assert!(c.memory_mb >= 4096, "авто-дефолт никогда меньше 4096 MB");
+    assert_eq!(c.memory_mb, default_memory_mb(), "0 -> тот же умный авто-дефолт, что и для легаси-значений");
 }
 
 #[test]
@@ -494,10 +545,10 @@ fn default_memory_respects_system_ram() {
     use crate::launcher::config::{default_memory_mb, total_system_memory_mb};
     let total = total_system_memory_mb();
     let def = default_memory_mb();
-    if total > 0 && total <= 8192 {
-        assert_eq!(def, 3072);
+    if total >= 16384 {
+        assert_eq!(def, 6144, "≥16 GB системной RAM -> авто-дефолт 6144 MB");
     } else {
-        assert_eq!(def, 5120);
+        assert_eq!(def, 5120, "<16 GB системной RAM -> авто-дефолт 5120 MB");
     }
 }
 

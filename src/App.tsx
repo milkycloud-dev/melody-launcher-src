@@ -16,7 +16,6 @@ import "./App.css";
 import Header from "./components/header/Header";
 import Sidebar from "./components/sidebar/Sidebar";
 import NewsGrid from "./components/news/NewsGrid";
-import MinecraftProgress from "./components/progress/MinecraftProgress";
 import { useRemoteConfig } from "./context/RemoteConfigContext";
 
 function App() {
@@ -60,10 +59,6 @@ function App() {
         <main className="flex-1 overflow-y-auto px-6 py-4">
           {showNews && <NewsGrid />}
         </main>
-
-        {/* Крупный Minecraft-прогресс поверх контента при загрузке */}
-        {/* Large Minecraft-styled progress overlay while downloading */}
-        <MinecraftProgress />
       </div>
     </div>
   );
