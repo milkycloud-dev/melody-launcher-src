@@ -52,6 +52,14 @@ type LaunchEvent = {
   eta_seconds?: number;
   downloaded_mb?: number;
   total_mb?: number;
+  current_file?: string;
+};
+
+// Событие закрытия игры (V3: с информацией о краше)
+// Game-closed event (V3: with crash information)
+type GameClosedEvent = {
+  crashed: boolean;
+  exit_code: number | null;
 };
 
 /// Валидация никнейма: 3-16 символов, a-z, A-Z, 0-9, _
@@ -124,6 +132,9 @@ const Sidebar = () => {
   const [nickError, setNickError] = useState("");
   const [progress, setProgress] = useState<LaunchEvent | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Модалка диагностики после краша игры / Crash diagnostics modal
+  const [crashModal, setCrashModal] = useState(false);
+  const [diagCopied, setDiagCopied] = useState(false);
 
   // Пользовательский конфиг — локально; серверный — из общего контекста
   // (обновляется на лету, когда провайдер подтянет свежие настройки).
@@ -165,12 +176,16 @@ const Sidebar = () => {
     });
 
     // Подписка на событие закрытия игры: показать лаунчер, сбросить статус.
-    // Subscribe to game-closed event: show launcher, reset status.
-    // Это автооткрытие лаунчера при закрытии Minecraft.
-    // This is the auto-reopen launcher feature when Minecraft closes.
-    const unlistenGameClosed = listen("game-closed", () => {
+    // При краше (ненулевой код выхода) — предложить диагностику.
+    // Subscribe to game-closed: show launcher, reset status.
+    // On a crash (non-zero exit code) — offer diagnostics.
+    const unlistenGameClosed = listen<GameClosedEvent>("game-closed", (e) => {
       setStatus("idle");
       setProgress(null);
+      if (e.payload && e.payload.crashed) {
+        setDiagCopied(false);
+        setCrashModal(true);
+      }
     });
 
     return () => {
@@ -353,26 +368,16 @@ const Sidebar = () => {
           </span>
         </button>
 
-        {/* Прогресс-бар загрузки / Download progress bar */}
+        {/* Компактный статус (основной Minecraft-прогресс — оверлей в центре) */}
+        {/* Compact status (the main Minecraft progress bar is the center overlay) */}
         {isLoading && progress && (
-          <div className="space-y-1.5 px-1 animate-fade-in">
-            <div className="flex justify-between items-center">
-              <p className="text-xs text-gray-400 line-clamp-1 pr-2">
-                {progress.status}
-              </p>
-              <span className="text-xs text-gray-500 shrink-0">
-                {progress.progress}%
-              </span>
-            </div>
-
-            <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden mt-2 relative">
-              <div
-                className="absolute inset-y-0 left-0 bg-gradient-to-r from-green-500/80 to-emerald-400 rounded-full transition-all duration-200 ease-out"
-                style={{ width: `${progress.progress}%` }}
-              >
-                <div className="absolute inset-0 bg-white/20 w-full animate-[shimmer_1.5s_infinite] -skew-x-12" style={{ backgroundImage: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.4), transparent)' }} />
-              </div>
-            </div>
+          <div className="flex justify-between items-center px-1 animate-fade-in">
+            <p className="text-xs text-gray-400 line-clamp-1 pr-2">
+              {progress.status}
+            </p>
+            <span className="text-xs text-green-400 font-mono shrink-0">
+              {progress.progress}%
+            </span>
           </div>
         )}
 
@@ -403,9 +408,12 @@ const Sidebar = () => {
           <IoExitOutline className="text-lg shrink-0" />
           <span>Выход</span>
         </button>
-        <div className="text-center mt-2">
-          <span className="text-[10px] text-gray-600 font-medium select-none tracking-widest">
-            v2.1.0
+        <div className="flex items-center justify-center gap-1.5 mt-2 select-none">
+          <span className="text-[10px] text-gray-600 font-medium tracking-widest">
+            v3.0.0
+          </span>
+          <span className="text-[9px] text-gray-700 tracking-wide">
+            milkycloud
           </span>
         </div>
       </div>
@@ -423,6 +431,51 @@ const Sidebar = () => {
         message={errorModal}
         onClose={() => setErrorModal("")}
       />
+
+      {/* Модалка диагностики после краша игры / Post-crash diagnostics modal */}
+      {crashModal && (
+        <div
+          className="fixed inset-0 z-999 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          onClick={(e) => e.target === e.currentTarget && setCrashModal(false)}
+        >
+          <div className="w-96 rounded-2xl bg-[#111111] border border-red-500/30 shadow-2xl p-6">
+            <h3 className="text-white font-semibold text-base mb-2">
+              Игра завершилась с ошибкой
+            </h3>
+            <p className="text-gray-400 text-sm mb-5">
+              Похоже, Minecraft или Java аварийно закрылись. Скопируйте
+              диагностику (логи и crash-report) и отправьте её в поддержку.
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setCrashModal(false)}
+                className="flex-1 py-2.5 rounded-xl text-sm text-gray-400 border border-white/10 hover:border-white/20 hover:text-white transition-colors"
+              >
+                Закрыть
+              </button>
+              <button
+                onClick={async () => {
+                  try {
+                    const report = await invoke<string>("get_crash_diagnostics");
+                    await navigator.clipboard.writeText(report);
+                    setDiagCopied(true);
+                  } catch (e) {
+                    setCrashModal(false);
+                    setErrorModal(toFriendlyError(e));
+                  }
+                }}
+                className={`flex-1 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                  diagCopied
+                    ? "bg-green-500/20 text-green-400 border border-green-500/30"
+                    : "bg-red-500/20 text-red-300 border border-red-500/30 hover:bg-red-500/30"
+                }`}
+              >
+                {diagCopied ? "Скопировано ✓" : "Скопировать диагностику"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 };

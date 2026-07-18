@@ -40,8 +40,8 @@ pub struct UserConfig {
     /// In-game nickname (3-16 chars, a-z, 0-9, _)
     pub username: String,
 
-    /// Объём выделяемой оперативной памяти в MB (5120-12288)
-    /// Allocated RAM size in MB (5120-12288)
+    /// Объём выделяемой оперативной памяти в MB (2048-12288, по умолчанию 5120)
+    /// Allocated RAM size in MB (2048-12288, default 5120)
     /// Эта память будет передана Java машине через аргумент -Xmx
     /// This memory will be passed to the Java machine via the -Xmx argument
     pub memory_mb: u32,
@@ -66,13 +66,51 @@ pub struct UserConfig {
     pub fullscreen: bool,
 }
 
+// =============================================================================
+// Лимиты выделяемой памяти / RAM allocation limits
+// =============================================================================
+
+/// Минимально допустимый объём RAM (MB) / Minimum allowed RAM (MB)
+pub const MEMORY_MIN_MB: u32 = 2048;
+/// Максимально допустимый объём RAM (MB) / Maximum allowed RAM (MB)
+pub const MEMORY_MAX_MB: u32 = 12288;
+/// Стандартное значение RAM (MB) / Standard default RAM (MB)
+pub const MEMORY_DEFAULT_MB: u32 = 5120;
+/// Безопасное значение для слабых ПК (≤ 8 GB RAM) / Safe default for low-RAM PCs (≤ 8 GB)
+pub const MEMORY_LOW_SYSTEM_MB: u32 = 3072;
+
+/// Определить дефолтное выделение RAM с учётом объёма памяти системы:
+/// если у ОС 8 GB или меньше — безопасно понижаем дефолт до 3072 MB,
+/// иначе стандартные 5120 MB.
+/// Determine the default RAM allocation based on total system memory: if the OS
+/// has 8 GB or less, the default is safely lowered to 3072 MB, otherwise the
+/// standard 5120 MB is used.
+pub fn default_memory_mb() -> u32 {
+    let total_mb = total_system_memory_mb();
+    if total_mb > 0 && total_mb <= 8192 {
+        MEMORY_LOW_SYSTEM_MB
+    } else {
+        MEMORY_DEFAULT_MB
+    }
+}
+
+/// Общий объём физической RAM системы в MB (0, если определить не удалось).
+/// Total physical system RAM in MB (0 if it could not be determined).
+pub fn total_system_memory_mb() -> u32 {
+    use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+    let sys = System::new_with_specifics(
+        RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
+    );
+    (sys.total_memory() / 1024 / 1024) as u32
+}
+
 /// Значения по умолчанию для новых игроков, у которых еще нет config.json
 /// Default values for new players who don't have a config.json yet
 impl Default for UserConfig {
     fn default() -> Self {
         Self {
             username: "".to_string(),
-            memory_mb: 5120,
+            memory_mb: default_memory_mb(),
             width: 1280,
             height: 720,
             game_dir: None,
@@ -102,8 +140,12 @@ impl UserConfig {
     /// Нормализация пользовательских данных: ограничение диапазонов, фильтрация символов.
     /// Normalizes user data: clamps ranges, filters invalid characters.
     pub fn normalize(&mut self) {
-        // Ограничение памяти / Clamp memory
-        self.memory_mb = self.memory_mb.clamp(5120, 12288);
+        // Ограничение памяти: минимум 2048 MB, максимум 12288 MB
+        // Clamp memory: minimum 2048 MB, maximum 12288 MB
+        if self.memory_mb == 0 {
+            self.memory_mb = default_memory_mb();
+        }
+        self.memory_mb = self.memory_mb.clamp(MEMORY_MIN_MB, MEMORY_MAX_MB);
 
         // Ограничение разрешения / Clamp resolution
         self.width = self.width.clamp(800, 1920);
@@ -282,6 +324,28 @@ pub fn get_remote_config(app: AppHandle) -> RemoteConfig {
             .and_then(|data| serde_json::from_str::<RemoteConfig>(&data).ok())
             .unwrap_or_default(),
         _ => RemoteConfig::default(), // Если файла нет, возвращаем дефолтные ссылки / If no file, return defaults
+    }
+}
+
+/// Информация о лимитах RAM для фронтенда (слайдер настроек).
+/// RAM limit info for the frontend (settings slider).
+#[derive(Serialize, Clone)]
+pub struct MemoryInfo {
+    pub min_mb: u32,
+    pub max_mb: u32,
+    pub default_mb: u32,
+    pub system_total_mb: u32,
+}
+
+/// Возвращает лимиты выделяемой памяти и объём RAM системы.
+/// Returns RAM allocation limits and total system memory.
+#[tauri::command]
+pub fn get_memory_info() -> MemoryInfo {
+    MemoryInfo {
+        min_mb: MEMORY_MIN_MB,
+        max_mb: MEMORY_MAX_MB,
+        default_mb: default_memory_mb(),
+        system_total_mb: total_system_memory_mb(),
     }
 }
 

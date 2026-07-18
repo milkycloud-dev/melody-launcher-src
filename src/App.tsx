@@ -15,7 +15,8 @@ import { useEffect, useState } from "react";
 import "./App.css";
 import Header from "./components/header/Header";
 import Sidebar from "./components/sidebar/Sidebar";
-import Slider from "./components/slider/Slider";
+import NewsGrid from "./components/news/NewsGrid";
+import MinecraftProgress from "./components/progress/MinecraftProgress";
 import { useRemoteConfig } from "./context/RemoteConfigContext";
 
 function App() {
@@ -53,12 +54,16 @@ function App() {
     >
       <Sidebar />
 
-      {/* Основной контент (хедер + слайдер новостей) / Main content */}
-      <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
+      {/* Основной контент (хедер + сетка новостей) / Main content */}
+      <div className="flex flex-col flex-1 min-w-0 overflow-hidden relative">
         <Header />
         <main className="flex-1 overflow-y-auto px-6 py-4">
-          {showNews && <Slider />}
+          {showNews && <NewsGrid />}
         </main>
+
+        {/* Крупный Minecraft-прогресс поверх контента при загрузке */}
+        {/* Large Minecraft-styled progress overlay while downloading */}
+        <MinecraftProgress />
       </div>
     </div>
   );

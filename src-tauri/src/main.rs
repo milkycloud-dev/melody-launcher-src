@@ -55,16 +55,39 @@ pub struct LaunchEvent {
     /// Всего MB / Total MB
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_mb: Option<f64>,
+    /// Имя текущего скачиваемого файла / Name of the file currently downloading
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_file: Option<String>,
 }
 
-/// Структура новостной записи.
-/// News item structure.
+/// Событие закрытия игры (с информацией о краше).
+/// Game-closed event (with crash information).
+#[derive(Serialize, Clone)]
+pub struct GameClosedEvent {
+    pub crashed: bool,
+    pub exit_code: Option<i32>,
+}
+
+/// Структура новостной записи V3 (загружается из /cloud/news/news_v3.json).
+/// `span` задаёт размер карточки в сетке: "1x1", "2x1" или "2x2".
+/// V3 news item structure (fetched from /cloud/news/news_v3.json).
+/// `span` sets the card size in the grid: "1x1", "2x1" or "2x2".
 #[derive(Serialize, Deserialize, Clone)]
 pub struct NewsItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
     pub title: String,
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub image: String,
+    #[serde(default)]
     pub link: String,
+    #[serde(default)]
+    pub span: String,
+    #[serde(default)]
+    pub date: String,
 }
 
 // =============================================================================
@@ -102,7 +125,7 @@ fn cache_bust_ts() -> u64 {
 
 /// Отправить простое событие статуса (без данных о скорости).
 /// Emit a simple status event (without speed data).
-pub fn emit_launch(app: &AppHandle, status: impl Into<String>, progress: u8) {
+pub fn emit_launch<R: tauri::Runtime>(app: &AppHandle<R>, status: impl Into<String>, progress: u8) {
     let _ = app.emit(
         "launch-status",
         LaunchEvent {
@@ -112,13 +135,23 @@ pub fn emit_launch(app: &AppHandle, status: impl Into<String>, progress: u8) {
             eta_seconds: None,
             downloaded_mb: None,
             total_mb: None,
+            current_file: None,
         },
     );
 }
 
-/// Отправить расширенное событие статуса (с данными о скорости, ETA, объёме).
-/// Emit an extended status event (with speed, ETA, volume data).
-pub fn emit_launch_ext(app: &AppHandle, status: impl Into<String>, progress: u8, speed: f64, eta: u64, dl: f64, total: f64) {
+/// Отправить полное событие статуса (скорость, ETA, объём, текущий файл).
+/// Emit a full status event (speed, ETA, volume, current file).
+pub fn emit_launch_full<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    status: impl Into<String>,
+    progress: u8,
+    speed: f64,
+    eta: u64,
+    dl: f64,
+    total: f64,
+    current_file: &str,
+) {
     let _ = app.emit(
         "launch-status",
         LaunchEvent {
@@ -128,6 +161,11 @@ pub fn emit_launch_ext(app: &AppHandle, status: impl Into<String>, progress: u8,
             eta_seconds: Some(eta),
             downloaded_mb: Some(dl),
             total_mb: Some(total),
+            current_file: if current_file.is_empty() {
+                None
+            } else {
+                Some(current_file.to_string())
+            },
         },
     );
 }
@@ -386,38 +424,44 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         return Err("Введите никнейм (минимум 3 символа)".to_string());
     }
 
-    // --- Шаг 2: Получение манифеста / Step 2: Fetch manifest ---
-    emit_launch(app, "Получение манифеста...", 5);
+    // Защита от параллельного переноса папки / Guard against a concurrent relocation
+    if minecraft::relocate::RELOCATING.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("Дождитесь завершения переноса игровой папки".to_string());
+    }
 
-    // Единый зашифрованный манифест из /cloud. Основной источник — сервер,
-    // резервный — GitHub raw. К URL добавляем метку времени `?t=<ts>`, чтобы
-    // обойти 5-минутный CDN-кэш GitHub и промежуточные кэши.
-    // Unified encrypted manifest from /cloud. Primary source — server, fallback —
-    // GitHub raw. We append a timestamp `?t=<ts>` to bypass GitHub's 5-minute CDN
-    // cache and any intermediate caches.
-    let manifest_future = async {
-        let ts = cache_bust_ts();
-        // Попытка 1: сервер /cloud (основной) / Attempt 1: server /cloud (primary)
-        let primary = format!("https://download.inflexus.world/cloud/manifest.json?t={}", ts);
-        let mut res = utils::fetchmanifest::fetch_encrypted_manifest(&primary).await;
+    // --- Шаг 2: Получение динамического дерева файлов / Step 2: Fetch the dynamic file tree ---
+    // V3: статичного манифеста больше нет. Сервер сам индексирует /cloud
+    // (index_v3.json: пути + SHA-256), лаунчер сверяется с ним в реальном времени.
+    // V3: no static manifest anymore. The server auto-indexes /cloud
+    // (index_v3.json: paths + SHA-256) and the launcher diffs against it live.
+    emit_launch(app, "Получение дерева файлов сервера...", 5);
 
-        // Попытка 2: GitHub raw (резервный) / Attempt 2: GitHub raw (fallback)
-        if res.is_err() {
-            tracing::warn!("Основной манифест недоступен, пробуем GitHub...");
-            let fallback = format!(
-                "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/cloud/manifest.json?t={}",
-                ts
-            );
-            res = utils::fetchmanifest::fetch_encrypted_manifest(&fallback).await;
-        }
-        res
-    };
-
+    let index_future = minecraft::sync::fetch_index_v3();
     let release_future = utils::fetchmanifest::fetch_github_release();
+    let (index_result, release_result) = tokio::join!(index_future, release_future);
 
-    let (manifest_result, release_result) = tokio::join!(manifest_future, release_future);
-
-    let manifest_data = manifest_result.map_err(|e| set_client_error(e))?;
+    // Оффлайн-режим: если сервер недоступен, но клиент уже полностью
+    // синхронизирован (есть лок-файл v3 и файлы игры) — запускаем без sync.
+    // Offline mode: if the server is unreachable but the client is already fully
+    // synchronized (v3 lockfile + game files present) — launch without syncing.
+    let index_data: Option<minecraft::sync::IndexV3> = match index_result {
+        Ok(idx) => Some(idx),
+        Err(e) => {
+            let can_offline = minecraft::migrate::is_migrated(&game_dir)
+                && game_dir.join("versions").is_dir()
+                && game_dir.join("mods").is_dir();
+            if can_offline {
+                tracing::warn!("Сервер недоступен ({}), оффлайн-запуск", e);
+                emit_launch(app, "Сервер недоступен — оффлайн-запуск...", 10);
+                None
+            } else {
+                return Err(set_client_error(format!(
+                    "Сервер недоступен, а клиент ещё не установлен: {}",
+                    e
+                )));
+            }
+        }
+    };
 
     // --- Шаг 3: Проверка обновлений лаунчера / Step 3: Check launcher updates ---
     if let Some(release) = release_result {
@@ -432,65 +476,83 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         }
     }
 
-    // --- Шаг 4: Проверка/скачивание Java / Step 4: Check/download Java ---
+    // --- Шаг 4: Изолированный Portable JRE 21 / Step 4: Isolated portable JRE 21 ---
+    // Temurin OpenJDK 21.0.11+10 распаковывается в {game_dir}/runtime/jre-21.
+    // На каждом запуске выполняется `java -version` и сверка точных строк сборки;
+    // при несовпадении — чистая переустановка. Старые Java (runtime/java) удаляются.
+    // Temurin OpenJDK 21.0.11+10 is extracted into {game_dir}/runtime/jre-21.
+    // Every launch runs `java -version` and matches the exact build strings;
+    // on mismatch a clean re-install is performed. Old Java (runtime/java) is removed.
+    emit_launch(app, "Проверка Java (Temurin 21)...", 15);
+
+    java::download::remove_legacy_java(&game_dir);
+
+    let jre_dir = game_dir.join("runtime").join(java::download::JRE_DIR_NAME);
+
     #[cfg(target_os = "windows")]
-    let (java_url, java_hash, archive_name) = {
-        let jm = manifest_data
-            .java_windows
-            .as_ref()
-            .ok_or_else(|| set_client_error("В manifest отсутствует блок Java для Windows"))?;
-        (
-            jm.urls
-                .first()
-                .cloned()
-                .ok_or_else(|| set_client_error("В manifest отсутствует ссылка на Java для Windows"))?,
-            jm.hash.clone(),
-            "java.zip",
-        )
-    };
-
+    let (jre_file_default, jre_sha_default) = (
+        java::download::JRE_WINDOWS_FILE,
+        java::download::JRE_WINDOWS_SHA256,
+    );
     #[cfg(target_os = "linux")]
-    let (java_url, java_hash, archive_name) = {
-        let jm = manifest_data
-            .java_linux
+    let (jre_file_default, jre_sha_default) = (
+        java::download::JRE_LINUX_FILE,
+        java::download::JRE_LINUX_SHA256,
+    );
+
+    // Данные Java из index_v3 (если доступен), иначе — вшитые константы
+    // Java data from index_v3 (when available), otherwise embedded constants
+    let (jre_rel_path, jre_sha256) = index_data
+        .as_ref()
+        .and_then(|idx| idx.java.as_ref())
+        .and_then(|j| {
+            #[cfg(target_os = "windows")]
+            let f = j.windows.as_ref();
+            #[cfg(target_os = "linux")]
+            let f = j.linux.as_ref();
+            f.map(|f| (f.file.clone(), f.sha256.clone()))
+        })
+        .unwrap_or_else(|| {
+            (
+                format!("java/{}", jre_file_default),
+                jre_sha_default.to_string(),
+            )
+        });
+
+    if !java::download::validate_jre(&jre_dir) {
+        if index_data.is_none() {
+            return Err(set_client_error(
+                "Java повреждена, а сервер недоступен для переустановки",
+            ));
+        }
+        tracing::info!("JRE отсутствует или не прошёл валидацию — чистая установка");
+        emit_launch(app, "Загрузка Java (Temurin 21.0.11)...", 18);
+
+        // Чистая переустановка: сносим каталог JRE целиком
+        // Clean re-install: wipe the whole JRE directory
+        if jre_dir.exists() {
+            let _ = std::fs::remove_dir_all(&jre_dir);
+        }
+
+        let base_url = index_data
             .as_ref()
-            .ok_or_else(|| set_client_error("В manifest отсутствует блок Java для Linux"))?;
-        (
-            jm.urls
-                .first()
-                .cloned()
-                .ok_or_else(|| set_client_error("В manifest отсутствует ссылка на Java для Linux"))?,
-            jm.hash.clone(),
-            "java.tar.gz",
-        )
-    };
+            .map(|i| i.base_url.clone())
+            .unwrap_or_else(|| "https://download.inflexus.world/cloud/".to_string());
+        let jre_url = format!("{}{}", base_url, jre_rel_path);
+        let jre_archive = game_dir.join(
+            jre_rel_path
+                .rsplit('/')
+                .next()
+                .unwrap_or(jre_file_default),
+        );
 
-    let java_archive_path = game_dir.join(archive_name);
-    let java_dest_dir = game_dir.join("runtime").join("java");
-    let java_dest_str = java_dest_dir
-        .to_str()
-        .ok_or_else(|| set_client_error("Некорректный путь распаковки Java"))?;
-
-    emit_launch(app, "Проверка Java...", 15);
-
-    // Проверяем, есть ли уже распакованная Java с правильным хэшем
-    // Check if Java is already extracted with the correct hash
-    if !java::download::check_extracted_java(java_dest_str, &java_hash) {
-        emit_launch(app, "Загрузка Java...", 18);
         if !java::download::download_java(
-            &java_url,
-            java_archive_path
+            &jre_url,
+            jre_archive
                 .to_str()
                 .ok_or_else(|| set_client_error("Некорректный путь к архиву Java"))?,
-            &java_hash,
-            manifest_data.fallbacks.as_ref().and_then(|f| {
-                #[cfg(target_os = "windows")]
-                { f.java_windows.as_deref() }
-                #[cfg(target_os = "linux")]
-                { f.java_linux.as_deref() }
-                #[cfg(target_os = "macos")]
-                { f.java_macos.as_deref() }
-            }),
+            &jre_sha256,
+            None,
         )
         .await
         {
@@ -504,33 +566,58 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 
         emit_launch(app, "Распаковка Java...", 30);
         java::download::extract_java(
-            java_archive_path
+            jre_archive
                 .to_str()
                 .ok_or_else(|| set_client_error("Некорректный путь к архиву Java"))?,
-            java_dest_str,
-            &java_hash,
+            jre_dir
+                .to_str()
+                .ok_or_else(|| set_client_error("Некорректный путь распаковки Java"))?,
+            &jre_sha256,
         )
         .map_err(|e| set_client_error(format!("Ошибка распаковки Java: {}", e)))?;
+
+        // Пост-установочная валидация точных строк версии
+        // Post-install validation of the exact version strings
+        if !java::download::validate_jre(&jre_dir) {
+            return Err(set_client_error(
+                "Java установлена, но вывод `java -version` не совпал с ожидаемым (Temurin-21.0.11+10)",
+            ));
+        }
     }
 
-    let java_bin = java::download::find_java_bin(&java_dest_dir)
+    let java_bin = java::download::find_java_bin(&jre_dir)
         .ok_or_else(|| set_client_error("Не удалось найти бинарник Java после распаковки"))?;
 
-    // --- Шаг 5: Синхронизация файлов клиента / Step 5: Synchronize client files ---
-    // Списки архивов и файлов теперь лежат прямо в едином манифесте (manifest_data),
-    // отдельного запроса за index.json больше нет.
-    // Archive and file listings now live directly in the unified manifest
-    // (manifest_data); there is no longer a separate request for index.json.
-    emit_launch(app, "Синхронизация файлов...", 55);
+    // --- Шаг 5: Миграция v2 -> v3 и delta-sync / Step 5: v2 -> v3 migration & delta-sync ---
+    if let Some(ref index) = index_data {
+        // Умная миграция: без полного перекачивания — локальная реорганизация,
+        // затем истинный delta-sync по SHA-256.
+        // Smart migration: no full re-download — local reorganization followed by
+        // a true SHA-256 delta-sync.
+        let needs_migration = minecraft::migrate::detect_legacy(&game_dir);
+        if needs_migration {
+            minecraft::migrate::run_local_migration(&game_dir, index, app)
+                .await
+                .map_err(|e| set_client_error(format!("Ошибка миграции v2→v3: {}", e)))?;
+        }
 
-    minecraft::sync::sync_and_download_game(&game_dir, &manifest_data, app, &config, manifest_data.fallbacks.as_ref())
-        .await
-        .map_err(|e| set_client_error(format!("Ошибка синхронизации: {}", e)))?;
+        emit_launch(app, "Синхронизация файлов...", 55);
+        minecraft::sync::sync_v3(&game_dir, index, app)
+            .await
+            .map_err(|e| set_client_error(format!("Ошибка синхронизации: {}", e)))?;
 
-    // --- Шаг 6: Проверка ванильных библиотек / Step 6: Check vanilla libraries ---
-    emit_launch(app, "Проверка ванильных библиотек...", 90);
-    crate::minecraft::sync::download_missing_vanilla_libraries(&game_dir, app).await
-        .map_err(|e| set_client_error(format!("Ошибка докачки библиотек: {}", e)))?;
+        // Лок-файл пишем только после первого ПОЛНОГО успешного sync
+        // Write the lockfile only after the first FULLY successful sync
+        if !minecraft::migrate::is_migrated(&game_dir) {
+            minecraft::migrate::write_lockfile(&game_dir).await;
+        }
+
+        // --- Шаг 6: Проверка ванильных библиотек / Step 6: Check vanilla libraries ---
+        emit_launch(app, "Проверка ванильных библиотек...", 90);
+        crate::minecraft::sync::download_missing_vanilla_libraries(&game_dir, app)
+            .await
+            .map_err(|e| set_client_error(format!("Ошибка докачки библиотек: {}", e)))?;
+    }
 
     // --- Шаг 7: Построение JVM-команды / Step 7: Build JVM command ---
     emit_launch(app, "Подготовка запуска...", 92);
@@ -599,7 +686,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     //   On game close — show launcher window (NOT exit!)
     let app_handle = app.clone();
     let game_dir_clone = game_dir.clone();
-    let manifest_clone = manifest_data.clone();
+    let index_clone = index_data.clone();
 
     tokio::spawn(async move {
         let mut checks = 0;
@@ -607,14 +694,16 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
 
             match child.try_wait() {
-                Ok(Some(_status)) => {
-                    // Игра закрыта нормально — показываем лаунчер обратно
-                    // Game closed normally — show the launcher window again
-                    tracing::info!("Игра закрыта. Показываем лаунчер.");
+                Ok(Some(status)) => {
+                    // Игра закрыта — показываем лаунчер и сообщаем код выхода.
+                    // Ненулевой код = краш, фронтенд предложит диагностику.
+                    // Game closed — show the launcher and report the exit code.
+                    // Non-zero code = crash, the frontend will offer diagnostics.
+                    let exit_code = status.code();
+                    let crashed = !status.success();
+                    tracing::info!("Игра закрыта (код {:?}, crashed={})", exit_code, crashed);
                     show_main_window(&app_handle);
-                    // Уведомляем фронтенд что игра закрылась
-                    // Notify frontend that the game has closed
-                    let _ = app_handle.emit("game-closed", ());
+                    let _ = app_handle.emit("game-closed", GameClosedEvent { crashed, exit_code });
                     break;
                 }
                 Ok(None) => {
@@ -628,7 +717,15 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                         // принудительно закрываем игру и показываем ошибку.
                         // If mod files were modified while the game is running —
                         // force-close the game and show an error.
-                        let intact = crate::minecraft::sync::verify_mods_integrity(&game_dir_clone, &manifest_clone).await;
+                        let intact = match index_clone.as_ref() {
+                            Some(idx) => {
+                                crate::minecraft::sync::verify_mods_integrity(&game_dir_clone, idx)
+                                    .await
+                            }
+                            // Оффлайн-запуск: индекса нет, проверку пропускаем
+                            // Offline launch: no index, skip the check
+                            None => true,
+                        };
                         if !intact {
                             tracing::error!("Обнаружена подмена ресурсов модов! Принудительное закрытие игры.");
                             let _ = child.kill().await;
@@ -648,7 +745,10 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                 Err(e) => {
                     tracing::error!("Ошибка ожидания процесса игры: {}", e);
                     show_main_window(&app_handle);
-                    let _ = app_handle.emit("game-closed", ());
+                    let _ = app_handle.emit(
+                        "game-closed",
+                        GameClosedEvent { crashed: true, exit_code: None },
+                    );
                     break;
                 }
             }
@@ -656,6 +756,136 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     });
 
     Ok(())
+}
+
+// =============================================================================
+// Новости V3 / V3 News
+// =============================================================================
+
+/// Загрузить новости из /cloud/news/news_v3.json.
+/// Пустой список или ошибка => фронтенд активирует две дефолтные карточки.
+/// Fetch news from /cloud/news/news_v3.json.
+/// Empty list or an error => the frontend activates the two default cards.
+#[tauri::command]
+async fn fetch_news() -> Result<Vec<NewsItem>, String> {
+    let url = format!(
+        "https://download.inflexus.world/cloud/news/news_v3.json?t={}",
+        cache_bust_ts()
+    );
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent("NoteBuns Launcher")
+        .build()
+        .map_err(|e| format!("HTTP client error: {}", e))?;
+
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Новости недоступны: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("Новости недоступны: HTTP {}", resp.status()));
+    }
+    resp.json::<Vec<NewsItem>>()
+        .await
+        .map_err(|e| format!("Ошибка парсинга новостей: {}", e))
+}
+
+// =============================================================================
+// Перенос игровой папки / Game folder relocation
+// =============================================================================
+
+/// Запустить фоновый перенос игровой папки (копия -> верификация -> удаление).
+/// Прогресс идёт событиями `relocate-status`; UI не блокируется.
+/// Start the background game folder relocation (copy -> verify -> delete).
+/// Progress is streamed via `relocate-status` events; the UI never blocks.
+#[tauri::command]
+async fn relocate_game_dir(app: AppHandle, new_dir: String) -> Result<(), String> {
+    minecraft::relocate::relocate_game_dir_task(app, new_dir).await
+}
+
+// =============================================================================
+// Диагностика крашей / Crash diagnostics
+// =============================================================================
+
+fn tail_of_file(path: &std::path::Path, max_lines: usize) -> String {
+    match std::fs::read_to_string(path) {
+        Ok(content) => {
+            let lines: Vec<&str> = content.lines().collect();
+            let start = lines.len().saturating_sub(max_lines);
+            lines[start..].join("\n")
+        }
+        Err(_) => String::new(),
+    }
+}
+
+/// Собрать диагностический пакет: latest.log, свежайший crash-report,
+/// логи лаунчера и вывод игры. Возвращается текстом — UI копирует в буфер.
+/// Bundle diagnostics: latest.log, the newest crash-report, launcher logs and
+/// game output. Returned as text — the UI copies it to the clipboard.
+#[tauri::command]
+fn get_crash_diagnostics(app: AppHandle) -> Result<String, String> {
+    let config = crate::launcher::config::get_config(app.clone());
+    let game_dir = config.get_absolute_game_dir(&app);
+    let mut report = String::new();
+
+    report.push_str(&format!(
+        "=== NoteBuns Diagnostics (launcher v{}) ===\nGame dir: {}\nOS: {}\nGenerated: {}\n",
+        app.package_info().version,
+        game_dir.display(),
+        std::env::consts::OS,
+        cache_bust_ts(),
+    ));
+
+    // Свежайший crash-report / The newest crash report
+    let crash_dir = game_dir.join("crash-reports");
+    if let Ok(rd) = std::fs::read_dir(&crash_dir) {
+        let newest = rd
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok());
+        if let Some(e) = newest {
+            report.push_str(&format!(
+                "\n=== crash-reports/{} ===\n{}\n",
+                e.file_name().to_string_lossy(),
+                tail_of_file(&e.path(), 400)
+            ));
+        }
+    }
+
+    let latest_log = game_dir.join("logs").join("latest.log");
+    if latest_log.is_file() {
+        report.push_str(&format!(
+            "\n=== logs/latest.log (последние 300 строк) ===\n{}\n",
+            tail_of_file(&latest_log, 300)
+        ));
+    }
+
+    let game_out = game_dir.join("launcher_debug_game.log");
+    if game_out.is_file() {
+        report.push_str(&format!(
+            "\n=== launcher_debug_game.log (последние 150 строк) ===\n{}\n",
+            tail_of_file(&game_out, 150)
+        ));
+    }
+
+    let launcher_log = dirs::data_local_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("NoteBuns")
+        .join("launcher.log");
+    if launcher_log.is_file() {
+        report.push_str(&format!(
+            "\n=== launcher.log (последние 150 строк) ===\n{}\n",
+            tail_of_file(&launcher_log, 150)
+        ));
+    }
+
+    if report.lines().count() <= 5 {
+        report.push_str("\n(Логи не найдены — игра ещё не запускалась из этой папки.)\n");
+    }
+
+    Ok(report)
 }
 
 // =============================================================================
@@ -766,6 +996,10 @@ fn main() {
             // Серверные настройки / Server settings (read-only)
             crate::launcher::config::get_remote_config,
             crate::launcher::config::fetch_remote_settings,
+            crate::launcher::config::get_memory_info,
+            fetch_news,
+            relocate_game_dir,
+            get_crash_diagnostics,
             open_folder,
             twitch::status::check_broadcast,
         ])

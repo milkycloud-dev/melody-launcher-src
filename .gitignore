@@ -72,3 +72,11 @@ manifest_sym*
 # Admin panel is a separate project with its own git repository (do not embed here)
 admin-panel-minecraft/
 
+# SSH/ops scratch scripts (могут содержать пароли сервера) — никогда не коммитить
+# SSH/ops scratch scripts (may contain server passwords) — never commit
+scratch/
+temp_*
+__pycache__/
+news-redactor/__pycache__/
+*.pyc
+
