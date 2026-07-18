@@ -23,35 +23,100 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use tokio::io::AsyncWriteExt;
 
-/// Проверяет, была ли уже распакована Java и готов ли её бинарник к работе.
-/// Checks if Java has already been extracted and its binary is ready for use.
-/// Принимает путь к папке назначения (`dest_path`) и ожидаемый хэш архива (`expected_hash`).
-/// Accepts the destination path (`dest_path`) and the expected archive hash (`expected_hash`).
-pub fn check_extracted_java(dest_path: &str, expected_hash: &str) -> bool {
-    let dest_dir = Path::new(dest_path);
-    let marker_file = dest_dir.join(".version_hash");
-    
-    // Если бинарник Java не найден в папке назначения, нужно качать и распаковывать заново
-    // If the Java binary is not found in the destination folder, it needs to be downloaded and extracted again
-    if find_java_bin(dest_dir).is_none() {
+// =============================================================================
+// Изолированный Portable JRE — Temurin OpenJDK 21.0.11+10 LTS
+// Isolated portable JRE — Temurin OpenJDK 21.0.11+10 LTS
+// =============================================================================
+// Runtime скачивается с /cloud и распаковывается в {game_dir}/runtime/jre-21,
+// без системной установки. Имена файлов и хэши заданы явно как безопасный
+// fallback на случай отсутствия блока java в index_v3.json.
+// The runtime is fetched from /cloud and extracted into {game_dir}/runtime/jre-21
+// with no system-wide install. File names and hashes are explicitly defined as a
+// safe fallback in case index_v3.json is missing the java block.
+
+/// Каталог изолированного JRE внутри папки игры / Isolated JRE folder inside the game dir
+pub const JRE_DIR_NAME: &str = "jre-21";
+/// Имя архива JRE для Windows / Windows JRE archive name
+pub const JRE_WINDOWS_FILE: &str = "OpenJDK21U-jre_x64_windows_hotspot_21.0.11_10.zip";
+/// Имя архива JRE для Linux / Linux JRE archive name
+pub const JRE_LINUX_FILE: &str = "OpenJDK21U-jre_x64_linux_hotspot_21.0.11_10.tar.gz";
+/// SHA-256 архива JRE для Windows / Windows JRE archive SHA-256
+pub const JRE_WINDOWS_SHA256: &str =
+    "be26677aaa20b39a62edcaab4c8857a8b76673b0f45abc0b6143b142b62717e4";
+/// SHA-256 архива JRE для Linux / Linux JRE archive SHA-256
+pub const JRE_LINUX_SHA256: &str =
+    "e5038aae3ca9ff670bc696496b0728dbd23d280026bad30291cb919221ecfdcb";
+
+// Точные строки вывода `java -version` данной сборки, снятые с реальных
+// бинарников (Windows zip и Linux tar.gz дают идентичный вывод):
+//   openjdk version "21.0.11" 2026-04-21 LTS
+//   OpenJDK Runtime Environment Temurin-21.0.11+10 (build 21.0.11+10-LTS)
+//   OpenJDK 64-Bit Server VM Temurin-21.0.11+10 (build 21.0.11+10-LTS, mixed mode, sharing)
+// Exact `java -version` output strings of this build, captured from the real
+// binaries (Windows zip and Linux tar.gz produce identical output).
+pub const JAVA_VERSION_LINE: &str = "openjdk version \"21.0.11\" 2026-04-21 LTS";
+pub const JAVA_RUNTIME_MARKER: &str = "Temurin-21.0.11+10";
+
+/// Проверить установленный JRE запуском `java -version` и сверкой точных строк.
+/// Если бинарник отсутствует, не запускается или версия не совпадает — false,
+/// и вызывающий код выполняет чистую переустановку.
+/// Validate the installed JRE by running `java -version` and matching the exact
+/// strings. If the binary is missing, fails to run, or the version mismatches —
+/// returns false and the caller performs a clean re-install.
+pub fn validate_jre(jre_dir: &Path) -> bool {
+    let Some(bin) = find_java_bin(jre_dir) else {
         return false;
+    };
+
+    let mut cmd = std::process::Command::new(&bin);
+    cmd.arg("-version");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
     }
 
-    // Если бинарник есть, проверяем хэш
-    // If the binary exists, verify the hash
-    if let Ok(saved_hash) = fs::read_to_string(&marker_file) {
-        if saved_hash.trim().eq_ignore_ascii_case(expected_hash.trim()) {
-            return true;
+    let output = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => {
+            tracing::warn!("java -version не запустился: {}", e);
+            return false;
+        }
+    };
+
+    // `java -version` пишет в stderr / `java -version` writes to stderr
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+
+    let ok = text.contains(JAVA_VERSION_LINE) && text.contains(JAVA_RUNTIME_MARKER);
+    if !ok {
+        tracing::warn!(
+            "Валидация Java не прошла. Ожидалось: '{}' + '{}'. Получено: {}",
+            JAVA_VERSION_LINE,
+            JAVA_RUNTIME_MARKER,
+            text.trim()
+        );
+    }
+    ok
+}
+
+/// Полное удаление старых версий Java, управлявшихся лаунчером.
+/// Completely remove old launcher-managed Java installations.
+pub fn remove_legacy_java(game_dir: &Path) {
+    let legacy_dir = game_dir.join("runtime").join("java");
+    if legacy_dir.is_dir() {
+        tracing::info!("Удаление старой Java: {}", legacy_dir.display());
+        let _ = fs::remove_dir_all(&legacy_dir);
+    }
+    for name in ["java.zip", "java.tar.gz", "java.zip.part", "java.tar.gz.part"] {
+        let p = game_dir.join(name);
+        if p.is_file() {
+            let _ = fs::remove_file(&p);
         }
     }
-
-    // Если хэш не совпал (или файла нет), но бинарник есть — 
-    // просто обновляем маркер и не заставляем клиента перекачивать Java
-    // If the hash mismatched (or file is missing) but the binary exists —
-    // simply update the marker and don't force the client to redownload Java
-    let _ = fs::write(&marker_file, expected_hash);
-    
-    true
 }
 
 /// Асинхронно скачивает архив с Java по переданному URL.

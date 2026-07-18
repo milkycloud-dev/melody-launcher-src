@@ -14,7 +14,6 @@
 //     Building configured HTTP clients
 // =============================================================================
 
-use crate::minecraft::sync::IndexManifest;
 use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
     Client,
@@ -38,34 +37,6 @@ pub fn get_launcher_headers() -> HeaderMap {
         HeaderValue::from_static(LAUNCHER_AUTH_VALUE),
     );
     headers
-}
-
-/// Резервные пути для скачивания (fallbacks).
-/// Используются, если основные сервера недоступны (например, блокировки РКН).
-/// Fallback download paths.
-/// Used if main servers are unavailable (e.g., due to ISP blocking).
-#[derive(Deserialize, Debug, Clone)]
-pub struct Fallbacks {
-    /// Резервная ссылка на Java для Windows
-    pub java_windows: Option<String>,
-    /// Резервная ссылка на Java для Linux
-    pub java_linux: Option<String>,
-    /// Резервная ссылка на Java для MacOS
-    pub java_macos: Option<String>,
-    /// Резервный сервер для библиотек Minecraft
-    pub libraries_base_url: Option<String>,
-    /// Резервный сервер для ассетов (звуки, текстуры) Minecraft
-    pub assets_base_url: Option<String>,
-}
-
-/// Манифест для загрузки Java.
-/// Указывает ссылки на архивы (zip/tar.gz) и их SHA-256 хэш для проверки.
-/// Manifest for Java downloading.
-/// Specifies archive links (zip/tar.gz) and their SHA-256 hash for verification.
-#[derive(Deserialize, Debug, Clone)]
-pub struct JavaManifest {
-    pub urls: Vec<String>, // Список ссылок (основная и зеркала)
-    pub hash: String,      // SHA-256 хэш архива
 }
 
 /// Структура файла релиза на GitHub.
@@ -114,47 +85,6 @@ pub fn build_download_client() -> Result<Client, String> {
         .no_deflate()
         .build()
         .map_err(|e| format!("Не удалось создать download клиент: {}", e))
-}
-
-/// Скачивает единый зашифрованный `manifest.json` (V2.1), проверяет подпись,
-/// расшифровывает и парсит его в `IndexManifest`.
-///
-/// В отличие от старой схемы (manifest.json -> index_urls[0] -> index.json),
-/// теперь всё лежит в одном файле в /cloud: и метаданные (Java, версии, ссылки
-/// на обновления), и списки файлов/архивов игры. Файл зашифрован AES-256-GCM
-/// и подписан Ed25519 — ключи вшиты в лаунчер (см. utils::crypto).
-///
-/// Downloads the unified encrypted `manifest.json` (V2.1), verifies the signature,
-/// decrypts and parses it into an `IndexManifest`.
-///
-/// Unlike the old scheme (manifest.json -> index_urls[0] -> index.json), everything
-/// now lives in a single file in /cloud: metadata (Java, versions, update links)
-/// AND the game file/archive listings. The file is AES-256-GCM encrypted and
-/// Ed25519 signed — the keys are embedded into the launcher (see utils::crypto).
-pub async fn fetch_encrypted_manifest(url: &str) -> Result<IndexManifest, String> {
-    let client = build_client()?;
-
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("Ошибка соединения (manifest): {}", e))?;
-
-    if !response.status().is_success() {
-        return Err(format!("Сервер вернул ошибку: {}", response.status()));
-    }
-
-    // Забираем «сырые» байты конверта, затем расшифровываем.
-    // Fetch the raw envelope bytes, then decrypt.
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|e| format!("Ошибка чтения манифеста: {}", e))?;
-
-    let plaintext = crate::utils::crypto::open_manifest_envelope(&bytes)?;
-
-    serde_json::from_slice::<IndexManifest>(&plaintext)
-        .map_err(|e| format!("Ошибка парсинга manifest.json: {}", e))
 }
 
 /// Запрашивает последний релиз лаунчера через GitHub API.

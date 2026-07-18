@@ -1,9 +1,10 @@
 // Модуль утилит (utils)
-// Содержит вспомогательные функции для скачивания манифестов и проверки хэшей файлов.
+// Содержит вспомогательные функции: HTTP-клиенты, проверка хэшей файлов.
+// V3: криптомодуль манифеста удалён — лаунчер работает с открытым index_v3.json,
+// который сервер генерирует автоматически (см. minecraft::sync).
 // Utilities module (utils)
-// Contains helper functions for fetching manifests and verifying file hashes.
-pub mod crypto;
+// Helper functions: HTTP clients, file hash verification.
+// V3: the manifest crypto module is gone — the launcher consumes the plain,
+// auto-generated index_v3.json (see minecraft::sync).
 pub mod fetchmanifest;
 pub mod hash;
-#[allow(unused_imports)]
-pub use fetchmanifest::{fetch_encrypted_manifest, JavaManifest};

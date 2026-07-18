@@ -1,0 +1,552 @@
+﻿// =============================================================================
+// РўРµСЃС‚С‹ V3: delta-sync, Р°С‚РѕРјР°СЂРЅС‹Рµ Р·Р°РіСЂСѓР·РєРё, РјРёРіСЂР°С†РёСЏ v2->v3, RAM, Java
+// V3 tests: delta-sync, atomic downloads, v2->v3 migration, RAM, Java
+// =============================================================================
+
+use super::sync::*;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+fn sha256_hex(data: &[u8]) -> String {
+    hex::encode(Sha256::digest(data))
+}
+
+/// РњРёРЅРё HTTP-СЃРµСЂРІРµСЂ РґР»СЏ С‚РµСЃС‚РѕРІ: РѕС‚РґР°С‘С‚ С„Р°Р№Р»С‹ РёР· РєР°СЂС‚С‹, СЃС‡РёС‚Р°РµС‚ РѕР±СЂР°С‰РµРЅРёСЏ,
+/// СѓРјРµРµС‚ РѕР±СЂС‹РІР°С‚СЊ СЃРѕРµРґРёРЅРµРЅРёРµ РЅР° СЃРµСЂРµРґРёРЅРµ РѕС‚РІРµС‚Р° (СЌРјСѓР»СЏС†РёСЏ РѕР±СЂС‹РІР° СЃРµС‚Рё).
+/// Tiny test HTTP server: serves files from a map, counts hits, and can drop
+/// the connection mid-response (network interruption emulation).
+struct TestServer {
+    pub base_url: String,
+    pub hits: Arc<Mutex<HashMap<String, usize>>>,
+    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    truncate_first_n: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl TestServer {
+    fn start(files: HashMap<String, Vec<u8>>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits: Arc<Mutex<HashMap<String, usize>>> = Arc::new(Mutex::new(HashMap::new()));
+        let files = Arc::new(Mutex::new(files));
+        let truncate: Arc<Mutex<HashMap<String, usize>>> = Arc::new(Mutex::new(HashMap::new()));
+
+        let hits2 = Arc::clone(&hits);
+        let files2 = Arc::clone(&files);
+        let truncate2 = Arc::clone(&truncate);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let hits3 = Arc::clone(&hits2);
+                let files3 = Arc::clone(&files2);
+                let truncate3 = Arc::clone(&truncate2);
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/")
+                        .split('?')
+                        .next()
+                        .unwrap_or("/")
+                        .to_string();
+
+                    *hits3.lock().unwrap().entry(path.clone()).or_insert(0) += 1;
+
+                    let body = files3.lock().unwrap().get(&path).cloned();
+                    match body {
+                        Some(body) => {
+                            let mut remaining_truncates = truncate3.lock().unwrap();
+                            let should_truncate = remaining_truncates
+                                .get_mut(&path)
+                                .map(|c| {
+                                    if *c > 0 {
+                                        *c -= 1;
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                })
+                                .unwrap_or(false);
+                            drop(remaining_truncates);
+
+                            let header = format!(
+                                "HTTP/1.0 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                body.len()
+                            );
+                            let _ = stream.write_all(header.as_bytes());
+                            if should_truncate {
+                                // РћС‚РґР°С‘Рј РїРѕР»РѕРІРёРЅСѓ Рё СЂРІС‘Рј СЃРѕРµРґРёРЅРµРЅРёРµ
+                                // Send half of the body and drop the connection
+                                let _ = stream.write_all(&body[..body.len() / 2]);
+                                let _ = stream.shutdown(std::net::Shutdown::Both);
+                            } else {
+                                let _ = stream.write_all(&body);
+                            }
+                        }
+                        None => {
+                            let _ = stream.write_all(
+                                b"HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            );
+                        }
+                    }
+                });
+            }
+        });
+
+        Self {
+            base_url: format!("http://127.0.0.1:{}/", port),
+            hits,
+            files,
+            truncate_first_n: truncate,
+        }
+    }
+
+    fn set_file(&self, path: &str, data: Vec<u8>) {
+        self.files.lock().unwrap().insert(path.to_string(), data);
+    }
+
+    fn truncate_next(&self, path: &str, times: usize) {
+        self.truncate_first_n
+            .lock()
+            .unwrap()
+            .insert(path.to_string(), times);
+    }
+
+    fn hit_count(&self, path: &str) -> usize {
+        *self.hits.lock().unwrap().get(path).unwrap_or(&0)
+    }
+}
+
+fn make_index(base_url: &str, files: &[(&str, &[u8])], archives: &[(&str, &[u8])]) -> IndexV3 {
+    let json_files: HashMap<String, serde_json::Value> = files
+        .iter()
+        .map(|(rel, data)| {
+            (
+                rel.to_string(),
+                serde_json::json!({"sha256": sha256_hex(data), "size": data.len()}),
+            )
+        })
+        .collect();
+    let json_archives: HashMap<String, serde_json::Value> = archives
+        .iter()
+        .map(|(rel, data)| {
+            (
+                rel.to_string(),
+                serde_json::json!({"sha256": sha256_hex(data), "size": data.len(), "extract_to": ""}),
+            )
+        })
+        .collect();
+    serde_json::from_value(serde_json::json!({
+        "schema": 3,
+        "generated": 1,
+        "base_url": base_url,
+        "managed_dirs": ["mods", "config", "fancymenu_data"],
+        "managed_files": ["options.txt"],
+        "files": json_files,
+        "archives": json_archives,
+    }))
+    .unwrap()
+}
+
+fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::FileOptions::default();
+        for (name, data) in entries {
+            zip.start_file(*name, opts).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    buf.into_inner()
+}
+
+fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
+    tauri::test::mock_app()
+}
+
+// =============================================================================
+// Delta-sync РїР»Р°РЅ / Delta-sync planning
+// =============================================================================
+
+#[tokio::test]
+async fn plan_clean_install_downloads_everything() {
+    let tmp = tempfile::tempdir().unwrap();
+    let index = make_index("http://x/", &[("mods/a.jar", b"AAA"), ("config/c.toml", b"CCC")], &[]);
+    let cache = tokio::sync::Mutex::new(HashCache::default());
+
+    let plan = build_sync_plan(tmp.path(), &index, &cache).await;
+    assert_eq!(plan.to_download.len(), 2);
+    assert!(plan.to_delete.is_empty());
+}
+
+#[tokio::test]
+async fn plan_skips_files_with_matching_sha256() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("mods")).unwrap();
+    std::fs::write(tmp.path().join("mods/a.jar"), b"AAA").unwrap();
+
+    let index = make_index("http://x/", &[("mods/a.jar", b"AAA"), ("mods/b.jar", b"BBB")], &[]);
+    let cache = tokio::sync::Mutex::new(HashCache::default());
+
+    let plan = build_sync_plan(tmp.path(), &index, &cache).await;
+    assert_eq!(plan.to_download, vec!["mods/b.jar".to_string()]);
+}
+
+#[tokio::test]
+async fn plan_redownloads_modified_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("mods")).unwrap();
+    std::fs::write(tmp.path().join("mods/a.jar"), b"TAMPERED").unwrap();
+
+    let index = make_index("http://x/", &[("mods/a.jar", b"AAA")], &[]);
+    let cache = tokio::sync::Mutex::new(HashCache::default());
+
+    let plan = build_sync_plan(tmp.path(), &index, &cache).await;
+    assert_eq!(plan.to_download, vec!["mods/a.jar".to_string()]);
+}
+
+#[tokio::test]
+async fn plan_deletes_stale_managed_files_but_protects_user_data() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("mods")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("saves/world")).unwrap();
+    std::fs::write(tmp.path().join("mods/old_mod.jar"), b"OLD").unwrap();
+    std::fs::write(tmp.path().join("saves/world/level.dat"), b"SAVE").unwrap();
+    std::fs::write(tmp.path().join("options.txt"), b"user options").unwrap();
+
+    let index = make_index("http://x/", &[("mods/a.jar", b"AAA"), ("options.txt", b"server options")], &[]);
+    let cache = tokio::sync::Mutex::new(HashCache::default());
+
+    let plan = build_sync_plan(tmp.path(), &index, &cache).await;
+    // РЈСЃС‚Р°СЂРµРІС€РёР№ РјРѕРґ СѓРґР°Р»СЏРµС‚СЃСЏ / The stale mod is deleted
+    assert!(plan.to_delete.iter().any(|p| p.ends_with("old_mod.jar")));
+    // РЎРµР№РІС‹ РЅРµ С‚СЂРѕРіР°РµРј / Saves are untouched
+    assert!(!plan.to_delete.iter().any(|p| p.to_string_lossy().contains("saves")));
+    // options.txt СЃСѓС‰РµСЃС‚РІСѓРµС‚ -> РЅРµ РєР°С‡Р°РµРј Рё РЅРµ СѓРґР°Р»СЏРµРј
+    // options.txt exists -> neither downloaded nor deleted
+    assert!(!plan.to_download.contains(&"options.txt".to_string()));
+    assert!(!plan.to_delete.iter().any(|p| p.ends_with("options.txt")));
+}
+
+#[test]
+fn protected_paths_cover_user_dirs() {
+    for p in ["saves", "screenshots", "resourcepacks", "shaderpacks", "options.txt"] {
+        assert!(is_protected(p), "{} РґРѕР»Р¶РµРЅ Р±С‹С‚СЊ Р·Р°С‰РёС‰С‘РЅ", p);
+        assert!(is_protected(&format!("{}/sub/file.bin", p)));
+    }
+    assert!(!is_protected("mods/a.jar"));
+    assert!(!is_protected("config/x.toml"));
+}
+
+// =============================================================================
+// РђС‚РѕРјР°СЂРЅС‹Рµ Р·Р°РіСЂСѓР·РєРё / Atomic downloads
+// =============================================================================
+
+#[tokio::test]
+async fn atomic_download_success() {
+    let data = b"hello world".to_vec();
+    let server = TestServer::start(HashMap::from([("/f.bin".to_string(), data.clone())]));
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("f.bin");
+    let client = reqwest::Client::new();
+
+    let url = format!("{}f.bin", server.base_url);
+    download_atomic::<tauri::Wry>(&client, &url, &dest, &sha256_hex(&data), None)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), data);
+    assert!(!dest.with_file_name("f.bin.tmp").exists());
+}
+
+#[tokio::test]
+async fn atomic_download_rejects_bad_hash_and_leaves_no_target() {
+    let data = b"payload".to_vec();
+    let server = TestServer::start(HashMap::from([("/f.bin".to_string(), data)]));
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("f.bin");
+    let client = reqwest::Client::new();
+
+    let url = format!("{}f.bin", server.base_url);
+    let bad = "0".repeat(64);
+    let res = download_atomic::<tauri::Wry>(&client, &url, &dest, &bad, None).await;
+    assert!(res.is_err());
+    assert!(!dest.exists(), "С†РµР»РµРІРѕР№ С„Р°Р№Р» РЅРµ РґРѕР»Р¶РµРЅ РїРѕСЏРІРёС‚СЊСЃСЏ РїСЂРё РЅРµРІРµСЂРЅРѕРј SHA-256");
+    assert!(!dest.with_file_name("f.bin.tmp").exists(), ".tmp РґРѕР»Р¶РµРЅ Р±С‹С‚СЊ СѓРґР°Р»С‘РЅ");
+}
+
+#[tokio::test]
+async fn atomic_download_survives_network_interruption() {
+    // РџРµСЂРІС‹Рµ 2 Р·Р°РїСЂРѕСЃР° РѕР±СЂС‹РІР°СЋС‚СЃСЏ РЅР° СЃРµСЂРµРґРёРЅРµ, С‚СЂРµС‚РёР№ РїСЂРѕС…РѕРґРёС‚
+    // The first 2 requests are dropped mid-body, the third succeeds
+    let data = vec![7u8; 200_000];
+    let server = TestServer::start(HashMap::from([("/big.bin".to_string(), data.clone())]));
+    server.truncate_next("/big.bin", 2);
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("big.bin");
+    let client = reqwest::Client::new();
+
+    let url = format!("{}big.bin", server.base_url);
+    download_atomic::<tauri::Wry>(&client, &url, &dest, &sha256_hex(&data), None)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap().len(), data.len());
+    assert!(server.hit_count("/big.bin") >= 3, "РґРѕР»Р¶РЅС‹ Р±С‹Р»Рё Р±С‹С‚СЊ СЂРµС‚СЂР°Рё");
+}
+
+#[tokio::test]
+async fn atomic_download_preserves_old_file_until_verified() {
+    // РЎСѓС‰РµСЃС‚РІСѓСЋС‰РёР№ С„Р°Р№Р» РЅРµ РґРѕР»Р¶РµРЅ Р±С‹С‚СЊ РїРѕРІСЂРµР¶РґС‘РЅ РЅРµСѓРґР°С‡РЅРѕР№ Р·Р°РіСЂСѓР·РєРѕР№
+    // An existing file must not be corrupted by a failed download
+    let server = TestServer::start(HashMap::from([("/f.bin".to_string(), b"NEW".to_vec())]));
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("f.bin");
+    std::fs::write(&dest, b"OLD-INTACT").unwrap();
+    let client = reqwest::Client::new();
+
+    let url = format!("{}f.bin", server.base_url);
+    let bad = "f".repeat(64);
+    let res = download_atomic::<tauri::Wry>(&client, &url, &dest, &bad, None).await;
+    assert!(res.is_err());
+    assert_eq!(std::fs::read(&dest).unwrap(), b"OLD-INTACT");
+}
+
+// =============================================================================
+// РџРѕР»РЅС‹Р№ sync_v3 / Full sync_v3
+// =============================================================================
+
+#[tokio::test]
+async fn sync_v3_clean_install_then_true_delta() {
+    let mod_a = b"MODAAA".to_vec();
+    let mod_b = b"MODBBB".to_vec();
+    let cfg = b"CFG".to_vec();
+    let arch = make_zip(&[("versions/1.21.1/1.21.1.jar", b"JAR".as_slice())]);
+
+    let server = TestServer::start(HashMap::from([
+        ("/mods/a.jar".to_string(), mod_a.clone()),
+        ("/mods/b.jar".to_string(), mod_b.clone()),
+        ("/config/c.toml".to_string(), cfg.clone()),
+        ("/archives/versions.zip".to_string(), arch.clone()),
+    ]));
+
+    let index = make_index(
+        &server.base_url,
+        &[
+            ("mods/a.jar", mod_a.as_slice()),
+            ("mods/b.jar", mod_b.as_slice()),
+            ("config/c.toml", cfg.as_slice()),
+        ],
+        &[("archives/versions.zip", arch.as_slice())],
+    );
+
+    let app = mock_app();
+    let tmp = tempfile::tempdir().unwrap();
+
+    // Р§РёСЃС‚Р°СЏ СѓСЃС‚Р°РЅРѕРІРєР° / Clean install
+    sync_v3(tmp.path(), &index, &app.handle()).await.unwrap();
+    assert_eq!(std::fs::read(tmp.path().join("mods/a.jar")).unwrap(), mod_a);
+    assert_eq!(std::fs::read(tmp.path().join("config/c.toml")).unwrap(), cfg);
+    assert!(tmp.path().join("versions/1.21.1/1.21.1.jar").exists(), "Р°СЂС…РёРІ РґРѕР»Р¶РµРЅ СЂР°СЃРїР°РєРѕРІР°С‚СЊСЃСЏ");
+
+    let hits_a_after_install = server.hit_count("/mods/a.jar");
+    let hits_arch_after_install = server.hit_count("/archives/versions.zip");
+
+    // РџРѕРІС‚РѕСЂРЅС‹Р№ sync: РќРР§Р•Р“Рћ РЅРµ РґРѕР»Р¶РЅРѕ РїРµСЂРµРєР°С‡РёРІР°С‚СЊСЃСЏ (РёСЃС‚РёРЅРЅС‹Р№ delta)
+    // Second sync: NOTHING must be re-downloaded (true delta)
+    sync_v3(tmp.path(), &index, &app.handle()).await.unwrap();
+    assert_eq!(server.hit_count("/mods/a.jar"), hits_a_after_install);
+    assert_eq!(server.hit_count("/archives/versions.zip"), hits_arch_after_install);
+
+    // РџРѕСЂС‚РёРј РѕРґРёРЅ С„Р°Р№Р»: РїРµСЂРµРєР°С‡Р°С‚СЊСЃСЏ РґРѕР»Р¶РµРЅ РўРћР›Р¬РљРћ РѕРЅ
+    // Corrupt one file: ONLY that file must be re-downloaded
+    std::fs::write(tmp.path().join("mods/b.jar"), b"CORRUPTED").unwrap();
+    let hits_b_before = server.hit_count("/mods/b.jar");
+    sync_v3(tmp.path(), &index, &app.handle()).await.unwrap();
+    assert_eq!(server.hit_count("/mods/b.jar"), hits_b_before + 1);
+    assert_eq!(server.hit_count("/mods/a.jar"), hits_a_after_install);
+    assert_eq!(std::fs::read(tmp.path().join("mods/b.jar")).unwrap(), mod_b);
+
+    // РЈСЃС‚Р°СЂРµРІС€РёР№ РјРѕРґ СѓРґР°Р»СЏРµС‚СЃСЏ, РїРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёРµ РґР°РЅРЅС‹Рµ Р¶РёРІС‹
+    // A stale mod is deleted, user data survives
+    std::fs::write(tmp.path().join("mods/stale.jar"), b"STALE").unwrap();
+    std::fs::create_dir_all(tmp.path().join("saves/w")).unwrap();
+    std::fs::write(tmp.path().join("saves/w/level.dat"), b"S").unwrap();
+    sync_v3(tmp.path(), &index, &app.handle()).await.unwrap();
+    assert!(!tmp.path().join("mods/stale.jar").exists());
+    assert!(tmp.path().join("saves/w/level.dat").exists());
+}
+
+// =============================================================================
+// РњРёРіСЂР°С†РёСЏ v2 -> v3 / v2 -> v3 migration
+// =============================================================================
+
+#[tokio::test]
+async fn migration_detects_reorganizes_and_seeds_markers() {
+    use super::migrate;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let game = tmp.path();
+
+    // Р›РµРіР°СЃРё-СЃС‚СЂСѓРєС‚СѓСЂР° v2 / Legacy v2 layout
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    std::fs::create_dir_all(game.join("versions/1.21.1")).unwrap();
+    std::fs::create_dir_all(game.join("runtime/java/bin")).unwrap();
+    std::fs::create_dir_all(game.join("saves/myworld")).unwrap();
+    std::fs::write(game.join("mods/a.jar"), b"MODAAA").unwrap();
+    std::fs::write(game.join("versions/1.21.1/1.21.1.jar"), b"JAR").unwrap();
+    std::fs::write(game.join("runtime/java/bin/java.exe"), b"OLDJDK").unwrap();
+    std::fs::write(game.join("saves/myworld/level.dat"), b"USERDATA").unwrap();
+    std::fs::write(game.join(".tmp_assets.zip"), b"partial").unwrap();
+    std::fs::write(game.join("java.zip"), b"oldjavazip").unwrap();
+    // Р›РµРіР°СЃРё-Р°СЂС…РёРІ РєРѕРЅС„РёРіРѕРІ, РєРѕС‚РѕСЂС‹Р№ РѕСЃС‚Р°Р»СЃСЏ РЅРµСЂР°СЃРїР°РєРѕРІР°РЅРЅС‹Рј
+    // A leftover legacy config archive that was never unpacked
+    let legacy_zip = make_zip(&[("config/legacy.toml", b"LEGACYCFG".as_slice())]);
+    std::fs::write(game.join("client-config.zip"), &legacy_zip).unwrap();
+
+    // v2-РєР»РёРµРЅС‚ РѕР±РЅР°СЂСѓР¶РёРІР°РµС‚СЃСЏ / The v2 client is detected
+    assert!(migrate::detect_legacy(game));
+
+    let arch = make_zip(&[("versions/1.21.1/1.21.1.jar", b"JAR".as_slice())]);
+    let index = make_index(
+        "http://x/",
+        &[("mods/a.jar", b"MODAAA"), ("config/legacy.toml", b"LEGACYCFG")],
+        &[("archives/versions.zip", arch.as_slice())],
+    );
+
+    let app = mock_app();
+    migrate::run_local_migration(game, &index, &app.handle())
+        .await
+        .unwrap();
+
+    // Р›РµРіР°СЃРё-Р°СЂС…РёРІ СЂР°СЃРїР°РєРѕРІР°РЅ Рё СѓРґР°Р»С‘РЅ / Legacy archive unpacked and removed
+    assert_eq!(std::fs::read(game.join("config/legacy.toml")).unwrap(), b"LEGACYCFG");
+    assert!(!game.join("client-config.zip").exists());
+    // РњСѓСЃРѕСЂ v2 СѓРґР°Р»С‘РЅ / v2 junk removed
+    assert!(!game.join(".tmp_assets.zip").exists());
+    assert!(!game.join("java.zip").exists());
+    // РЎС‚Р°СЂС‹Р№ JDK СѓРґР°Р»С‘РЅ / Old JDK removed
+    assert!(!game.join("runtime/java").exists());
+    // РџРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёРµ РґР°РЅРЅС‹Рµ С†РµР»С‹ / User data intact
+    assert_eq!(std::fs::read(game.join("saves/myworld/level.dat")).unwrap(), b"USERDATA");
+    // РўР°Р±Р»РёС†Р° SHA-256 РїРѕСЃС‚СЂРѕРµРЅР° / SHA-256 table built
+    let cache = HashCache::load(game).await;
+    assert!(cache.entries.contains_key("mods/a.jar"));
+    // РњР°СЂРєРµСЂ Р°СЂС…РёРІР° РїРѕСЃРµСЏРЅ (versions/ СѓР¶Рµ СЂР°СЃРїР°РєРѕРІР°РЅ) -> РїРµСЂРµРєР°С‡РёРІР°РЅРёСЏ РЅРµ Р±СѓРґРµС‚
+    // Archive marker seeded (versions/ already extracted) -> no re-download
+    let markers = load_archive_markers(game).await;
+    assert!(markers.contains_key("archives/versions.zip"));
+
+    // РџРѕСЃР»Рµ РјРёРіСЂР°С†РёРё + СѓСЃРїРµС€РЅРѕРіРѕ sync СЃС‚Р°РІРёС‚СЃСЏ Р»РѕРє-С„Р°Р№Р», РїРѕРІС‚РѕСЂРЅР°СЏ РјРёРіСЂР°С†РёСЏ РЅРµ РЅСѓР¶РЅР°
+    // After migration + successful sync the lockfile is written; no re-migration
+    migrate::write_lockfile(game).await;
+    assert!(migrate::is_migrated(game));
+    assert!(!migrate::detect_legacy(game));
+}
+
+#[test]
+fn migration_not_triggered_on_clean_dir() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(!super::migrate::detect_legacy(tmp.path()));
+}
+
+// =============================================================================
+// RAM / Java
+// =============================================================================
+
+#[test]
+fn memory_clamps_to_new_limits() {
+    use crate::launcher::config::UserConfig;
+    let mut c = UserConfig {
+        username: "tester".into(),
+        memory_mb: 1024,
+        width: 1280,
+        height: 720,
+        game_dir: None,
+        fullscreen: false,
+    };
+    c.normalize();
+    assert_eq!(c.memory_mb, 2048, "РјРёРЅРёРјСѓРј 2048 MB");
+
+    c.memory_mb = 2048;
+    c.normalize();
+    assert_eq!(c.memory_mb, 2048, "2048 MB вЂ” РґРѕРїСѓСЃС‚РёРјРѕРµ Р·РЅР°С‡РµРЅРёРµ");
+
+    c.memory_mb = 99999;
+    c.normalize();
+    assert_eq!(c.memory_mb, 12288, "РјР°РєСЃРёРјСѓРј 12288 MB");
+
+    c.memory_mb = 5120;
+    c.normalize();
+    assert_eq!(c.memory_mb, 5120, "РґРµС„РѕР»С‚ 5120 MB РЅРµ РёСЃРєР°Р¶Р°РµС‚СЃСЏ");
+}
+
+#[test]
+fn default_memory_respects_system_ram() {
+    use crate::launcher::config::{default_memory_mb, total_system_memory_mb};
+    let total = total_system_memory_mb();
+    let def = default_memory_mb();
+    if total > 0 && total <= 8192 {
+        assert_eq!(def, 3072);
+    } else {
+        assert_eq!(def, 5120);
+    }
+}
+
+#[test]
+fn jre_validation_fails_on_missing_binary() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(!crate::java::download::validate_jre(tmp.path()));
+}
+
+#[test]
+fn jre_validation_accepts_real_jre_if_available() {
+    // РРЅС‚РµРіСЂР°С†РёРѕРЅРЅР°СЏ РїСЂРѕРІРµСЂРєР° РЅР° СЂРµР°Р»СЊРЅРѕРј JRE (РµСЃР»Рё СЂР°СЃРїР°РєРѕРІР°РЅ Р»РѕРєР°Р»СЊРЅРѕ)
+    // Integration check against a real JRE (when extracted locally)
+    let candidate = std::env::temp_dir().join("jre21win").join("jdk-21.0.11+10-jre");
+    if candidate.is_dir() {
+        assert!(
+            crate::java::download::validate_jre(&candidate),
+            "СЂРµР°Р»СЊРЅС‹Р№ Temurin 21.0.11+10 РґРѕР»Р¶РµРЅ РїСЂРѕС…РѕРґРёС‚СЊ РІР°Р»РёРґР°С†РёСЋ"
+        );
+    }
+}
+
+// =============================================================================
+// РџРµСЂРµРЅРѕСЃ РїР°РїРєРё / Folder relocation
+// =============================================================================
+
+#[test]
+fn relocation_copy_and_verify_roundtrip() {
+    use super::relocate::test_hooks;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let old_dir = tmp.path().join("old");
+    let new_dir = tmp.path().join("new");
+    std::fs::create_dir_all(old_dir.join("mods")).unwrap();
+    std::fs::create_dir_all(old_dir.join("saves/w")).unwrap();
+    std::fs::write(old_dir.join("mods/a.jar"), vec![3u8; 100_000]).unwrap();
+    std::fs::write(old_dir.join("saves/w/level.dat"), b"USR").unwrap();
+    std::fs::write(old_dir.join("options.txt"), b"opts").unwrap();
+
+    let app = mock_app();
+    test_hooks::relocate_blocking(&app.handle(), &old_dir, &new_dir).unwrap();
+
+    assert_eq!(std::fs::read(new_dir.join("mods/a.jar")).unwrap().len(), 100_000);
+    assert_eq!(std::fs::read(new_dir.join("saves/w/level.dat")).unwrap(), b"USR");
+    assert_eq!(std::fs::read(new_dir.join("options.txt")).unwrap(), b"opts");
+    // РЎС‚Р°СЂР°СЏ РїР°РїРєР° РЅРµ СѓРґР°Р»СЏРµС‚СЃСЏ РЅР° СЌС‚РѕРј СЌС‚Р°РїРµ (СѓРґР°Р»РµРЅРёРµ вЂ” РїРѕСЃР»Рµ РїРµСЂРµРєР»СЋС‡РµРЅРёСЏ РєРѕРЅС„РёРіР°)
+    // The old folder is not deleted at this stage (deletion happens after the config switch)
+    assert!(old_dir.join("mods/a.jar").exists());
+}
+
+fn _assert_path_helpers(_p: &Path) {}
+

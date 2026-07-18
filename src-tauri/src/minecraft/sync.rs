@@ -1,98 +1,312 @@
 // =============================================================================
-// Модуль синхронизации файлов / File Synchronization Module
+// Модуль синхронизации V3 / V3 Synchronization Module
 // =============================================================================
 //
-// Отвечает за скачивание и проверку файлов клиента Minecraft:
-// Responsible for downloading and verifying Minecraft client files:
-//   - Архивы (моды, шейдеры, ресурспаки) / Archives (mods, shaders, resource packs)
-//   - Отдельные файлы (конфиги, библиотеки, ассеты) / Individual files (configs, libs, assets)
-//   - Ванильные библиотеки из манифеста Mojang / Vanilla libraries from Mojang manifest
+// V3: лаунчер больше НЕ использует статичный манифест. Сервер автоматически
+// индексирует содержимое /cloud (index_v3.json: пути + SHA-256), а лаунчер
+// выполняет истинный delta-sync:
+//   - сверяет локальные файлы с деревом сервера по SHA-256;
+//   - качает только новые/изменённые файлы (атомарно: .tmp -> rename);
+//   - удаляет устаревшие файлы в управляемых папках (mods/, config/, ...);
+//   - никогда не трогает пользовательские данные (saves/, screenshots/,
+//     resourcepacks/, shaderpacks/, options.txt).
 //
-// Хэширование:
-// Hashing:
-//   - Кастомные файлы (моды, конфиги, архивы): BLAKE3 с префиксом "b3:"
-//     Custom files (mods, configs, archives): BLAKE3 with "b3:" prefix
-//   - Ванильные файлы (libraries/, assets/): SHA-1 (стандарт Mojang)
-//     Vanilla files (libraries/, assets/): SHA-1 (Mojang standard)
-//
-// Скачивание:
-// Downloading:
-//   - Многопоточное с семафорами (2 архива / 8 файлов одновременно)
-//     Multi-threaded with semaphores (2 archives / 8 files simultaneously)
-//   - Прогресс-бар с ETA и скоростью / Progress bar with ETA and speed
-//   - Поддержка fallback-серверов / Fallback server support
+// V3: the launcher no longer uses a static manifest. The server auto-indexes
+// /cloud (index_v3.json: paths + SHA-256) and the launcher performs a true
+// delta-sync: SHA-256 comparison, atomic .tmp downloads, stale-file cleanup in
+// managed dirs, and strict safeguarding of user data.
 // =============================================================================
 
 use crate::emit_launch;
 use futures::future::join_all;
 use reqwest::{Client, StatusCode};
-use serde::Deserialize;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 use tauri::AppHandle;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+
+// =============================================================================
+// Структуры index_v3.json / index_v3.json structures
+// =============================================================================
+
+/// Динамическое дерево файлов сервера, генерируется авто-индексатором
+/// (systemd-таймер на сервере пересобирает его каждые 2 минуты).
+/// Dynamic server file tree, produced by the server-side auto-indexer.
+#[derive(Deserialize, Debug, Clone)]
+pub struct IndexV3 {
+    #[serde(default)]
+    pub schema: u32,
+    #[serde(default)]
+    pub generated: u64,
+    #[serde(default)]
+    pub launcher_version: Option<String>,
+    #[serde(default)]
+    pub minecraft_version: Option<String>,
+    pub base_url: String,
+    /// Папки, которыми управляет сервер (в них разрешено удаление устаревшего)
+    /// Directories managed by the server (stale deletion is allowed inside)
+    #[serde(default)]
+    pub managed_dirs: Vec<String>,
+    #[serde(default)]
+    pub managed_files: Vec<String>,
+    /// Дерево файлов: относительный путь -> SHA-256 + размер
+    /// File tree: relative path -> SHA-256 + size
+    #[serde(default)]
+    pub files: HashMap<String, FileMetaV3>,
+    /// Сервисные ZIP-архивы (остаются архивами: assets, libraries, versions)
+    /// Service ZIP archives (stay zipped: assets, libraries, versions)
+    #[serde(default)]
+    pub archives: HashMap<String, ArchiveMetaV3>,
+    #[serde(default)]
+    pub java: Option<JavaV3>,
+    #[serde(default)]
+    pub news_url: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct FileMetaV3 {
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct ArchiveMetaV3 {
+    pub sha256: String,
+    pub size: u64,
+    #[serde(default)]
+    pub extract_to: String,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct JavaV3 {
+    pub version: String,
+    pub release: String,
+    #[serde(default)]
+    pub windows: Option<JavaFileV3>,
+    #[serde(default)]
+    pub linux: Option<JavaFileV3>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct JavaFileV3 {
+    pub sha256: String,
+    pub size: u64,
+    pub file: String,
+}
+
+/// Пользовательские данные, которые лаунчер НИКОГДА не удаляет и не изменяет.
+/// User data the launcher NEVER deletes or modifies.
+pub const PROTECTED_PATHS: &[&str] = &[
+    "saves",
+    "screenshots",
+    "resourcepacks",
+    "shaderpacks",
+    "options.txt",
+    "logs",
+    "crash-reports",
+    "servers.dat",
+];
+
+/// Имя лок-файла успешной миграции v2 -> v3.
+/// Lockfile name marking a successful v2 -> v3 migration.
+pub const V3_LOCKFILE: &str = ".v3_migrated";
+/// Маркеры распакованных архивов / Extracted archive markers
+pub const ARCHIVE_MARKERS: &str = ".v3_archives.json";
+/// Локальная таблица SHA-256 (кэш по size+mtime) / Local SHA-256 table (size+mtime cache)
+pub const HASH_CACHE: &str = ".v3_hash_cache.json";
+
+/// Точка входа за индексом. Кэш обходится параметром ?t=.
+/// Index endpoint. Cache is bypassed via the ?t= parameter.
+pub const INDEX_V3_URL: &str = "https://download.inflexus.world/cloud/index_v3.json";
+
+pub fn is_protected(rel: &str) -> bool {
+    let norm = rel.replace('\\', "/");
+    let first = norm.split('/').next().unwrap_or("");
+    PROTECTED_PATHS.contains(&first) || PROTECTED_PATHS.contains(&norm.as_str())
+}
+
+pub async fn fetch_index_v3() -> Result<IndexV3, String> {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let url = format!("{}?t={}", INDEX_V3_URL, ts);
+    let client = crate::utils::fetchmanifest::build_client()?;
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Ошибка соединения (index_v3): {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("Сервер вернул ошибку для index_v3: {}", resp.status()));
+    }
+    resp.json::<IndexV3>()
+        .await
+        .map_err(|e| format!("Ошибка парсинга index_v3.json: {}", e))
+}
+
+// =============================================================================
+// Кэш SHA-256 / SHA-256 cache
+// =============================================================================
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct HashCacheEntry {
+    pub size: u64,
+    pub mtime: u64,
+    pub sha256: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Default)]
+pub struct HashCache {
+    #[serde(default)]
+    pub entries: HashMap<String, HashCacheEntry>,
+}
+
+impl HashCache {
+    pub async fn load(game_dir: &Path) -> Self {
+        match fs::read_to_string(game_dir.join(HASH_CACHE)).await {
+            Ok(s) => serde_json::from_str(&s).unwrap_or_default(),
+            Err(_) => Self::default(),
+        }
+    }
+
+    pub async fn save(&self, game_dir: &Path) {
+        if let Ok(json) = serde_json::to_string(self) {
+            let tmp = game_dir.join(format!("{}.tmp", HASH_CACHE));
+            if fs::write(&tmp, json).await.is_ok() {
+                let _ = fs::rename(&tmp, game_dir.join(HASH_CACHE)).await;
+            }
+        }
+    }
+}
+
+fn file_mtime(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Вычислить SHA-256 файла (потоково) / Compute file SHA-256 (streaming)
+pub async fn compute_sha256(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use tokio::io::AsyncReadExt;
+    let mut file = fs::File::open(path).await?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 256 * 1024];
+    loop {
+        let n = file.read(&mut buffer).await?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// Публичная обёртка для миграции: захэшировать файл и записать в кэш.
+/// Public wrapper for migration: hash a file and store it in the cache.
+pub async fn compute_and_cache(
+    game_dir: &Path,
+    rel: &str,
+    cache: &tokio::sync::Mutex<HashCache>,
+) -> Option<String> {
+    cached_sha256(game_dir, rel, cache).await
+}
+
+/// SHA-256 с кэшем по (size, mtime): избегаем повторного чтения неизменённых файлов.
+/// SHA-256 with (size, mtime) cache: avoid re-reading unchanged files.
+async fn cached_sha256(
+    game_dir: &Path,
+    rel: &str,
+    cache: &tokio::sync::Mutex<HashCache>,
+) -> Option<String> {
+    let abs = game_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+    let meta = std::fs::metadata(&abs).ok()?;
+    let (size, mtime) = (meta.len(), file_mtime(&meta));
+    {
+        let guard = cache.lock().await;
+        if let Some(e) = guard.entries.get(rel) {
+            if e.size == size && e.mtime == mtime {
+                return Some(e.sha256.clone());
+            }
+        }
+    }
+    let digest = compute_sha256(&abs).await.ok()?;
+    let mut guard = cache.lock().await;
+    guard.entries.insert(
+        rel.to_string(),
+        HashCacheEntry { size, mtime, sha256: digest.clone() },
+    );
+    Some(digest)
+}
 
 // =============================================================================
 // Прогресс загрузки / Download Progress
 // =============================================================================
 
-/// Потокобезопасная структура для отслеживания прогресса загрузки.
-/// Thread-safe structure for tracking download progress.
-/// Разделяется между всеми задачами загрузки через Arc.
-/// Shared between all download tasks via Arc.
-pub struct DownloadProgress {
-    /// Общий размер всех файлов в байтах / Total size of all files in bytes
-    pub total_bytes: u64,
-    /// Сколько байт уже скачано (атомарный счётчик) / Bytes downloaded so far (atomic counter)
+pub struct DownloadProgress<R: tauri::Runtime> {
+    pub total_bytes: AtomicU64,
     pub downloaded_bytes: AtomicU64,
-    /// Время начала загрузки / Download start time
     pub start_time: Instant,
-    /// Время последнего emit-события (для throttling) / Last emit time (for throttling)
     pub last_emit: tokio::sync::Mutex<Instant>,
-    /// Текущий текстовый статус / Current status text
     pub status_text: tokio::sync::Mutex<String>,
-    /// Handle приложения для отправки событий / App handle for emitting events
-    pub app: AppHandle,
+    pub current_file: tokio::sync::Mutex<String>,
+    pub app: AppHandle<R>,
 }
 
-impl DownloadProgress {
-    /// Обновить прогресс: добавить chunk_len байт и (возможно) отправить событие.
-    /// Update progress: add chunk_len bytes and (possibly) emit an event.
-    /// Событие отправляется не чаще чем раз в 200мс для экономии ресурсов.
-    /// Events are emitted no more than once per 200ms to save resources.
+impl<R: tauri::Runtime> DownloadProgress<R> {
+    pub fn new(app: AppHandle<R>, total_bytes: u64) -> Self {
+        Self {
+            total_bytes: AtomicU64::new(total_bytes),
+            downloaded_bytes: AtomicU64::new(0),
+            start_time: Instant::now(),
+            last_emit: tokio::sync::Mutex::new(Instant::now()),
+            status_text: tokio::sync::Mutex::new("Проверка файлов...".to_string()),
+            current_file: tokio::sync::Mutex::new(String::new()),
+            app: app.clone(),
+        }
+    }
+
+    pub async fn set_current_file(&self, name: &str) {
+        *self.current_file.lock().await = name.to_string();
+    }
+
     pub fn update(&self, chunk_len: u64) {
         let dl = self.downloaded_bytes.fetch_add(chunk_len, Ordering::Relaxed) + chunk_len;
+        let total = self.total_bytes.load(Ordering::Relaxed);
 
         if let Ok(mut last) = self.last_emit.try_lock() {
             let now = Instant::now();
-            // Throttling: не чаще 200мс / Throttle: no more than 200ms
             if now.duration_since(*last).as_millis() > 200 {
                 *last = now;
                 let elapsed = now.duration_since(self.start_time).as_secs_f64();
                 let speed = if elapsed > 0.0 { (dl as f64 / 1024.0 / 1024.0) / elapsed } else { 0.0 };
                 let dl_mb = dl as f64 / 1024.0 / 1024.0;
-                let total_mb = self.total_bytes as f64 / 1024.0 / 1024.0;
-                let remaining_mb = total_mb - dl_mb;
+                let total_mb = total as f64 / 1024.0 / 1024.0;
+                let remaining_mb = (total_mb - dl_mb).max(0.0);
                 let eta = if speed > 0.0 { (remaining_mb / speed) as u64 } else { 0 };
+                let pct = if total > 0 { (dl as f64 / total as f64 * 100.0) as u8 } else { 0 };
 
-                let pct = if self.total_bytes > 0 {
-                    (dl as f64 / self.total_bytes as f64 * 100.0) as u8
-                } else {
-                    0
-                };
+                let status = self
+                    .status_text
+                    .try_lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|_| "Загрузка файлов...".to_string());
+                let file = self
+                    .current_file
+                    .try_lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
 
-                let status = if let Ok(guard) = self.status_text.try_lock() {
-                    guard.clone()
-                } else {
-                    "Проверка архивов...".to_string()
-                };
-
-                crate::emit_launch_ext(
+                crate::emit_launch_full(
                     &self.app,
                     &status,
                     pct.clamp(0, 100),
@@ -100,252 +314,168 @@ impl DownloadProgress {
                     eta,
                     dl_mb,
                     total_mb,
+                    &file,
                 );
             }
         }
     }
 
-    /// Отправить событие статуса без обновления скорости.
-    /// Emit a status event without updating speed.
     pub fn emit_status(&self, status: &str) {
         let dl = self.downloaded_bytes.load(Ordering::Relaxed);
+        let total = self.total_bytes.load(Ordering::Relaxed);
         let dl_mb = dl as f64 / 1024.0 / 1024.0;
-        let total_mb = self.total_bytes as f64 / 1024.0 / 1024.0;
-        let pct = if self.total_bytes > 0 {
-            (dl as f64 / self.total_bytes as f64 * 100.0) as u8
-        } else {
-            0
-        };
-
-        crate::emit_launch_ext(
-            &self.app,
-            status,
-            pct.clamp(0, 100),
-            0.0,
-            0,
-            dl_mb,
-            total_mb,
-        );
+        let total_mb = total as f64 / 1024.0 / 1024.0;
+        let pct = if total > 0 { (dl as f64 / total as f64 * 100.0) as u8 } else { 0 };
+        crate::emit_launch_full(&self.app, status, pct.clamp(0, 100), 0.0, 0, dl_mb, total_mb, "");
     }
 }
 
 // =============================================================================
-// Структуры индекс-манифеста / Index Manifest Structures
+// Атомарное скачивание / Atomic downloading
 // =============================================================================
 
-/// Единый манифест V2.1: и метаданные (Java, версии, обновления), и списки файлов.
-///
-/// Раньше это было два файла: `manifest.json` (метаданные + `index_urls`) и
-/// `index.json` (архивы + файлы). В V2.1 всё объединено в один зашифрованный файл
-/// `/cloud/manifest.json`. Метаданные помечены `Option`, чтобы структура оставалась
-/// совместимой со старым `index.json`, если вдруг встретится.
-///
-/// Unified V2.1 manifest: both metadata (Java, versions, updates) and file listings.
-///
-/// Previously this was two files: `manifest.json` (metadata + `index_urls`) and
-/// `index.json` (archives + files). In V2.1 everything is merged into a single
-/// encrypted file `/cloud/manifest.json`. Metadata fields are `Option` so the struct
-/// stays compatible with the old `index.json` if one is ever encountered.
-#[derive(Deserialize, Debug, Clone)]
-pub struct IndexManifest {
-    /// Архивы (ZIP-файлы с модами, шейдерами, etc.)
-    /// Archives (ZIP files with mods, shaders, etc.)
-    #[serde(default)]
-    pub archives: HashMap<String, ArchiveEntry>,
-
-    /// Отдельные файлы (конфиги, библиотеки, ассеты)
-    /// Individual files (configs, libraries, assets)
-    #[serde(default)]
-    pub files: HashMap<String, FileEntry>,
-
-    // --- Метаданные (перенесены из старого manifest.json) / Metadata (moved from the old manifest.json) ---
-    /// Требуемая версия Java (например, "21") / Required Java version (e.g. "21")
-    #[serde(default)]
-    pub java_version: Option<String>,
-    /// Ссылки и хэш Java для Windows / Java links and hash for Windows
-    #[serde(default)]
-    pub java_windows: Option<crate::utils::fetchmanifest::JavaManifest>,
-    /// Ссылки и хэш Java для Linux / Java links and hash for Linux
-    #[serde(default)]
-    pub java_linux: Option<crate::utils::fetchmanifest::JavaManifest>,
-    /// Версия Minecraft (например, "1.21.1") / Minecraft version (e.g. "1.21.1")
-    #[serde(default)]
-    pub minecraft_version: Option<String>,
-    /// Актуальная версия лаунчера / Current launcher version
-    #[serde(default)]
-    pub launcher_version: Option<String>,
-    /// Резервные ссылки (Java, библиотеки, ассеты) / Fallback links (Java, libraries, assets)
-    #[serde(default)]
-    pub fallbacks: Option<crate::utils::fetchmanifest::Fallbacks>,
-}
-
-/// Запись архива в индекс-манифесте.
-/// Archive entry in the index manifest.
-#[derive(Deserialize, Debug, Clone)]
-pub struct ArchiveEntry {
-    /// Хэш архива (BLAKE3 с "b3:" или SHA-256) / Archive hash (BLAKE3 with "b3:" or SHA-256)
-    pub hash: String,
-    /// Размер архива в байтах / Archive size in bytes
-    pub size: u64,
-    /// URL для скачивания / Download URL
-    pub url: String,
-    /// Куда распаковывать (относительно game_dir) / Where to extract (relative to game_dir)
-    #[serde(default)]
-    pub extract_to: String,
-    /// Ожидаемый размер распакованных данных / Expected size of extracted data
-    pub dir_size: Option<u64>,
-    /// Список файлов/папок внутри архива / List of files/folders inside the archive
-    #[serde(default)]
-    pub items: Vec<String>,
-}
-
-/// Запись файла в индекс-манифесте.
-/// File entry in the index manifest.
-#[derive(Deserialize, Debug, Clone)]
-pub struct FileEntry {
-    /// Хэш файла (BLAKE3 "b3:", SHA-1 40 hex, или SHA-256 64 hex)
-    /// File hash (BLAKE3 "b3:", SHA-1 40 hex, or SHA-256 64 hex)
-    pub hash: String,
-    /// Размер файла в байтах / File size in bytes
-    pub size: u64,
-    /// URL для скачивания / Download URL
-    pub url: String,
-}
-
-// =============================================================================
-// Вспомогательные функции / Utility Functions
-// =============================================================================
-
-/// Нормализация пути: замена обратных слешей на прямые.
-/// Path normalization: replace backslashes with forward slashes.
 fn normalize_path(path: &str) -> String {
     path.replace('\\', "/")
 }
 
-/// Подсчёт суммарного размера файлов по списку items.
-/// Calculate total size of files by items list.
-/// Используется для проверки необходимости обновления архива.
-/// Used to check if an archive needs updating.
-async fn dir_items_size(base: &Path, items: &[String]) -> u64 {
-    let base = base.to_path_buf();
-    let items = items.to_vec();
-    tokio::task::spawn_blocking(move || {
-        let mut total = 0u64;
-        for item in &items {
-            let p = base.join(normalize_path(item));
-            if p.is_file() {
-                total += std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-            } else if p.is_dir() {
-                let mut stack = vec![p];
-                while let Some(dir) = stack.pop() {
-                    let Ok(rd) = std::fs::read_dir(&dir) else {
-                        continue;
-                    };
-                    for e in rd.flatten() {
-                        let cp = e.path();
-                        if cp.is_dir() {
-                            stack.push(cp);
-                        } else {
-                            total += e.metadata().map(|m| m.len()).unwrap_or(0);
-                        }
-                    }
-                }
-            }
-        }
-        total
-    })
-    .await
-    .unwrap_or(0)
-}
-
-// =============================================================================
-// Скачивание файлов / File Downloading
-// =============================================================================
-
-/// Скачать файл по URL с поддержкой fallback-источника.
-/// Download a file from URL with fallback source support.
-/// Если основной URL недоступен и есть fallback_url — пробуем его.
-/// If the primary URL is unavailable and a fallback_url exists — try it.
-async fn download_file(client: &Client, url: &str, fallback_url: Option<&str>, dest: &Path, progress: Option<Arc<DownloadProgress>>) -> Result<(), String> {
+/// Скачать URL в файл `.tmp`, проверить SHA-256 и атомарно заменить целевой файл.
+/// Это защищает клиент от повреждения при обрыве сети (crash-safety).
+/// Download a URL into a `.tmp` file, verify SHA-256 and atomically replace the
+/// target. Protects the client from corruption when the network drops.
+pub async fn download_atomic<R: tauri::Runtime>(
+    client: &Client,
+    url: &str,
+    dest: &Path,
+    expected_sha256: &str,
+    progress: Option<&Arc<DownloadProgress<R>>>,
+) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)
             .await
             .map_err(|e| format!("mkdir {}: {}", parent.display(), e))?;
     }
 
-    let mut current_url = url.to_string();
-    let mut resp = client.get(&current_url).send().await;
+    let file_name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let tmp = dest.with_file_name(format!("{}.tmp", file_name));
 
-    // Если основной URL не сработал — пробуем fallback
-    // If primary URL failed — try fallback
-    if resp.is_err() || resp.as_ref().unwrap().status() != StatusCode::OK {
-        if let Some(fallback) = fallback_url {
-            tracing::warn!("Не удалось скачать {}. Пробуем резервный источник: {}", current_url, fallback);
-            if let Some(ref p) = progress {
-                p.emit_status(&format!("Используется резервный источник для файла..."));
+    let mut last_err = String::new();
+    for attempt in 0u32..3 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(2u64.pow(attempt))).await;
+        }
+
+        let resp = match client.get(url).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = format!("GET {}: {}", url, e);
+                continue;
             }
-            current_url = fallback.to_string();
-            resp = client.get(&current_url).send().await;
+        };
+        if resp.status() != StatusCode::OK {
+            last_err = format!("HTTP {} для {}", resp.status(), url);
+            continue;
         }
-    }
 
-    let resp = resp.map_err(|e| format!("GET {}: {}", current_url, e))?;
+        let mut f = match fs::File::create(&tmp).await {
+            Ok(f) => f,
+            Err(e) => {
+                last_err = format!("Создание {}: {}", tmp.display(), e);
+                continue;
+            }
+        };
 
-    if resp.status() != StatusCode::OK {
-        return Err(format!("HTTP {} для {}", resp.status(), current_url));
-    }
+        use futures::StreamExt;
+        let mut stream = resp.bytes_stream();
+        let mut ok = true;
+        let mut written: u64 = 0;
+        while let Some(chunk) = stream.next().await {
+            match chunk {
+                Ok(chunk) => {
+                    if let Err(e) = f.write_all(&chunk).await {
+                        last_err = format!("Запись {}: {}", tmp.display(), e);
+                        ok = false;
+                        break;
+                    }
+                    written += chunk.len() as u64;
+                    if let Some(p) = progress {
+                        p.update(chunk.len() as u64);
+                    }
+                }
+                Err(e) => {
+                    last_err = format!("Чтение потока {}: {}", url, e);
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
+            // Откатываем частично засчитанный прогресс
+            // Roll back partially counted progress
+            if let Some(p) = progress {
+                p.downloaded_bytes.fetch_sub(written, Ordering::Relaxed);
+            }
+            let _ = fs::remove_file(&tmp).await;
+            continue;
+        }
+        if let Err(e) = f.flush().await {
+            last_err = format!("Flush {}: {}", tmp.display(), e);
+            let _ = fs::remove_file(&tmp).await;
+            continue;
+        }
+        drop(f);
 
-    let mut f = fs::File::create(dest)
-        .await
-        .map_err(|e| format!("Создание файла {}: {}", dest.display(), e))?;
+        // SHA-256 верификация ДО замены целевого файла
+        // SHA-256 verification BEFORE replacing the target file
+        if !expected_sha256.is_empty() {
+            let actual = compute_sha256(&tmp).await.unwrap_or_default();
+            if !actual.eq_ignore_ascii_case(expected_sha256.trim()) {
+                last_err = format!("SHA-256 не совпал для {}", url);
+                if let Some(p) = progress {
+                    p.downloaded_bytes.fetch_sub(written, Ordering::Relaxed);
+                }
+                let _ = fs::remove_file(&tmp).await;
+                continue;
+            }
+        }
 
-    use futures::StreamExt;
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("Чтение чанка {}: {}", url, e))?;
-        f.write_all(&chunk)
+        // Атомарная замена / Atomic replace
+        if dest.exists() {
+            let _ = fs::remove_file(dest).await;
+        }
+        fs::rename(&tmp, dest)
             .await
-            .map_err(|e| format!("Запись {}: {}", dest.display(), e))?;
-
-        if let Some(ref p) = progress {
-            p.update(chunk.len() as u64);
-        }
+            .map_err(|e| format!("Переименование {} -> {}: {}", tmp.display(), dest.display(), e))?;
+        return Ok(());
     }
 
-    f.flush()
-        .await
-        .map_err(|e| format!("Flush {}: {}", dest.display(), e))?;
-
-    Ok(())
+    let _ = fs::remove_file(&tmp).await;
+    Err(if last_err.is_empty() {
+        format!("Не удалось скачать {}", url)
+    } else {
+        last_err
+    })
 }
 
 // =============================================================================
-// Распаковка архивов / Archive Extraction
+// Распаковка ZIP / ZIP extraction
 // =============================================================================
 
-/// Распаковать ZIP-архив в указанную директорию.
-/// Extract a ZIP archive to the specified directory.
-fn extract_zip(archive_path: &Path, dest_dir: &Path) -> Result<(), String> {
+pub fn extract_zip(archive_path: &Path, dest_dir: &Path) -> Result<(), String> {
     let file = std::fs::File::open(archive_path)
         .map_err(|e| format!("Открытие архива {}: {}", archive_path.display(), e))?;
-
     let mut zip = zip::ZipArchive::new(file)
         .map_err(|e| format!("Чтение zip {}: {}", archive_path.display(), e))?;
 
     for i in 0..zip.len() {
-        let mut entry = zip
-            .by_index(i)
-            .map_err(|e| format!("Запись #{}: {}", i, e))?;
-
+        let mut entry = zip.by_index(i).map_err(|e| format!("Запись #{}: {}", i, e))?;
         let rel = normalize_path(entry.name());
-        // Защита от path traversal (zip-slip)
-        // Protection against path traversal (zip-slip)
         if rel.contains("..") {
             continue;
         }
-
         let out = dest_dir.join(&rel);
-
         if entry.is_dir() {
             std::fs::create_dir_all(&out).map_err(|e| format!("mkdir {}: {}", out.display(), e))?;
         } else {
@@ -363,349 +493,261 @@ fn extract_zip(archive_path: &Path, dest_dir: &Path) -> Result<(), String> {
 }
 
 // =============================================================================
-// Обработка архивов / Archive Processing
+// Маркеры архивов / Archive markers
 // =============================================================================
 
-/// Обработать один архив: проверить необходимость обновления, скачать, проверить хэш, распаковать.
-/// Process one archive: check if update needed, download, verify hash, extract.
-async fn process_archive(
-    client: Arc<Client>,
-    game_dir: PathBuf,
-    name: String,
-    entry: ArchiveEntry,
-    dl_sem: Arc<Semaphore>,
-    progress: Arc<DownloadProgress>,
-) -> Result<(), String> {
-    let extract_dir = if entry.extract_to.is_empty() {
-        game_dir.clone()
-    } else {
-        game_dir.join(normalize_path(&entry.extract_to))
-    };
+pub async fn load_archive_markers(game_dir: &Path) -> HashMap<String, String> {
+    match fs::read_to_string(game_dir.join(ARCHIVE_MARKERS)).await {
+        Ok(s) => serde_json::from_str(&s).unwrap_or_default(),
+        Err(_) => HashMap::new(),
+    }
+}
 
-    // Шейдеры и ресурспаки — проверяем только наличие, не пересчитываем размер.
-    // Shaders and resource packs — check existence only, don't recalculate size.
-    // Это позволяет пользователю добавлять свои ресурспаки без конфликтов.
-    // This allows users to add their own resource packs without conflicts.
-    let is_preserve = name == "shaderpacks.zip" || name == "resourcepacks.zip";
+pub async fn save_archive_markers(game_dir: &Path, markers: &HashMap<String, String>) {
+    if let Ok(json) = serde_json::to_string_pretty(markers) {
+        let _ = fs::write(game_dir.join(ARCHIVE_MARKERS), json).await;
+    }
+}
 
-    let needs_update = if is_preserve {
-        !entry
-            .items
-            .iter()
-            .all(|item| extract_dir.join(normalize_path(item)).exists())
-    } else {
-        match entry.dir_size {
-            Some(expected) => {
-                let actual = dir_items_size(&extract_dir, &entry.items).await;
-                actual < expected
+// =============================================================================
+// Delta-sync: план / Delta-sync: planning
+// =============================================================================
+
+/// Результат сверки локального клиента с деревом сервера.
+/// Result of comparing the local client with the server tree.
+#[derive(Debug, Default)]
+pub struct SyncPlan {
+    pub to_download: Vec<String>,
+    pub to_delete: Vec<PathBuf>,
+    pub archives_to_fetch: Vec<String>,
+    pub download_bytes: u64,
+}
+
+/// Построить план delta-sync: что качать, что удалять.
+/// Build the delta-sync plan: what to download, what to delete.
+pub async fn build_sync_plan(
+    game_dir: &Path,
+    index: &IndexV3,
+    cache: &tokio::sync::Mutex<HashCache>,
+) -> SyncPlan {
+    let mut plan = SyncPlan::default();
+
+    // 1. Файлы: сравнение SHA-256 / Files: SHA-256 comparison
+    for (rel, meta) in &index.files {
+        let rel_norm = normalize_path(rel);
+        // options.txt: скачиваем только если отсутствует, никогда не перезаписываем
+        // options.txt: download only when missing, never overwrite
+        if rel_norm == "options.txt" {
+            if !game_dir.join("options.txt").exists() {
+                plan.to_download.push(rel.clone());
+                plan.download_bytes += meta.size;
             }
-            None => !entry
-                .items
-                .iter()
-                .all(|item| extract_dir.join(normalize_path(item)).exists()),
+            continue;
         }
-    };
-
-    if !needs_update {
-        progress.update(entry.size);
-        return Ok(());
-    }
-
-    let _permit = dl_sem.acquire().await.map_err(|e| e.to_string())?;
-
-    let tmp = game_dir.join(format!(".tmp_{}", name));
-
-    if let Err(e) = download_file(&client, &entry.url, None, &tmp, Some(Arc::clone(&progress))).await {
-        return Err(e);
-    }
-
-    // Проверка хэша скачанного архива (BLAKE3 или SHA-256)
-    // Verify downloaded archive hash (BLAKE3 or SHA-256)
-    let valid = crate::utils::hash::verify_hash(tmp.to_str().unwrap_or(""), &entry.hash)
-        .await
-        .unwrap_or(false);
-
-    if !valid {
-        let _ = fs::remove_file(&tmp).await;
-        return Err(format!("Хэш архива {} не совпал", name));
-    }
-
-    fs::create_dir_all(&extract_dir)
-        .await
-        .map_err(|e| format!("mkdir {}: {}", extract_dir.display(), e))?;
-
-    let tmp2 = tmp.clone();
-    let ed2 = extract_dir.clone();
-    tokio::task::spawn_blocking(move || extract_zip(&tmp2, &ed2))
-        .await
-        .map_err(|e| format!("Spawn распаковки: {}", e))??;
-
-    let _ = fs::remove_file(&tmp).await;
-    Ok(())
-}
-
-// =============================================================================
-// Обработка файлов / File Processing
-// =============================================================================
-
-/// Обработать один файл: проверить хэш, скачать если нужно.
-/// Process one file: verify hash, download if needed.
-async fn process_file(
-    client: Arc<Client>,
-    game_dir: PathBuf,
-    rel_path: String,
-    entry: FileEntry,
-    dl_sem: Arc<Semaphore>,
-    progress: Arc<DownloadProgress>,
-    fallbacks: Option<&crate::utils::fetchmanifest::Fallbacks>,
-) -> Result<(), String> {
-    let dest = game_dir.join(normalize_path(&rel_path));
-
-    // options.txt — пользовательский файл, не перезаписываем если существует
-    // options.txt — user file, don't overwrite if exists
-    let is_options = rel_path == "options.txt";
-
-    if dest.exists() {
-        if is_options {
-            progress.update(entry.size);
-            return Ok(());
-        }
-
-        // Проверяем хэш существующего файла
-        // Verify hash of existing file
-        let ok = crate::utils::hash::verify_hash(dest.to_str().unwrap_or(""), &entry.hash)
-            .await
-            .unwrap_or(false);
-        if ok {
-            progress.update(entry.size);
-            return Ok(());
-        } else {
-            // Хэш не совпал — удаляем и перескачиваем
-            // Hash mismatch — delete and redownload
-            let _ = fs::remove_file(&dest).await;
+        match cached_sha256(game_dir, &rel_norm, cache).await {
+            Some(local) if local.eq_ignore_ascii_case(&meta.sha256) => {}
+            _ => {
+                plan.to_download.push(rel.clone());
+                plan.download_bytes += meta.size;
+            }
         }
     }
 
-    let _permit = dl_sem.acquire().await.map_err(|e| e.to_string())?;
-
-    // Формируем fallback-URL для ванильных файлов Minecraft
-    // Build fallback URL for vanilla Minecraft files
-    let fallback_url = if rel_path.starts_with("libraries/") {
-        // Ванильные библиотеки → Mojang/Maven зеркало
-        // Vanilla libraries → Mojang/Maven mirror
-        let base = fallbacks
-            .and_then(|f| f.libraries_base_url.as_deref())
-            .unwrap_or("https://libraries.minecraft.net/");
-        Some(format!("{}{}", base, &rel_path["libraries/".len()..]))
-    } else if rel_path.starts_with("assets/objects/") {
-        // Ванильные ассеты → Mojang CDN
-        // Vanilla assets → Mojang CDN
-        let base = fallbacks
-            .and_then(|f| f.assets_base_url.as_deref())
-            .unwrap_or("https://resources.download.minecraft.net/");
-        Some(format!("{}{}", base, &rel_path["assets/objects/".len()..]))
-    } else {
-        None
-    };
-
-    if let Err(e) = download_file(&client, &entry.url, fallback_url.as_deref(), &dest, Some(Arc::clone(&progress))).await {
-        return Err(e);
-    }
-
-    // Проверка хэша после скачивания
-    // Verify hash after download
-    if !entry.hash.is_empty() {
-        let ok = crate::utils::hash::verify_hash(dest.to_str().unwrap_or(""), &entry.hash)
-            .await
-            .unwrap_or(false);
-        if !ok {
-            let _ = fs::remove_file(&dest).await;
-            return Err(format!("Хэш файла {} не совпал после загрузки", rel_path));
+    // 2. Устаревшие файлы в управляемых папках / Stale files in managed dirs
+    let expected: HashSet<String> = index.files.keys().map(|k| normalize_path(k)).collect();
+    for dir in &index.managed_dirs {
+        if is_protected(dir) {
+            continue;
         }
-    }
-
-    Ok(())
-}
-// =============================================================================
-// Очистка старых/лишних файлов / Cleanup old/extra files
-// =============================================================================
-
-/// Удалить файлы из папки `mods`, которых нет в `index.json`.
-/// Delete files from `mods` folder that are not present in `index.json`.
-async fn cleanup_obsolete_mods(game_dir: &Path, manifest: &IndexManifest, progress: Arc<DownloadProgress>) {
-    let mods_dir = game_dir.join("mods");
-    if !mods_dir.exists() {
-        return;
-    }
-
-    // Собираем все пути ожидаемых модов из манифеста
-    // Collect all expected mod paths from the manifest
-    let mut expected_mods = std::collections::HashSet::new();
-    for rel_path in manifest.files.keys() {
-        if rel_path.starts_with("mods/") {
-            expected_mods.insert(game_dir.join(normalize_path(rel_path)));
+        let root = game_dir.join(dir);
+        if !root.is_dir() {
+            continue;
         }
-    }
-
-    // Сканируем папку mods/ и удаляем всё, чего нет в expected_mods
-    // Scan mods/ folder and delete everything not in expected_mods
-    let mut stack = vec![mods_dir];
-    while let Some(dir) = stack.pop() {
-        if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
-            while let Ok(Some(entry)) = entries.next_entry().await {
-                let p = entry.path();
+        let mut stack = vec![root];
+        while let Some(d) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
                 if p.is_dir() {
                     stack.push(p);
-                } else if p.is_file() && p.extension().map_or(false, |ext| ext == "jar") {
-                    if !expected_mods.contains(&p) {
-                        progress.emit_status(&format!("Удаление старого мода: {}", p.file_name().unwrap_or_default().to_string_lossy()));
-                        let _ = tokio::fs::remove_file(&p).await;
+                } else if p.is_file() {
+                    let rel = match p.strip_prefix(game_dir) {
+                        Ok(r) => normalize_path(&r.to_string_lossy()),
+                        Err(_) => continue,
+                    };
+                    if rel.ends_with(".tmp") || is_protected(&rel) {
+                        if rel.ends_with(".tmp") {
+                            plan.to_delete.push(p);
+                        }
+                        continue;
+                    }
+                    if !expected.contains(&rel) {
+                        plan.to_delete.push(p);
                     }
                 }
             }
         }
     }
+
+    // 3. Архивы: сверка маркеров / Archives: marker comparison
+    let markers = load_archive_markers(game_dir).await;
+    for (name, meta) in &index.archives {
+        let up_to_date = markers
+            .get(name)
+            .map(|h| h.eq_ignore_ascii_case(&meta.sha256))
+            .unwrap_or(false);
+        if !up_to_date {
+            plan.archives_to_fetch.push(name.clone());
+            plan.download_bytes += meta.size;
+        }
+    }
+
+    plan
 }
 
 // =============================================================================
-// Главная функция синхронизации / Main Synchronization Function
+// Главная функция синхронизации V3 / Main V3 synchronization function
 // =============================================================================
 
-/// Синхронизировать все файлы клиента: архивы и отдельные файлы.
-/// Synchronize all client files: archives and individual files.
-/// Запускает многопоточную загрузку с ограничением параллелизма.
-/// Launches multi-threaded download with concurrency limits.
-pub async fn sync_and_download_game(
+pub async fn sync_v3<R: tauri::Runtime>(
     game_dir: &Path,
-    manifest: &IndexManifest,
-    app: &AppHandle,
-    _config: &crate::launcher::config::UserConfig,
-    fallbacks: Option<&crate::utils::fetchmanifest::Fallbacks>,
+    index: &IndexV3,
+    app: &AppHandle<R>,
 ) -> Result<(), String> {
-    let client = Arc::new(crate::utils::fetchmanifest::build_download_client()?);
-
     fs::create_dir_all(game_dir)
         .await
         .map_err(|e| format!("mkdir game_dir: {}", e))?;
 
-    // Семафоры для ограничения параллельных загрузок
-    // Semaphores to limit concurrent downloads
-    let archive_sem = Arc::new(Semaphore::new(2));  // Макс 2 архива одновременно
-    let file_sem = Arc::new(Semaphore::new(8));      // Макс 8 файлов одновременно
+    emit_launch(app, "Сверка файлов с сервером...", 56);
 
-    // Подсчёт общего объёма для прогресс-бара
-    // Calculate total size for progress bar
-    let total_bytes: u64 = manifest.archives.values().map(|a| a.size).sum::<u64>() +
-                           manifest.files.values().map(|f| f.size).sum::<u64>();
+    let cache = tokio::sync::Mutex::new(HashCache::load(game_dir).await);
+    let plan = build_sync_plan(game_dir, index, &cache).await;
 
-    let progress = Arc::new(DownloadProgress {
-        total_bytes,
-        downloaded_bytes: AtomicU64::new(0),
-        start_time: Instant::now(),
-        last_emit: tokio::sync::Mutex::new(Instant::now()),
-        status_text: tokio::sync::Mutex::new("Проверка архивов...".to_string()),
-        app: app.clone(),
-    });
+    tracing::info!(
+        "V3 delta-sync: {} скачать, {} удалить, {} архивов, {:.1} MB",
+        plan.to_download.len(),
+        plan.to_delete.len(),
+        plan.archives_to_fetch.len(),
+        plan.download_bytes as f64 / 1024.0 / 1024.0
+    );
 
-    emit_launch(app, "Проверка архивов...", 56);
+    let client = Arc::new(crate::utils::fetchmanifest::build_download_client()?);
+    let progress = Arc::new(DownloadProgress::new(app.clone(), plan.download_bytes));
 
-    // Фаза 1: Обработка архивов (моды, шейдеры, ресурспаки)
-    // Phase 1: Process archives (mods, shaders, resource packs)
-    let archive_tasks: Vec<_> = manifest
-        .archives
+    // Фаза 1: архивы (последовательно — они большие) / Phase 1: archives (sequential — they are big)
+    let mut markers = load_archive_markers(game_dir).await;
+    for name in &plan.archives_to_fetch {
+        let meta = &index.archives[name];
+        let url = format!("{}{}", index.base_url, name);
+        let short = name.rsplit('/').next().unwrap_or(name);
+        {
+            *progress.status_text.lock().await = format!("Загрузка архива {}", short);
+        }
+        progress.set_current_file(short).await;
+        progress.emit_status(&format!("Загрузка архива {}", short));
+
+        let local_zip = game_dir.join(format!(".dl_{}", short));
+        download_atomic(&client, &url, &local_zip, &meta.sha256, Some(&progress)).await?;
+
+        let extract_dir = if meta.extract_to.is_empty() {
+            game_dir.to_path_buf()
+        } else {
+            game_dir.join(normalize_path(&meta.extract_to))
+        };
+        progress.emit_status(&format!("Распаковка {}", short));
+        let zip_clone = local_zip.clone();
+        let dir_clone = extract_dir.clone();
+        tokio::task::spawn_blocking(move || extract_zip(&zip_clone, &dir_clone))
+            .await
+            .map_err(|e| format!("Spawn распаковки: {}", e))??;
+        let _ = fs::remove_file(&local_zip).await;
+
+        markers.insert(name.clone(), meta.sha256.clone());
+        save_archive_markers(game_dir, &markers).await;
+    }
+
+    // Фаза 2: файлы (параллельно, 8 потоков) / Phase 2: files (parallel, 8 workers)
+    {
+        *progress.status_text.lock().await = "Загрузка файлов...".to_string();
+    }
+    let sem = Arc::new(Semaphore::new(8));
+    let tasks: Vec<_> = plan
+        .to_download
         .iter()
-        .map(|(name, entry)| {
-            process_archive(
-                Arc::clone(&client),
-                game_dir.to_path_buf(),
-                name.clone(),
-                entry.clone(),
-                Arc::clone(&archive_sem),
-                Arc::clone(&progress),
-            )
+        .map(|rel| {
+            let client = Arc::clone(&client);
+            let sem = Arc::clone(&sem);
+            let progress = Arc::clone(&progress);
+            let game_dir = game_dir.to_path_buf();
+            let rel = rel.clone();
+            let meta = index.files[&rel].clone();
+            let url = format!("{}{}", index.base_url, rel);
+            async move {
+                let _permit = sem.acquire().await.map_err(|e| e.to_string())?;
+                let short = rel.rsplit('/').next().unwrap_or(&rel).to_string();
+                progress.set_current_file(&short).await;
+                let dest = game_dir.join(normalize_path(&rel));
+                download_atomic(&client, &url, &dest, &meta.sha256, Some(&progress))
+                    .await
+                    .map_err(|e| format!("{}: {}", rel, e))
+            }
         })
         .collect();
 
-    for result in join_all(archive_tasks).await {
+    for result in join_all(tasks).await {
         result?;
     }
 
-    // Фаза 2: Обработка отдельных файлов (конфиги, библиотеки, ассеты)
-    // Phase 2: Process individual files (configs, libraries, assets)
-    let file_tasks: Vec<_> = manifest.files
-        .iter()
-        .map(|(rel, entry)| {
-            process_file(
-                Arc::clone(&client),
-                game_dir.to_path_buf(),
-                rel.clone(),
-                entry.clone(),
-                Arc::clone(&file_sem),
-                Arc::clone(&progress),
-                fallbacks,
-            )
-        })
-        .collect();
-
-    for result in join_all(file_tasks).await {
-        result?;
+    // Фаза 3: удаление устаревших файлов (пользовательские папки защищены)
+    // Phase 3: stale file deletion (user folders are protected)
+    if !plan.to_delete.is_empty() {
+        progress.emit_status("Удаление устаревших файлов...");
+        for p in &plan.to_delete {
+            tracing::info!("Удаление устаревшего файла: {}", p.display());
+            let _ = fs::remove_file(p).await;
+        }
     }
 
-    // Фаза 3: Очистка старых/лишних модов
-    // Phase 3: Cleanup old/obsolete mods
-    progress.emit_status("Очистка старых модов...");
-    cleanup_obsolete_mods(game_dir, manifest, progress.clone()).await;
+    cache.lock().await.save(game_dir).await;
 
     Ok(())
 }
 
 // =============================================================================
-// Проверка целостности модов (античит) / Mod Integrity Verification (Anti-cheat)
+// Проверка целостности модов (античит) / Mod integrity verification (anti-cheat)
 // =============================================================================
 
-/// Проверить целостность файлов модов во время игры.
-/// Verify mod file integrity while the game is running.
-/// Вызывается каждые 60 секунд из фоновой задачи в main.rs.
-/// Called every 60 seconds from the background task in main.rs.
-/// Возвращает false если хотя бы один мод был изменён.
-/// Returns false if any mod was modified.
-pub async fn verify_mods_integrity(game_dir: &Path, manifest: &IndexManifest) -> bool {
+pub async fn verify_mods_integrity(game_dir: &Path, index: &IndexV3) -> bool {
     let mut tasks = Vec::new();
-
-    for (rel, entry) in &manifest.files {
-        if rel.starts_with("mods/") && !entry.hash.is_empty() {
-            let dest = game_dir.join(crate::minecraft::sync::normalize_path(rel));
-            let hash = entry.hash.clone();
+    for (rel, meta) in &index.files {
+        if rel.starts_with("mods/") && !meta.sha256.is_empty() {
+            let dest = game_dir.join(normalize_path(rel));
+            let expected = meta.sha256.clone();
             tasks.push(tokio::task::spawn(async move {
-                if !dest.exists() {
-                    return false;
+                match compute_sha256(&dest).await {
+                    Ok(actual) => actual.eq_ignore_ascii_case(&expected),
+                    Err(_) => false,
                 }
-                crate::utils::hash::verify_hash(dest.to_str().unwrap_or(""), &hash).await.unwrap_or(false)
             }));
         }
     }
-
     for result in join_all(tasks).await {
-        if let Ok(valid) = result {
-            if !valid {
-                return false; // Обнаружен изменённый мод / Tampered mod detected
-            }
-        } else {
-            return false; // Ошибка задачи / Task error
+        match result {
+            Ok(true) => {}
+            _ => return false,
         }
     }
-    true // Все моды целы / All mods intact
+    true
 }
 
 // =============================================================================
-// Скачивание ванильных библиотек / Vanilla Library Download
+// Ванильные библиотеки Mojang / Mojang vanilla libraries
 // =============================================================================
 
-/// Скачать недостающие ванильные библиотеки из манифеста Minecraft 1.21.1.
-/// Download missing vanilla libraries from the Minecraft 1.21.1 manifest.
-/// Хэши ванильных файлов — SHA-1 (стандарт Mojang).
-/// Vanilla file hashes are SHA-1 (Mojang standard).
-pub async fn download_missing_vanilla_libraries(game_dir: &Path, app: &AppHandle) -> anyhow::Result<()> {
+pub async fn download_missing_vanilla_libraries<R: tauri::Runtime>(
+    game_dir: &Path,
+    app: &AppHandle<R>,
+) -> anyhow::Result<()> {
     let vanilla_path = game_dir.join("versions").join("1.21.1").join("1.21.1.json");
     if !vanilla_path.exists() {
         return Ok(());
@@ -723,13 +765,17 @@ pub async fn download_missing_vanilla_libraries(game_dir: &Path, app: &AppHandle
                 if let (Some(path_str), Some(url)) = (artifact["path"].as_str(), artifact["url"].as_str()) {
                     let path = library_dir.join(path_str);
                     if !path.exists() {
-                        crate::emit_launch(app, &format!("Скачивание библиотеки: {}", path_str.split('/').last().unwrap_or("library")), 60);
+                        crate::emit_launch(
+                            app,
+                            &format!(
+                                "Скачивание библиотеки: {}",
+                                path_str.split('/').last().unwrap_or("library")
+                            ),
+                            60,
+                        );
                         if let Some(parent) = path.parent() {
                             tokio::fs::create_dir_all(parent).await?;
                         }
-
-                        // Скачиваем библиотеку из Mojang CDN
-                        // Download library from Mojang CDN
                         let mut resp = client.get(url).send().await?.error_for_status()?;
                         let mut file = tokio::fs::File::create(&path).await?;
                         while let Some(chunk) = resp.chunk().await? {

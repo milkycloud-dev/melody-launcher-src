@@ -1,7 +1,7 @@
 {
   "name": "melody-launcher-minecraft",
   "private": true,
-  "version": "2.1.0",
+  "version": "3.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

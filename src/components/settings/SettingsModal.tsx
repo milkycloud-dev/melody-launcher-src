@@ -16,6 +16,7 @@
 
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { X, Monitor, Cpu, FolderOpen } from "lucide-react";
@@ -47,12 +48,34 @@ const PRESETS = [
   { label: "1920×1080", w: 1920, h: 1080 },
 ];
 
-// Фиксированные значения RAM (MB) / Fixed RAM values (MB)
-const RAM_MARKS = [5120, 6144, 8192, 10240, 12288];
+// Фиксированные значения RAM (MB): минимум 2048, по умолчанию 5120
+// Fixed RAM values (MB): minimum 2048, default 5120
+const ALL_RAM_MARKS = [2048, 3072, 4096, 5120, 6144, 8192, 10240, 12288];
+const RAM_MIN = 2048;
+const RAM_MAX = 12288;
+const RAM_DEFAULT = 5120;
+
+// Лимиты памяти от Rust (учитывают реальный объём RAM системы)
+// Memory limits from Rust (aware of the actual system RAM)
+type MemoryInfo = {
+  min_mb: number;
+  max_mb: number;
+  default_mb: number;
+  system_total_mb: number;
+};
+
+// Событие переноса игровой папки / Game folder relocation event
+type RelocateEvent = {
+  phase: string;
+  progress: number;
+  detail: string;
+  done: boolean;
+  error: string | null;
+};
 
 const DEFAULT_CONFIG: UserConfig = {
   username: "",
-  memory_mb: 6144,
+  memory_mb: RAM_DEFAULT,
   width: 1280,
   height: 720,
   game_dir: null,
@@ -68,7 +91,7 @@ function validateConfig(c: Partial<UserConfig>): UserConfig {
         ? c.username.slice(0, 16)
         : DEFAULT_CONFIG.username,
     memory_mb: Number.isFinite(c.memory_mb)
-      ? Math.min(Math.max(Number(c.memory_mb), 5120), 12288)
+      ? Math.min(Math.max(Number(c.memory_mb), RAM_MIN), RAM_MAX)
       : DEFAULT_CONFIG.memory_mb,
     width: Number.isFinite(c.width)
       ? Math.min(Math.max(Number(c.width), 800), 1920)
@@ -88,6 +111,9 @@ export default function SettingsModal({ open, onClose }: Props) {
   // Текст ошибки для показа пользователю (перевод «сырых» ошибок Rust).
   // Error text to show the user (translation of raw Rust errors).
   const [errorText, setErrorText] = useState<string>("");
+  const [memInfo, setMemInfo] = useState<MemoryInfo | null>(null);
+  // Прогресс фонового переноса папки / Background folder relocation progress
+  const [relocating, setRelocating] = useState<RelocateEvent | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -97,6 +123,12 @@ export default function SettingsModal({ open, onClose }: Props) {
         .then((c) => setCfg(validateConfig(c)))
         .catch(() => setCfg(DEFAULT_CONFIG));
 
+      // Лимиты RAM с учётом объёма памяти системы
+      // RAM limits based on total system memory
+      invoke<MemoryInfo>("get_memory_info")
+        .then(setMemInfo)
+        .catch(() => setMemInfo(null));
+
       // Получаем дефолтный путь для отображения / Get default path for display
       homeDir()
         .then((home) => join(home, ".NoteBuns"))
@@ -105,12 +137,38 @@ export default function SettingsModal({ open, onClose }: Props) {
     }
   }, [open]);
 
+  // Подписка на события фонового переноса игровой папки.
+  // Subscribe to background game-folder relocation events.
+  useEffect(() => {
+    const unlisten = listen<RelocateEvent>("relocate-status", (e) => {
+      const ev = e.payload;
+      if (ev.error) {
+        setRelocating(null);
+        setErrorText(toFriendlyError(ev.error));
+        return;
+      }
+      if (ev.done) {
+        // Перенос завершён: лаунчер уже работает из новой папки
+        // Relocation done: the launcher already operates out of the new folder
+        setRelocating(null);
+        setCfg((prev) => ({ ...prev, game_dir: ev.detail || prev.game_dir }));
+        return;
+      }
+      setRelocating(ev);
+    });
+    return () => {
+      unlisten.then((f) => f());
+    };
+  }, []);
+
   function setField<K extends keyof UserConfig>(key: K, value: UserConfig[K]) {
     setCfg((prev) => ({ ...prev, [key]: value }));
   }
 
-  // Выбор папки игры через нативный диалог
-  // Select game directory via native dialog
+  // Смена папки игры: выбор через нативный диалог, затем НЕблокирующий
+  // фоновый перенос (копирование -> верификация -> удаление старой папки).
+  // Change the game folder: native dialog, then a NON-blocking background move
+  // (copy -> integrity verification -> old folder deletion).
   async function handleSelectDirectory() {
     try {
       const selectedPath = await openDialog({
@@ -120,9 +178,24 @@ export default function SettingsModal({ open, onClose }: Props) {
         defaultPath: cfg.game_dir || defaultPath,
       });
 
-      if (selectedPath !== null && typeof selectedPath === "string") {
-        setField("game_dir", selectedPath);
-      }
+      if (selectedPath === null || typeof selectedPath !== "string") return;
+      const current = cfg.game_dir || defaultPath;
+      if (selectedPath === current) return;
+
+      setErrorText("");
+      setRelocating({
+        phase: "scan",
+        progress: 0,
+        detail: "Подготовка переноса...",
+        done: false,
+        error: null,
+      });
+      // Фоновая команда: прогресс приходит событиями relocate-status
+      // Background command: progress arrives via relocate-status events
+      invoke("relocate_game_dir", { newDir: selectedPath }).catch((e) => {
+        setRelocating(null);
+        setErrorText(toFriendlyError(e));
+      });
     } catch (e) {
       console.error(e);
       setErrorText(toFriendlyError(e));
@@ -155,12 +228,31 @@ export default function SettingsModal({ open, onClose }: Props) {
 
   if (!open) return null;
 
-  const ramPercent =
-    ((RAM_MARKS.indexOf(cfg.memory_mb) === -1
-      ? 1
-      : RAM_MARKS.indexOf(cfg.memory_mb)) /
-      (RAM_MARKS.length - 1)) *
-    100;
+  // Отсекаем отметки RAM, превышающие физическую память системы
+  // Filter out RAM marks that exceed the physical system memory
+  const ramMarks = ALL_RAM_MARKS.filter(
+    (v) =>
+      v <= RAM_MAX &&
+      (!memInfo || memInfo.system_total_mb === 0 || v <= memInfo.system_total_mb),
+  );
+  const safeMarks = ramMarks.length > 0 ? ramMarks : ALL_RAM_MARKS;
+  const currentIdx = (() => {
+    const idx = safeMarks.indexOf(cfg.memory_mb);
+    if (idx !== -1) return idx;
+    // Ближайшая отметка к текущему значению / Closest mark to the current value
+    let best = 0;
+    for (let i = 1; i < safeMarks.length; i++) {
+      if (
+        Math.abs(safeMarks[i] - cfg.memory_mb) <
+        Math.abs(safeMarks[best] - cfg.memory_mb)
+      ) {
+        best = i;
+      }
+    }
+    return best;
+  })();
+  const ramPercent = (currentIdx / Math.max(1, safeMarks.length - 1)) * 100;
+  const recommendedMb = memInfo?.default_mb ?? RAM_DEFAULT;
 
   return (
     <Portal>
@@ -197,11 +289,36 @@ export default function SettingsModal({ open, onClose }: Props) {
                 </div>
                 <button
                   onClick={handleSelectDirectory}
-                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white text-sm hover:bg-white/10 transition-colors whitespace-nowrap"
+                  disabled={!!relocating}
+                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white text-sm hover:bg-white/10 transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  Изменить
+                  {relocating ? "Перенос..." : "Изменить"}
                 </button>
               </div>
+
+              {/* Прогресс фонового переноса: копия -> проверка -> удаление */}
+              {/* Background move progress: copy -> verify -> delete */}
+              {relocating && (
+                <div className="mt-3 space-y-1.5">
+                  <div className="flex justify-between items-center">
+                    <p className="text-xs text-gray-400 line-clamp-1 pr-2">
+                      {relocating.detail || "Перенос файлов..."}
+                    </p>
+                    <span className="text-xs text-[#4ade80] font-mono shrink-0">
+                      {relocating.progress}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden relative">
+                    <div
+                      className="absolute inset-y-0 left-0 bg-gradient-to-r from-green-500/80 to-emerald-400 rounded-full transition-all duration-200 ease-out"
+                      style={{ width: `${relocating.progress}%` }}
+                    />
+                  </div>
+                  <p className="text-[10px] text-gray-600">
+                    Не закрывайте лаунчер: файлы копируются и проверяются по SHA-256
+                  </p>
+                </div>
+              )}
             </section>
 
             {/* Секция: Оперативная память / Section: RAM */}
@@ -214,26 +331,24 @@ export default function SettingsModal({ open, onClose }: Props) {
               <div className="flex items-center justify-between mb-2">
                 <span className="text-white text-sm font-medium">
                   {cfg.memory_mb >= 1024
-                    ? `${cfg.memory_mb / 1024} GB`
+                    ? `${(cfg.memory_mb / 1024).toFixed(cfg.memory_mb % 1024 === 0 ? 0 : 1)} GB`
                     : `${cfg.memory_mb} MB`}
                 </span>
                 <span className="text-gray-500 text-xs">
-                  Рекомендуется 6 GB
+                  {memInfo && memInfo.system_total_mb > 0
+                    ? `В системе ${(memInfo.system_total_mb / 1024).toFixed(0)} GB · рекомендуется ${(recommendedMb / 1024).toFixed(0)} GB`
+                    : `Рекомендуется ${(recommendedMb / 1024).toFixed(0)} GB`}
                 </span>
               </div>
 
               <input
                 type="range"
                 min={0}
-                max={RAM_MARKS.length - 1}
+                max={safeMarks.length - 1}
                 step={1}
-                value={
-                  RAM_MARKS.indexOf(cfg.memory_mb) === -1
-                    ? 1
-                    : RAM_MARKS.indexOf(cfg.memory_mb)
-                }
+                value={currentIdx}
                 onChange={(e) =>
-                  setField("memory_mb", RAM_MARKS[Number(e.target.value)])
+                  setField("memory_mb", safeMarks[Number(e.target.value)])
                 }
                 className="w-full h-1.5 appearance-none rounded-full outline-none cursor-pointer
                 [&::-webkit-slider-thumb]:appearance-none
@@ -250,7 +365,7 @@ export default function SettingsModal({ open, onClose }: Props) {
               />
 
               <div className="flex justify-between mt-2">
-                {RAM_MARKS.map((v) => (
+                {safeMarks.map((v) => (
                   <span
                     key={v}
                     onClick={() => setField("memory_mb", v)}
@@ -260,7 +375,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                         : "text-gray-600 hover:text-gray-400"
                     }`}
                   >
-                    {v >= 1024 ? `${v / 1024}G` : `${v}`}
+                    {v >= 1024 ? `${v % 1024 === 0 ? v / 1024 : (v / 1024).toFixed(1)}G` : `${v}`}
                   </span>
                 ))}
               </div>
