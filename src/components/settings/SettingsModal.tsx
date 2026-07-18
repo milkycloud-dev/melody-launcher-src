@@ -29,6 +29,9 @@ import { toFriendlyError } from "../../utils/friendlyError";
 export interface UserConfig {
   username: string;
   memory_mb: number;
+  // true = пользователь явно выбрал RAM слайдером (в т.ч. 4 GB)
+  // true = user explicitly chose RAM via the slider (including 4 GB)
+  memory_manual: boolean;
   width: number;
   height: number;
   game_dir: string | null;
@@ -84,6 +87,7 @@ type RelocateEvent = {
 const DEFAULT_CONFIG: UserConfig = {
   username: "",
   memory_mb: RAM_DEFAULT,
+  memory_manual: false,
   width: 1280,
   height: 720,
   game_dir: null,
@@ -101,6 +105,7 @@ function validateConfig(c: Partial<UserConfig>): UserConfig {
     memory_mb: Number.isFinite(c.memory_mb)
       ? Math.min(Math.max(Number(c.memory_mb), RAM_MIN), RAM_MAX)
       : DEFAULT_CONFIG.memory_mb,
+    memory_manual: Boolean(c.memory_manual),
     width: Number.isFinite(c.width)
       ? Math.min(Math.max(Number(c.width), 800), 1920)
       : DEFAULT_CONFIG.width,
@@ -170,7 +175,14 @@ export default function SettingsModal({ open, onClose }: Props) {
   }, []);
 
   function setField<K extends keyof UserConfig>(key: K, value: UserConfig[K]) {
-    setCfg((prev) => ({ ...prev, [key]: value }));
+    setCfg((prev) => {
+      // Любое изменение RAM слайдером — явный ручной выбор (в т.ч. 4 GB).
+      // Any RAM slider change is an explicit manual choice (including 4 GB).
+      if (key === "memory_mb") {
+        return { ...prev, memory_mb: value as number, memory_manual: true };
+      }
+      return { ...prev, [key]: value };
+    });
   }
 
   // Смена папки игры: выбор через нативный диалог, затем НЕблокирующий

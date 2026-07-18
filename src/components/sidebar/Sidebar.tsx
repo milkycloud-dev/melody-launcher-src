@@ -33,6 +33,7 @@ type Status = "idle" | "loading" | "launched" | "error";
 type UserConfig = {
   username: string;
   memory_mb: number;
+  memory_manual: boolean;
   width: number;
   height: number;
   fullscreen: boolean;
@@ -121,6 +122,7 @@ function NavItem({ icon, label, onClick, active }: NavItemProps) {
 const DEFAULT_USER_CONFIG: UserConfig = {
   username: "",
   memory_mb: 5120,
+  memory_manual: false,
   width: 1280,
   height: 720,
   game_dir: null,

@@ -46,6 +46,13 @@ pub struct UserConfig {
     /// This memory will be passed to the Java machine via the -Xmx argument
     pub memory_mb: u32,
 
+    /// true = пользователь явно выбрал RAM слайдером (в т.ч. 4096 MB).
+    /// false = авто-путь: лаунчер сам назначает значение и никогда не ставит < 5120 MB.
+    /// true = the user explicitly chose RAM via the slider (including 4096 MB).
+    /// false = auto path: the launcher assigns RAM itself and never sets < 5120 MB.
+    #[serde(default)]
+    pub memory_manual: bool,
+
     /// Ширина окна игры при запуске (800-1920)
     /// Game window width on launch (800-1920)
     pub width: u32,
@@ -92,12 +99,10 @@ pub const MEMORY_OPTIMAL_MAX_MB: u32 = 8192;
 
 /// Определить дефолтное выделение RAM с учётом объёма памяти системы:
 /// ≥ 16 GB системной RAM — 6144 MB, иначе — 5120 MB.
-/// Лаунчер никогда не назначает меньше `MEMORY_MIN_MB` (4096) ни сам, ни по выбору
-/// пользователя — слайдер физически не может уйти ниже этого порога.
+/// Авто-путь никогда не возвращает меньше MEMORY_DEFAULT_MB (5120).
 /// Determine the default RAM allocation based on total system memory:
 /// ≥ 16 GB of system RAM gets 6144 MB, otherwise 5120 MB.
-/// The launcher never assigns less than `MEMORY_MIN_MB` (4096), neither by itself
-/// nor via user choice — the slider physically cannot go below this floor.
+/// The auto path never returns less than MEMORY_DEFAULT_MB (5120).
 pub fn default_memory_mb() -> u32 {
     let total_mb = total_system_memory_mb();
     if total_mb >= MEMORY_HIGH_SYSTEM_MB {
@@ -124,6 +129,7 @@ impl Default for UserConfig {
         Self {
             username: "".to_string(),
             memory_mb: default_memory_mb(),
+            memory_manual: false,
             width: 1280,
             height: 720,
             game_dir: None,
@@ -153,24 +159,25 @@ impl UserConfig {
     /// Нормализация пользовательских данных: ограничение диапазонов, фильтрация символов.
     /// Normalizes user data: clamps ranges, filters invalid characters.
     pub fn normalize(&mut self) {
-        // Ограничение памяти: пол 4096 MB, потолок 12288 MB.
-        // Текущий UI физически не позволяет выбрать меньше MEMORY_MIN_MB, поэтому
-        // ЛЮБОЕ сохранённое значение ниже пола (0 = не задано, либо легаси 1024/2048/3072
-        // из версий < 3.0.1) не может быть осознанным выбором пользователя — такие
-        // значения заменяются умным авто-дефолтом (5120/6144 по объёму системной RAM),
-        // а не тупо поднимаются до пола 4096. Иначе у всех, кто уже запускал более
-        // раннюю версию, "автоматически" выставлялось бы 4096 вместо ожидаемых 5/6 GB.
-        // Clamp memory: floor 4096 MB, ceiling 12288 MB.
-        // The current UI physically cannot select less than MEMORY_MIN_MB, so ANY saved
-        // value below the floor (0 = unset, or legacy 1024/2048/3072 from versions < 3.0.1)
-        // can't be a deliberate user choice — such values are replaced with the smart
-        // auto-default (5120/6144 based on total system RAM), not dumbly raised to the
-        // 4096 floor. Otherwise anyone who ran an older version would "automatically"
-        // end up at 4096 instead of the expected 5/6 GB.
-        if self.memory_mb < MEMORY_MIN_MB {
+        // Авто-путь (memory_manual=false): лаунчер сам назначает RAM и НИКОГДА не
+        // ставит меньше MEMORY_DEFAULT_MB (5120). Сюда попадают новые конфиги,
+        // memory_mb==0, легаси 1024/2048/3072 и устаревший «пол» 4096, оставшийся
+        // после старого clamp'а — всё это не считается ручным выбором.
+        // Ручной путь (memory_manual=true): пользователь явно двигал слайдер —
+        // разрешён пол MEMORY_MIN_MB (4096) с UI-предупреждением.
+        // Auto path (memory_manual=false): the launcher assigns RAM itself and NEVER
+        // sets less than MEMORY_DEFAULT_MB (5120). Covers new configs, memory_mb==0,
+        // legacy 1024/2048/3072, and the stale 4096 floor left by the old clamp —
+        // none of those count as a deliberate user choice.
+        // Manual path (memory_manual=true): the user moved the slider — the
+        // MEMORY_MIN_MB (4096) floor is allowed (with a UI warning).
+        if self.memory_manual {
+            self.memory_mb = self.memory_mb.clamp(MEMORY_MIN_MB, MEMORY_MAX_MB);
+        } else if self.memory_mb < MEMORY_DEFAULT_MB {
             self.memory_mb = default_memory_mb();
+        } else {
+            self.memory_mb = self.memory_mb.clamp(MEMORY_DEFAULT_MB, MEMORY_MAX_MB);
         }
-        self.memory_mb = self.memory_mb.clamp(MEMORY_MIN_MB, MEMORY_MAX_MB);
 
         // Ограничение разрешения / Clamp resolution
         self.width = self.width.clamp(800, 1920);
@@ -312,15 +319,28 @@ fn get_remote_config_path(app: &AppHandle) -> Result<PathBuf, String> {
 /// Applies normalization to fix any corrupted values
 #[tauri::command]
 pub fn get_config(app: AppHandle) -> UserConfig {
-    let mut config = match get_user_config_path(&app) {
-        Ok(path) if path.exists() => fs::read_to_string(&path)
+    let path = get_user_config_path(&app).ok();
+    let mut config = match path.as_ref() {
+        Some(p) if p.exists() => fs::read_to_string(p)
             .ok()
             .and_then(|data| serde_json::from_str::<UserConfig>(&data).ok())
             .unwrap_or_default(),
         _ => UserConfig::default(),
     };
 
+    let before_mb = config.memory_mb;
     config.normalize(); // Фильтруем некорректные данные (память, плохие символы) / Filter invalid data
+    // Если авто-путь поднял устаревший 4 GB (или легаси) до 5/6 GB — сразу
+    // записываем на диск, чтобы следующий запуск не «видел» старое значение.
+    // If the auto path raised a stale 4 GB (or legacy) value to 5/6 GB — persist
+    // immediately so the next launch does not still "see" the old value.
+    if config.memory_mb != before_mb {
+        if let Some(p) = path {
+            if let Ok(json) = serde_json::to_string_pretty(&config) {
+                let _ = fs::write(p, json);
+            }
+        }
+    }
     config
 }
 
