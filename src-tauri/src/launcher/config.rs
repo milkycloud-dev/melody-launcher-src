@@ -40,8 +40,8 @@ pub struct UserConfig {
     /// In-game nickname (3-16 chars, a-z, 0-9, _)
     pub username: String,
 
-    /// Объём выделяемой оперативной памяти в MB (2048-12288, по умолчанию 5120)
-    /// Allocated RAM size in MB (2048-12288, default 5120)
+    /// Объём выделяемой оперативной памяти в MB (4096-12288, авто-дефолт 5120/6144)
+    /// Allocated RAM size in MB (4096-12288, auto-default 5120/6144)
     /// Эта память будет передана Java машине через аргумент -Xmx
     /// This memory will be passed to the Java machine via the -Xmx argument
     pub memory_mb: u32,
@@ -70,25 +70,38 @@ pub struct UserConfig {
 // Лимиты выделяемой памяти / RAM allocation limits
 // =============================================================================
 
-/// Минимально допустимый объём RAM (MB) / Minimum allowed RAM (MB)
-pub const MEMORY_MIN_MB: u32 = 2048;
+/// Жёсткий пол RAM (MB) — ниже этого значения выбрать нельзя ни автоматически,
+/// ни вручную через слайдер. Hard floor for RAM (MB) — nothing below this can be
+/// selected, neither automatically nor manually via the slider.
+pub const MEMORY_MIN_MB: u32 = 4096;
 /// Максимально допустимый объём RAM (MB) / Maximum allowed RAM (MB)
 pub const MEMORY_MAX_MB: u32 = 12288;
-/// Стандартное значение RAM (MB) / Standard default RAM (MB)
+/// Стандартное значение RAM на системах с < 16 GB / Standard default RAM on < 16 GB systems
 pub const MEMORY_DEFAULT_MB: u32 = 5120;
-/// Безопасное значение для слабых ПК (≤ 8 GB RAM) / Safe default for low-RAM PCs (≤ 8 GB)
-pub const MEMORY_LOW_SYSTEM_MB: u32 = 3072;
+/// Порог «мощной» системы, при котором авто-дефолт повышается до 6 GB.
+/// Threshold for a "high-end" system, above which the auto-default is raised to 6 GB.
+pub const MEMORY_HIGH_SYSTEM_MB: u32 = 16384;
+/// Авто-дефолт RAM на системах с ≥ 16 GB / Auto-default RAM on ≥ 16 GB systems
+pub const MEMORY_HIGH_SYSTEM_DEFAULT_MB: u32 = 6144;
+/// Оптимальный диапазон для модпака NoteBuns (NeoForge 1.21.1, ~97 модов) — используется
+/// только как подсказка в UI, не влияет на авто-дефолт.
+/// Optimal range for the NoteBuns modpack (NeoForge 1.21.1, ~97 mods) — used only
+/// as a UI hint, does not affect the auto-default.
+pub const MEMORY_OPTIMAL_MIN_MB: u32 = 6144;
+pub const MEMORY_OPTIMAL_MAX_MB: u32 = 8192;
 
 /// Определить дефолтное выделение RAM с учётом объёма памяти системы:
-/// если у ОС 8 GB или меньше — безопасно понижаем дефолт до 3072 MB,
-/// иначе стандартные 5120 MB.
-/// Determine the default RAM allocation based on total system memory: if the OS
-/// has 8 GB or less, the default is safely lowered to 3072 MB, otherwise the
-/// standard 5120 MB is used.
+/// ≥ 16 GB системной RAM — 6144 MB, иначе — 5120 MB.
+/// Лаунчер никогда не назначает меньше `MEMORY_MIN_MB` (4096) ни сам, ни по выбору
+/// пользователя — слайдер физически не может уйти ниже этого порога.
+/// Determine the default RAM allocation based on total system memory:
+/// ≥ 16 GB of system RAM gets 6144 MB, otherwise 5120 MB.
+/// The launcher never assigns less than `MEMORY_MIN_MB` (4096), neither by itself
+/// nor via user choice — the slider physically cannot go below this floor.
 pub fn default_memory_mb() -> u32 {
     let total_mb = total_system_memory_mb();
-    if total_mb > 0 && total_mb <= 8192 {
-        MEMORY_LOW_SYSTEM_MB
+    if total_mb >= MEMORY_HIGH_SYSTEM_MB {
+        MEMORY_HIGH_SYSTEM_DEFAULT_MB
     } else {
         MEMORY_DEFAULT_MB
     }
@@ -140,9 +153,21 @@ impl UserConfig {
     /// Нормализация пользовательских данных: ограничение диапазонов, фильтрация символов.
     /// Normalizes user data: clamps ranges, filters invalid characters.
     pub fn normalize(&mut self) {
-        // Ограничение памяти: минимум 2048 MB, максимум 12288 MB
-        // Clamp memory: minimum 2048 MB, maximum 12288 MB
-        if self.memory_mb == 0 {
+        // Ограничение памяти: пол 4096 MB, потолок 12288 MB.
+        // Текущий UI физически не позволяет выбрать меньше MEMORY_MIN_MB, поэтому
+        // ЛЮБОЕ сохранённое значение ниже пола (0 = не задано, либо легаси 1024/2048/3072
+        // из версий < 3.0.1) не может быть осознанным выбором пользователя — такие
+        // значения заменяются умным авто-дефолтом (5120/6144 по объёму системной RAM),
+        // а не тупо поднимаются до пола 4096. Иначе у всех, кто уже запускал более
+        // раннюю версию, "автоматически" выставлялось бы 4096 вместо ожидаемых 5/6 GB.
+        // Clamp memory: floor 4096 MB, ceiling 12288 MB.
+        // The current UI physically cannot select less than MEMORY_MIN_MB, so ANY saved
+        // value below the floor (0 = unset, or legacy 1024/2048/3072 from versions < 3.0.1)
+        // can't be a deliberate user choice — such values are replaced with the smart
+        // auto-default (5120/6144 based on total system RAM), not dumbly raised to the
+        // 4096 floor. Otherwise anyone who ran an older version would "automatically"
+        // end up at 4096 instead of the expected 5/6 GB.
+        if self.memory_mb < MEMORY_MIN_MB {
             self.memory_mb = default_memory_mb();
         }
         self.memory_mb = self.memory_mb.clamp(MEMORY_MIN_MB, MEMORY_MAX_MB);
@@ -233,7 +258,7 @@ pub struct RemoteConfig {
 /// Функции для предоставления значений по умолчанию (для serde deserialization)
 /// Functions providing default values (for serde deserialization)
 fn default_link_telegram() -> String { "https://t.me/inflexus".to_string() }
-fn default_link_discord() -> String { "https://discord.gg/wH4Dz62fFD".to_string() }
+fn default_link_discord() -> String { "https://discord.gg/KZhbk2UeQz".to_string() }
 fn default_link_shop() -> String { "https://notebuns.easydonate.ru/".to_string() }
 fn default_link_news() -> String { "https://t.me/inflexus".to_string() }
 fn default_true() -> bool { true }
@@ -332,6 +357,8 @@ pub fn get_remote_config(app: AppHandle) -> RemoteConfig {
 #[derive(Serialize, Clone)]
 pub struct MemoryInfo {
     pub min_mb: u32,
+    pub optimal_min_mb: u32,
+    pub optimal_max_mb: u32,
     pub max_mb: u32,
     pub default_mb: u32,
     pub system_total_mb: u32,
@@ -343,6 +370,8 @@ pub struct MemoryInfo {
 pub fn get_memory_info() -> MemoryInfo {
     MemoryInfo {
         min_mb: MEMORY_MIN_MB,
+        optimal_min_mb: MEMORY_OPTIMAL_MIN_MB,
+        optimal_max_mb: MEMORY_OPTIMAL_MAX_MB,
         max_mb: MEMORY_MAX_MB,
         default_mb: default_memory_mb(),
         system_total_mb: total_system_memory_mb(),

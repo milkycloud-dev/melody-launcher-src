@@ -1,9 +1,11 @@
-"""NoteBuns News Redactor V3 — desktop GUI (Flet, no Tkinter).
+"""NoteBuns News Redactor V3.0.1 — desktop GUI (Flet, no Tkinter).
 
 Publishes and manages launcher news in /cloud/news/ on the download server:
   - create / edit / delete news cards;
   - per-card visual size (span): 1x1, 2x1, 1x2, 2x2 — the launcher renders the
     same spans in its 4-column news grid;
+  - card type: "card" (a single card) or "carousel" (a horizontal scroller of
+    multiple slides — each with its own title/description/image/link);
   - live grid preview mirroring the launcher layout;
   - uploads local images to /cloud/news/images/ over SFTP;
   - publishes news_v3.json atomically (tmp + rename).
@@ -141,7 +143,7 @@ class ServerClient:
 
 
 def main(page: ft.Page) -> None:
-    page.title = "NoteBuns News Redactor v3.0.0 · milkycloud"
+    page.title = "NoteBuns News Redactor v3.0.1 · milkycloud"
     page.window.width = 1120
     page.window.height = 760
     page.theme_mode = ft.ThemeMode.DARK
@@ -150,6 +152,7 @@ def main(page: ft.Page) -> None:
     client = ServerClient()
     news: list[dict] = []
     editing_index: int | None = None
+    current_slides: list[dict[str, str]] = []
     local_cfg = load_local_config()
 
     # ------------------------------------------------------------------ status
@@ -187,6 +190,13 @@ def main(page: ft.Page) -> None:
     connect_btn = ft.ElevatedButton("Подключиться", icon=ft.Icons.LINK, on_click=do_connect)
 
     # ------------------------------------------------------------------ editor
+    ed_type = ft.Dropdown(
+        label="Тип карточки",
+        value="card",
+        options=[ft.dropdown.Option("card", "Обычная (card)"), ft.dropdown.Option("carousel", "Прокрут (carousel)")],
+        width=200,
+        dense=True,
+    )
     ed_title = ft.TextField(label="Заголовок", dense=True)
     ed_desc = ft.TextField(label="Описание", multiline=True, min_lines=2, max_lines=4, dense=True)
     ed_image = ft.TextField(
@@ -205,51 +215,155 @@ def main(page: ft.Page) -> None:
         label="Дата", value=datetime.date.today().isoformat(), width=160, dense=True,
     )
 
+    # Поля обычной карточки (скрываются при типе "carousel")
+    # Regular-card fields (hidden when type is "carousel")
+    card_fields = ft.Column([ed_title, ed_desc, ed_image, ed_link], spacing=8)
+
+    # Редактор слайдов для типа "carousel" / Slide editor for "carousel" type
+    slides_column = ft.Column(spacing=6)
+    slides_editor = ft.Column(
+        [
+            ft.Row(
+                [
+                    ft.Text("Слайды прокрута", size=13, weight=ft.FontWeight.BOLD),
+                    ft.Container(expand=True),
+                    ft.TextButton("+ Добавить слайд", icon=ft.Icons.ADD, on_click=lambda _: add_slide()),
+                ]
+            ),
+            slides_column,
+        ],
+        spacing=6,
+        visible=False,
+    )
+
+    def refresh_slides_editor() -> None:
+        slides_column.controls.clear()
+        for i, sl in enumerate(current_slides):
+            t = ft.TextField(label=f"Заголовок #{i + 1}", value=sl.get("title", ""), dense=True,
+                              on_change=lambda e, i=i: current_slides[i].__setitem__("title", e.control.value))
+            d = ft.TextField(label="Описание", value=sl.get("description", ""), dense=True,
+                              on_change=lambda e, i=i: current_slides[i].__setitem__("description", e.control.value))
+            im = ft.TextField(label="Картинка (URL/путь)", value=sl.get("image", ""), dense=True,
+                               on_change=lambda e, i=i: current_slides[i].__setitem__("image", e.control.value))
+            lk = ft.TextField(label="Ссылка", value=sl.get("link", ""), dense=True,
+                               on_change=lambda e, i=i: current_slides[i].__setitem__("link", e.control.value))
+            slides_column.controls.append(
+                ft.Container(
+                    bgcolor=ft.Colors.with_opacity(0.05, ft.Colors.WHITE),
+                    border_radius=8,
+                    padding=8,
+                    content=ft.Column(
+                        [
+                            ft.Row(
+                                [
+                                    ft.Text(f"Слайд {i + 1}", size=11, color=ft.Colors.GREY),
+                                    ft.Container(expand=True),
+                                    ft.IconButton(ft.Icons.ARROW_UPWARD, icon_size=14, on_click=lambda _, i=i: move_slide(i, -1)),
+                                    ft.IconButton(ft.Icons.ARROW_DOWNWARD, icon_size=14, on_click=lambda _, i=i: move_slide(i, 1)),
+                                    ft.IconButton(ft.Icons.DELETE, icon_size=14, icon_color=ft.Colors.RED_400, on_click=lambda _, i=i: remove_slide(i)),
+                                ]
+                            ),
+                            t, d, im, lk,
+                        ],
+                        spacing=4,
+                    ),
+                )
+            )
+        page.update()
+
+    def add_slide(_=None) -> None:
+        current_slides.append({"title": "", "description": "", "image": "", "link": ""})
+        refresh_slides_editor()
+
+    def remove_slide(i: int) -> None:
+        del current_slides[i]
+        refresh_slides_editor()
+
+    def move_slide(i: int, delta: int) -> None:
+        j = i + delta
+        if 0 <= j < len(current_slides):
+            current_slides[i], current_slides[j] = current_slides[j], current_slides[i]
+            refresh_slides_editor()
+
+    def on_type_change(_=None) -> None:
+        is_carousel = ed_type.value == "carousel"
+        card_fields.visible = not is_carousel
+        slides_editor.visible = is_carousel
+        page.update()
+
+    ed_type.on_change = on_type_change
+
     editor_title = ft.Text("Новая новость", size=16, weight=ft.FontWeight.BOLD)
 
     def clear_editor(_=None) -> None:
         nonlocal editing_index
         editing_index = None
         editor_title.value = "Новая новость"
+        ed_type.value = "card"
         ed_title.value = ""
         ed_desc.value = ""
         ed_image.value = ""
         ed_link.value = ""
         ed_span.value = "1x1"
         ed_date.value = datetime.date.today().isoformat()
+        current_slides.clear()
+        refresh_slides_editor()
+        on_type_change()
         page.update()
+
+    def upload_if_local(image: str) -> str:
+        """Upload a local image path to the server, return public URL as-is otherwise."""
+        image = (image or "").strip()
+        if not image or image.lower().startswith(("http://", "https://", "/")):
+            return image
+        if not client.connected:
+            raise RuntimeError("Для загрузки локальной картинки нужно подключение")
+        if not os.path.isfile(image):
+            raise RuntimeError(f"Файл не найден: {image}")
+        return client.upload_image(image)
 
     def save_editor(_=None) -> None:
         nonlocal editing_index
-        if not ed_title.value.strip():
-            set_status("Заголовок обязателен", ok=False)
-            return
+        is_carousel = ed_type.value == "carousel"
 
-        image = ed_image.value.strip()
-        # Локальный файл -> загрузка на сервер / Local file -> upload to server
-        if image and not image.lower().startswith(("http://", "https://", "/")):
-            if not client.connected:
-                set_status("Для загрузки локальной картинки нужно подключение", ok=False)
+        if is_carousel:
+            if not current_slides:
+                set_status("Добавьте хотя бы один слайд", ok=False)
                 return
-            if not os.path.isfile(image):
-                set_status(f"Файл не найден: {image}", ok=False)
+            if not any(sl.get("title", "").strip() for sl in current_slides):
+                set_status("У хотя бы одного слайда должен быть заголовок", ok=False)
                 return
             try:
+                set_status("Загрузка картинок слайдов на сервер...")
+                for sl in current_slides:
+                    sl["image"] = upload_if_local(sl.get("image", ""))
+            except Exception as e:
+                set_status(f"Ошибка загрузки картинки слайда: {e}", ok=False)
+                return
+            refresh_slides_editor()
+        else:
+            if not ed_title.value.strip():
+                set_status("Заголовок обязателен", ok=False)
+                return
+            needs_upload = ed_image.value.strip() and not ed_image.value.lower().startswith(("http://", "https://", "/"))
+            if needs_upload:
                 set_status("Загрузка картинки на сервер...")
-                image = client.upload_image(image)
-                ed_image.value = image
+            try:
+                ed_image.value = upload_if_local(ed_image.value)
             except Exception as e:
                 set_status(f"Ошибка загрузки картинки: {e}", ok=False)
                 return
 
         item = {
             "id": (news[editing_index]["id"] if editing_index is not None else f"news_{uuid.uuid4().hex[:8]}"),
+            "type": ed_type.value or "card",
             "title": ed_title.value.strip(),
             "description": ed_desc.value.strip(),
-            "image": image,
+            "image": ed_image.value.strip(),
             "link": ed_link.value.strip(),
             "span": ed_span.value or "1x1",
             "date": ed_date.value.strip(),
+            "slides": [dict(sl) for sl in current_slides] if is_carousel else [],
         }
         if editing_index is None:
             news.append(item)
@@ -263,13 +377,19 @@ def main(page: ft.Page) -> None:
         nonlocal editing_index
         editing_index = idx
         it = news[idx]
-        editor_title.value = f"Редактирование: {it['title'][:32]}"
+        is_carousel = it.get("type") == "carousel"
+        editor_title.value = f"Редактирование: {(it.get('title') or 'прокрут')[:32]}"
+        ed_type.value = "carousel" if is_carousel else "card"
         ed_title.value = it.get("title", "")
         ed_desc.value = it.get("description", "")
         ed_image.value = it.get("image", "")
         ed_link.value = it.get("link", "")
         ed_span.value = it.get("span", "1x1")
         ed_date.value = it.get("date", "")
+        current_slides.clear()
+        current_slides.extend(dict(sl) for sl in it.get("slides", []))
+        refresh_slides_editor()
+        on_type_change()
         page.update()
 
     def delete_item(idx: int) -> None:
@@ -295,9 +415,17 @@ def main(page: ft.Page) -> None:
         "2x2": ft.Colors.GREEN_700,
     }
 
+    def list_title(it: dict) -> str:
+        if it.get("type") == "carousel":
+            slides = it.get("slides", [])
+            first = slides[0].get("title", "") if slides else ""
+            return f"🎞 {first or '(без заголовка)'} · {len(slides)} слайд(ов)"
+        return it.get("title", "")
+
     def refresh_list() -> None:
         news_list.controls.clear()
         for i, it in enumerate(news):
+            is_carousel = it.get("type") == "carousel"
             news_list.controls.append(
                 ft.Container(
                     bgcolor=ft.Colors.with_opacity(0.06, ft.Colors.WHITE),
@@ -313,8 +441,11 @@ def main(page: ft.Page) -> None:
                             ),
                             ft.Column(
                                 [
-                                    ft.Text(it.get("title", ""), size=13, weight=ft.FontWeight.BOLD),
-                                    ft.Text(it.get("date", ""), size=10, color=ft.Colors.GREY),
+                                    ft.Text(list_title(it), size=13, weight=ft.FontWeight.BOLD),
+                                    ft.Text(
+                                        f"{'прокрут' if is_carousel else 'карточка'} · {it.get('date', '')}",
+                                        size=10, color=ft.Colors.GREY,
+                                    ),
                                 ],
                                 spacing=2,
                                 expand=True,
@@ -339,6 +470,7 @@ def main(page: ft.Page) -> None:
         gap = 6
         for it in news:
             span = it.get("span", "1x1")
+            is_carousel = it.get("type") == "carousel"
             cols = 2 if span.startswith("2") else 1
             rows = 2 if span.endswith("2") else 1
             preview_grid.controls.append(
@@ -350,8 +482,11 @@ def main(page: ft.Page) -> None:
                     padding=8,
                     content=ft.Column(
                         [
-                            ft.Text(it.get("title", ""), size=10, weight=ft.FontWeight.BOLD, max_lines=2),
-                            ft.Text(span, size=9, color=ft.Colors.with_opacity(0.7, ft.Colors.WHITE)),
+                            ft.Text(list_title(it), size=10, weight=ft.FontWeight.BOLD, max_lines=2),
+                            ft.Text(
+                                f"{span}{' · 🎞' if is_carousel else ''}",
+                                size=9, color=ft.Colors.with_opacity(0.7, ft.Colors.WHITE),
+                            ),
                         ],
                         alignment=ft.MainAxisAlignment.END,
                         spacing=2,
@@ -400,7 +535,7 @@ def main(page: ft.Page) -> None:
                 ft.Row(
                     [
                         ft.Text("NoteBuns News Redactor", size=18, weight=ft.FontWeight.BOLD),
-                        ft.Text("v3.0.0 · milkycloud", size=11, color=ft.Colors.GREY),
+                        ft.Text("v3.0.1 · milkycloud", size=11, color=ft.Colors.GREY),
                         ft.Container(expand=True),
                         host_field,
                         user_field,
@@ -431,11 +566,13 @@ def main(page: ft.Page) -> None:
                             [
                                 ft.Row([editor_title, ft.Container(expand=True),
                                         ft.TextButton("Очистить", on_click=clear_editor)]),
-                                ed_title,
-                                ed_desc,
-                                ed_image,
-                                ed_link,
-                                ft.Row([ed_span, ed_date]),
+                                ft.Row([ed_type, ed_span, ed_date]),
+                                ft.Column(
+                                    [card_fields, slides_editor],
+                                    spacing=10,
+                                    expand=True,
+                                    scroll=ft.ScrollMode.AUTO,
+                                ),
                                 ft.Row(
                                     [
                                         ft.ElevatedButton(
@@ -445,7 +582,8 @@ def main(page: ft.Page) -> None:
                                 ),
                                 ft.Text(
                                     "Пустой список новостей на сервере => лаунчер автоматически "
-                                    "покажет две дефолтные fallback-карточки.",
+                                    "покажет две дефолтные fallback-карточки. Тип «carousel» "
+                                    "рендерится в лаунчере как горизонтальный прокрут слайдов.",
                                     size=11,
                                     color=ft.Colors.GREY,
                                 ),

@@ -20,6 +20,7 @@ import { exit } from "@tauri-apps/plugin-process";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import SettingsModal from "../settings/SettingsModal";
 import Modal from "../modal/Modal";
+import SidebarProgress from "../progress/SidebarProgress";
 import { FaShop } from "react-icons/fa6";
 import { useRemoteConfig } from "../../context/RemoteConfigContext";
 import { toFriendlyError } from "../../utils/friendlyError";
@@ -267,24 +268,29 @@ const Sidebar = () => {
   return (
     <aside className="w-64 shrink-0 h-screen flex flex-col bg-black/40 backdrop-blur-xl border-r border-white/5">
       {/* Шапка с логотипом / Header with logo */}
-      <div className="flex items-center h-16 gap-3 px-4 border-b border-white/5 shrink-0">
+      <div className="flex items-center h-[4.5rem] gap-3 px-4 border-b border-white/5 shrink-0">
         <img
-          src={remoteConfig.launcher_logo || "/images/bun.png"}
+          src={remoteConfig.launcher_logo || "/images/notebuns_icon.png"}
           alt="logo"
-          className="w-8 h-8 rounded-lg object-cover"
+          className="w-9 h-9 rounded-lg object-cover shrink-0"
           onError={(e) => {
             // Битая серверная ссылка -> локальный логотип (без бесконечного цикла).
             // Broken server link -> local logo (without an endless retry loop).
-            if (!e.currentTarget.src.endsWith("/images/bun.png")) {
-              e.currentTarget.src = "/images/bun.png";
+            if (!e.currentTarget.src.endsWith("/images/notebuns_icon.png")) {
+              e.currentTarget.src = "/images/notebuns_icon.png";
             } else {
               e.currentTarget.style.display = "none";
             }
           }}
         />
-        <span className="text-white font-bold text-base tracking-tight select-none">
-          NoteBuns
-        </span>
+        <div className="flex flex-col leading-tight select-none">
+          <span className="text-white font-bold text-base tracking-tight">
+            NoteBuns
+          </span>
+          <span className="text-gray-400 text-[11px] tracking-wide">
+            Minecraft Launcher
+          </span>
+        </div>
       </div>
 
       <div className="flex-1 flex flex-col gap-2 px-3 py-4 overflow-y-auto scrollbar-thin scrollbar-thumb-white/10">
@@ -368,18 +374,9 @@ const Sidebar = () => {
           </span>
         </button>
 
-        {/* Компактный статус (основной Minecraft-прогресс — оверлей в центре) */}
-        {/* Compact status (the main Minecraft progress bar is the center overlay) */}
-        {isLoading && progress && (
-          <div className="flex justify-between items-center px-1 animate-fade-in">
-            <p className="text-xs text-gray-400 line-clamp-1 pr-2">
-              {progress.status}
-            </p>
-            <span className="text-xs text-green-400 font-mono shrink-0">
-              {progress.progress}%
-            </span>
-          </div>
-        )}
+        {/* Компактный Minecraft-прогресс возле кнопки "Играть" */}
+        {/* Compact Minecraft-styled progress next to the "Play" button */}
+        {isLoading && <SidebarProgress event={progress} />}
 
         <div className="h-px bg-white/5 my-1" />
 
@@ -410,7 +407,7 @@ const Sidebar = () => {
         </button>
         <div className="flex items-center justify-center gap-1.5 mt-2 select-none">
           <span className="text-[10px] text-gray-600 font-medium tracking-widest">
-            v3.0.0
+            v3.0.1
           </span>
           <span className="text-[9px] text-gray-700 tracking-wide">
             milkycloud

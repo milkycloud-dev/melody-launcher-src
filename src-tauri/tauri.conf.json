@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "NoteBuns",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "identifier": "com.inflexus.notebuns",
   "build": {
     "beforeBuildCommand": "npm run build",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "NoteBuns Launcher",
+        "title": "NoteBuns Minecraft Launcher",
         "width": 900,
         "height": 600,
         "minWidth": 800,

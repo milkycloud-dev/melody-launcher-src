@@ -68,14 +68,45 @@ pub struct GameClosedEvent {
     pub exit_code: Option<i32>,
 }
 
+/// Один слайд внутри карточки-прокрута ("carousel").
+/// A single slide inside a "carousel" card.
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct NewsSlide {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub image: String,
+    #[serde(default)]
+    pub link: String,
+}
+
+/// Тип новостной карточки: обычная ("card", по умолчанию — для старых записей
+/// без поля `type`) или горизонтальный прокрут из нескольких слайдов ("carousel").
+/// News card type: a regular card ("card", the default — for legacy records
+/// without a `type` field) or a horizontal scroll/carousel of multiple slides
+/// ("carousel").
+fn default_news_type() -> String {
+    "card".to_string()
+}
+
 /// Структура новостной записи V3 (загружается из /cloud/news/news_v3.json).
-/// `span` задаёт размер карточки в сетке: "1x1", "2x1" или "2x2".
+/// `span` задаёт размер карточки в сетке: "1x1", "2x1", "1x2" или "2x2".
+/// `type` = "carousel" превращает карточку в горизонтальный прокрут `slides`
+/// (карточка занимает тот же span, `title`/`description`/`image`/`link`
+/// верхнего уровня в этом случае игнорируются).
 /// V3 news item structure (fetched from /cloud/news/news_v3.json).
-/// `span` sets the card size in the grid: "1x1", "2x1" or "2x2".
+/// `span` sets the card size in the grid: "1x1", "2x1", "1x2" or "2x2".
+/// `type` = "carousel" turns the card into a horizontal scroll of `slides`
+/// (the card still occupies the same span; the top-level `title`/`description`/
+/// `image`/`link` are ignored in that case).
 #[derive(Serialize, Deserialize, Clone)]
 pub struct NewsItem {
     #[serde(default)]
     pub id: String,
+    #[serde(default = "default_news_type", rename = "type")]
+    pub kind: String,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
@@ -88,6 +119,8 @@ pub struct NewsItem {
     pub span: String,
     #[serde(default)]
     pub date: String,
+    #[serde(default)]
+    pub slides: Vec<NewsSlide>,
 }
 
 // =============================================================================

@@ -19,14 +19,25 @@ import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useRemoteConfig } from "../../context/RemoteConfigContext";
 
+export interface NewsSlide {
+  title: string;
+  description: string;
+  image: string;
+  link: string;
+}
+
 export interface NewsItem {
   id: string;
+  // "card" (по умолчанию) или "carousel" — горизонтальный прокрут из slides.
+  // "card" (default) or "carousel" — a horizontal scroll built from slides.
+  type?: "card" | "carousel";
   title: string;
   description: string;
   image: string;
   link: string;
   span: string;
   date?: string;
+  slides?: NewsSlide[];
 }
 
 // Две дефолтные карточки — бывшие захардкоженные новости, теперь fallback.
@@ -47,7 +58,7 @@ const FALLBACK_NEWS: NewsItem[] = [
     description:
       "Общайтесь с другими игроками, находите команду и узнавайте новости первыми!",
     image: "/images/note.jpg",
-    link: "https://discord.gg/wH4Dz62fFD",
+    link: "https://discord.gg/KZhbk2UeQz",
     span: "2x1",
   },
 ];
@@ -98,6 +109,66 @@ function NewsCard({ item, onOpen }: { item: NewsItem; onOpen: (url: string) => v
         </p>
       </div>
     </button>
+  );
+}
+
+// Карточка-прокрут: горизонтальная лента слайдов со scroll-snap, занимает тот
+// же span, что и обычная карточка.
+// Carousel card: a horizontal scroll-snap strip of slides, occupying the same
+// span as a regular card.
+function NewsCarousel({
+  item,
+  onOpen,
+}: {
+  item: NewsItem;
+  onOpen: (url: string) => void;
+}) {
+  const slides = item.slides && item.slides.length > 0 ? item.slides : [];
+  const big = item.span === "2x2" || item.span === "1x2";
+  if (slides.length === 0) return null;
+
+  return (
+    <div
+      className={`relative rounded-2xl border border-white/10 shadow-xl overflow-hidden ${spanClasses(item.span)}`}
+    >
+      <div className="flex w-full h-full overflow-x-auto snap-x snap-mandatory scroll-smooth [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar-thumb]:bg-white/20">
+        {slides.map((slide, i) => (
+          <button
+            key={i}
+            onClick={() => onOpen(slide.link)}
+            className="relative shrink-0 w-full h-full snap-start text-left group"
+          >
+            <div
+              className="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover:scale-105"
+              style={{ backgroundImage: `url(${slide.image || "/images/note.jpg"})` }}
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#0f1117]/95 via-[#0f1117]/40 to-transparent" />
+
+            <div className="absolute bottom-0 left-0 w-full p-4 flex flex-col">
+              <h3
+                className={`font-bold text-white drop-shadow-lg leading-tight ${big ? "text-2xl mb-1.5" : "text-sm mb-1"}`}
+              >
+                {slide.title}
+              </h3>
+              <p
+                className={`text-gray-300 drop-shadow-md ${big ? "text-sm line-clamp-3" : "text-xs line-clamp-2"}`}
+              >
+                {slide.description}
+              </p>
+            </div>
+          </button>
+        ))}
+      </div>
+
+      {/* Точки-индикаторы прокрута / Scroll indicator dots */}
+      {slides.length > 1 && (
+        <div className="absolute bottom-2 right-3 flex gap-1 pointer-events-none">
+          {slides.map((_, i) => (
+            <span key={i} className="w-1.5 h-1.5 rounded-full bg-white/60" />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -167,9 +238,13 @@ export default function NewsGrid() {
         )}
       </div>
       <div className="grid grid-cols-4 auto-rows-[128px] gap-4 pb-6">
-        {news.map((item) => (
-          <NewsCard key={item.id} item={item} onOpen={openLink} />
-        ))}
+        {news.map((item) =>
+          item.type === "carousel" ? (
+            <NewsCarousel key={item.id} item={item} onOpen={openLink} />
+          ) : (
+            <NewsCard key={item.id} item={item} onOpen={openLink} />
+          ),
+        )}
       </div>
     </div>
   );

@@ -48,17 +48,25 @@ const PRESETS = [
   { label: "1920×1080", w: 1920, h: 1080 },
 ];
 
-// Фиксированные значения RAM (MB): минимум 2048, по умолчанию 5120
-// Fixed RAM values (MB): minimum 2048, default 5120
-const ALL_RAM_MARKS = [2048, 3072, 4096, 5120, 6144, 8192, 10240, 12288];
-const RAM_MIN = 2048;
+// Фиксированные значения RAM (MB): жёсткий пол 4096 — ниже нельзя ни
+// автоматически, ни вручную; оптимально 6144-8192; авто-дефолт 5120 (< 16 GB
+// системной RAM) или 6144 (>= 16 GB)
+// Fixed RAM values (MB): hard floor 4096 — nothing lower, neither auto nor
+// manual; optimal 6144-8192; auto-default 5120 (< 16 GB system RAM) or
+// 6144 (>= 16 GB)
+const ALL_RAM_MARKS = [4096, 5120, 6144, 8192, 10240, 12288];
+const RAM_MIN = 4096;
 const RAM_MAX = 12288;
 const RAM_DEFAULT = 5120;
+const RAM_OPTIMAL_MIN = 6144;
+const RAM_OPTIMAL_MAX = 8192;
 
 // Лимиты памяти от Rust (учитывают реальный объём RAM системы)
 // Memory limits from Rust (aware of the actual system RAM)
 type MemoryInfo = {
   min_mb: number;
+  optimal_min_mb: number;
+  optimal_max_mb: number;
   max_mb: number;
   default_mb: number;
   system_total_mb: number;
@@ -253,6 +261,14 @@ export default function SettingsModal({ open, onClose }: Props) {
   })();
   const ramPercent = (currentIdx / Math.max(1, safeMarks.length - 1)) * 100;
   const recommendedMb = memInfo?.default_mb ?? RAM_DEFAULT;
+  const minMb = memInfo?.min_mb ?? RAM_MIN;
+  const optimalMinMb = memInfo?.optimal_min_mb ?? RAM_OPTIMAL_MIN;
+  const optimalMaxMb = memInfo?.optimal_max_mb ?? RAM_OPTIMAL_MAX;
+  // 4096 MB — это абсолютный минимум лаунчера (ниже уйти нельзя), поэтому
+  // предупреждение показывается всегда, когда выбран именно этот минимум.
+  // 4096 MB is the launcher's absolute minimum (nothing lower is selectable),
+  // so the warning is shown whenever exactly this minimum is selected.
+  const isAtHardMinimum = cfg.memory_mb <= minMb;
 
   return (
     <Portal>
@@ -341,6 +357,10 @@ export default function SettingsModal({ open, onClose }: Props) {
                 </span>
               </div>
 
+              <p className="text-[11px] text-gray-500 mb-2">
+                Оптимально для модпака: {(optimalMinMb / 1024).toFixed(0)}–{(optimalMaxMb / 1024).toFixed(0)} GB
+              </p>
+
               <input
                 type="range"
                 min={0}
@@ -379,6 +399,15 @@ export default function SettingsModal({ open, onClose }: Props) {
                   </span>
                 ))}
               </div>
+
+              {/* Жёсткое предупреждение на минимальном значении 4 GB */}
+              {/* Hard warning at the 4 GB minimum */}
+              {isAtHardMinimum && (
+                <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+                  Памяти может быть недостаточно — игра может не загрузиться,
+                  зависнуть или вылетать в мире.
+                </div>
+              )}
             </section>
 
             {/* Секция: Разрешение / Section: Resolution */}
