@@ -468,6 +468,7 @@ fn memory_clamps_to_new_limits() {
     let mut c = UserConfig {
         username: "tester".into(),
         memory_mb: 99999,
+        memory_manual: false,
         width: 1280,
         height: 720,
         game_dir: None,
@@ -494,11 +495,53 @@ fn memory_clamps_to_new_limits() {
 }
 
 #[test]
+fn auto_path_never_assigns_below_5gb_including_stale_4gb_floor() {
+    use crate::launcher::config::{default_memory_mb, UserConfig, MEMORY_DEFAULT_MB};
+    let mut c = UserConfig {
+        username: "tester".into(),
+        memory_mb: 4096,
+        memory_manual: false,
+        width: 1280,
+        height: 720,
+        game_dir: None,
+        fullscreen: false,
+    };
+    c.normalize();
+    assert!(
+        c.memory_mb >= MEMORY_DEFAULT_MB,
+        "авто-путь никогда не оставляет < 5120 MB, got {}",
+        c.memory_mb
+    );
+    assert_eq!(
+        c.memory_mb,
+        default_memory_mb(),
+        "устаревший пол 4096 (не ручной выбор) -> умный авто-дефолт 5120/6144"
+    );
+}
+
+#[test]
+fn manual_4gb_persists_when_user_explicitly_selected() {
+    use crate::launcher::config::UserConfig;
+    let mut c = UserConfig {
+        username: "tester".into(),
+        memory_mb: 4096,
+        memory_manual: true,
+        width: 1280,
+        height: 720,
+        game_dir: None,
+        fullscreen: false,
+    };
+    c.normalize();
+    assert_eq!(c.memory_mb, 4096, "явный ручной выбор 4096 MB сохраняется");
+}
+
+#[test]
 fn legacy_pre_301_memory_values_bump_to_smart_default_not_bare_floor() {
-    use crate::launcher::config::{default_memory_mb, UserConfig, MEMORY_MIN_MB};
+    use crate::launcher::config::{default_memory_mb, UserConfig, MEMORY_DEFAULT_MB};
     let mut c = UserConfig {
         username: "tester".into(),
         memory_mb: 2048,
+        memory_manual: false,
         width: 1280,
         height: 720,
         game_dir: None,
@@ -512,6 +555,7 @@ fn legacy_pre_301_memory_values_bump_to_smart_default_not_bare_floor() {
     );
 
     c.memory_mb = 3072;
+    c.memory_manual = false;
     c.normalize();
     assert_eq!(
         c.memory_mb,
@@ -519,24 +563,23 @@ fn legacy_pre_301_memory_values_bump_to_smart_default_not_bare_floor() {
         "старый low-system дефолт 3072 (< 3.0.1) -> умный авто-дефолт, а не 4096"
     );
 
-    // Санити: сам умный дефолт никогда не ниже жёсткого пола.
-    // Sanity: the smart default itself is never below the hard floor.
-    assert!(default_memory_mb() >= MEMORY_MIN_MB);
+    assert!(default_memory_mb() >= MEMORY_DEFAULT_MB);
 }
 
 #[test]
-fn zero_memory_uses_auto_default_never_below_4096() {
-    use crate::launcher::config::{default_memory_mb, UserConfig};
+fn zero_memory_uses_auto_default_never_below_5gb() {
+    use crate::launcher::config::{default_memory_mb, UserConfig, MEMORY_DEFAULT_MB};
     let mut c = UserConfig {
         username: "tester".into(),
         memory_mb: 0,
+        memory_manual: false,
         width: 1280,
         height: 720,
         game_dir: None,
         fullscreen: false,
     };
     c.normalize();
-    assert!(c.memory_mb >= 4096, "авто-дефолт никогда меньше 4096 MB");
+    assert!(c.memory_mb >= MEMORY_DEFAULT_MB, "авто-дефолт никогда меньше 5120 MB");
     assert_eq!(c.memory_mb, default_memory_mb(), "0 -> тот же умный авто-дефолт, что и для легаси-значений");
 }
 
