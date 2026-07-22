@@ -1,35 +1,33 @@
 @echo off
 chcp 65001 >nul
-:: =============================================================================
-:: Режим разработки — Tauri dev (Node + Rust + hot reload)
-:: Development mode — Tauri dev (Node + Rust + hot reload)
-:: =============================================================================
+REM =============================================================================
+REM NoteBuns Launcher - Development mode (npx tauri dev)
+REM =============================================================================
 
 echo [INFO] Starting NoteBuns Launcher DEV setup...
-echo [INFO] Запуск скрипта настройки NoteBuns Launcher (DEV)...
 echo.
 
 set "PATH=%PATH%;C:\Program Files\nodejs\;%USERPROFILE%\AppData\Roaming\npm;%USERPROFILE%\.cargo\bin;"
 
-echo [1/4] Проверка Node.js / Checking Node.js...
+echo [1/4] Checking Node.js...
 where node >nul 2>nul
 if %ERRORLEVEL% neq 0 (
-    echo [ERROR] NodeJS не установлен или не найден в PATH!
+    echo [ERROR] NodeJS is not installed or not in PATH!
     pause
     exit /b 1
 )
 
-echo [2/4] Проверка Rust/Cargo / Checking Rust/Cargo...
+echo [2/4] Checking Rust/Cargo...
 where cargo >nul 2>nul
 if %ERRORLEVEL% neq 0 (
-    echo [ERROR] Rust (Cargo) не установлен или не найден в PATH!
+    echo [ERROR] Rust / Cargo is not installed or not in PATH!
     pause
     exit /b 1
 )
 
-echo [3/4] Проверка NPM зависимостей / Checking NPM dependencies...
+echo [3/4] Checking NPM dependencies...
 if not exist "node_modules\" (
-    echo [WARN] Устанавливаю npm install...
+    echo [WARN] Running npm install...
     call npm install
     if %ERRORLEVEL% neq 0 (
         pause
@@ -37,12 +35,13 @@ if not exist "node_modules\" (
     )
 )
 
-echo [4/4] Запуск Tauri dev / Starting Tauri dev...
+echo [4/4] Starting Tauri dev...
 echo =============================================================================
-npx tauri dev
+call npx tauri dev
 
 if %ERRORLEVEL% neq 0 (
     echo.
-    echo [ERROR] Процесс завершился с ошибкой (код %ERRORLEVEL%).
+    echo [ERROR] Process exited with error code %ERRORLEVEL%.
     pause
+    exit /b %ERRORLEVEL%
 )

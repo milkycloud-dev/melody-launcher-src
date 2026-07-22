@@ -1,12 +1,18 @@
 # NoteBuns News Redactor v3.0.1
 
-Desktop GUI (Flet, без Tkinter) для публикации и управления новостями лаунчера.
+Современное нативное десктопное GUI-приложение (CustomTkinter, тёмная тема) для публикации и управления новостями лаунчера.
 
 ## Запуск
 
 ```bash
 pip install -r requirements.txt
 python news_redactor.py
+```
+
+## Проверка без запуска GUI (Self-test)
+
+```bash
+python news_redactor.py --test
 ```
 
 ## Как это работает

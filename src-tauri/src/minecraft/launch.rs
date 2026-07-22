@@ -245,32 +245,95 @@ pub fn build_launch_command(
         res
     };
 
-    // Базовые аргументы JVM для оптимизации (Сборщик мусора ZGC)
-    // Base JVM arguments for optimization (ZGC Garbage Collector)
+    // Точно настроенные JVM аргументы для Java 21 (Temurin 21.0.11) + NeoForge 1.21.1
+    // Динамические `_java_args` из серверных настроек полностью ИГНОРИРУЮТСЯ,
+    // чтобы предотвратить конфликты с устаревшими флагами.
     let mut jvm_args: Vec<String> = vec![
-        format!("-Xmx{}M", ram_mb),         // Максимум ОЗУ
-        "-Xms512M".into(),                  // Минимум ОЗУ
-        "-XX:+UseZGC".into(),               // Современный GC для минимизации лагов
-        "-XX:+ZGenerational".into(),        // Поколенческий ZGC (Java 21)
-        "-XX:+UnlockExperimentalVMOptions".into(),
-        "-XX:+DisableExplicitGC".into(),
-        "-XX:+AlwaysPreTouch".into(),       // Выделяет всю память при старте
-        "-XX:+ParallelRefProcEnabled".into(),
-        "-XX:MaxInlineLevel=15".into(),
-        "-Dfile.encoding=UTF-8".into(),     // Принудительно UTF-8
+        format!("-Xmx{}M", ram_mb), // Максимум ОЗУ в мегабайтах
+        format!("-Xms{}M", ram_mb), // Выделение стартовой памяти равным объемом
+    ];
+
+    if ram_mb < 4096 {
+        // 3 ГБ (Экстремальная экономия — Shenandoah GC)
+        jvm_args.extend(vec![
+            "-XX:+UseShenandoahGC".into(),
+            "-XX:+UnlockExperimentalVMOptions".into(),
+            "-XX:+AlwaysPreTouch".into(),
+            "-XX:+DisableExplicitGC".into(),
+            "-XX:+PerfDisableSharedMem".into(),
+            "-XX:ShenandoahGCHeuristics=adaptive".into(),
+            "-XX:ShenandoahAllocationThreshold=20".into(),
+        ]);
+    } else if ram_mb < 5120 {
+        // 4 ГБ (Жесткие ограничения — Агрессивный G1GC)
+        jvm_args.extend(vec![
+            "-XX:+UseG1GC".into(),
+            "-XX:+ParallelRefProcEnabled".into(),
+            "-XX:MaxGCPauseMillis=150".into(),
+            "-XX:+UnlockExperimentalVMOptions".into(),
+            "-XX:+DisableExplicitGC".into(),
+            "-XX:+AlwaysPreTouch".into(),
+            "-XX:G1NewSizePercent=20".into(),
+            "-XX:G1MaxNewSizePercent=30".into(),
+            "-XX:G1HeapRegionSize=4M".into(),
+            "-XX:G1ReservePercent=10".into(),
+            "-XX:InitiatingHeapOccupancyPercent=15".into(),
+            "-XX:SurvivorRatio=32".into(),
+            "-XX:+PerfDisableSharedMem".into(),
+        ]);
+    } else if ram_mb < 6144 {
+        // 5 ГБ (Золотой стандарт — Модернизированный G1GC Aikar)
+        jvm_args.extend(vec![
+            "-XX:+UseG1GC".into(),
+            "-XX:+ParallelRefProcEnabled".into(),
+            "-XX:MaxGCPauseMillis=200".into(),
+            "-XX:+UnlockExperimentalVMOptions".into(),
+            "-XX:+DisableExplicitGC".into(),
+            "-XX:+AlwaysPreTouch".into(),
+            "-XX:G1NewSizePercent=30".into(),
+            "-XX:G1MaxNewSizePercent=40".into(),
+            "-XX:G1HeapRegionSize=8M".into(),
+            "-XX:G1ReservePercent=20".into(),
+            "-XX:G1HeapWastePercent=5".into(),
+            "-XX:G1MixedGCCountTarget=4".into(),
+            "-XX:InitiatingHeapOccupancyPercent=15".into(),
+            "-XX:G1MixedGCLiveThresholdPercent=90".into(),
+            "-XX:G1RSetUpdatingPauseTimePercent=5".into(),
+            "-XX:SurvivorRatio=32".into(),
+            "-XX:+PerfDisableSharedMem".into(),
+            "-XX:MaxTenuringThreshold=1".into(),
+        ]);
+    } else {
+        // 6 ГБ и выше (Высокая производительность — Generational ZGC)
+        jvm_args.extend(vec![
+            "-XX:+UseZGC".into(),
+            "-XX:+ZGenerational".into(),
+            "-XX:+AlwaysPreTouch".into(),
+            "-XX:+DisableExplicitGC".into(),
+            "-XX:+PerfDisableSharedMem".into(),
+        ]);
+    }
+
+    // Общие оптимизации системных свойств Java 21 для модов и стабильности FPS
+    jvm_args.extend(vec![
+        "-XX:+UseStringDeduplication".into(), // Экономия 10-15% ОЗУ на повторяющихся строках
+        "-Dfile.encoding=UTF-8".into(),      // Принудительный UTF-8
+        "-Dio.netty.allocator.type=pooled".into(), // Пулирование сетевых буферов Netty
+        "-Dsun.rmi.dgc.client.gcInterval=3600000".into(),
+        "-Dsun.rmi.dgc.server.gcInterval=3600000".into(),
         "-Djava.rmi.server.useCodebaseOnly=true".into(),
         "-Dcom.sun.jndi.rmi.object.trustURLCodebase=false".into(),
         "-Dcom.sun.jndi.cosnaming.object.trustURLCodebase=false".into(),
-        "-Dlog4j2.formatMsgNoLookups=true".into(), // Защита от Log4Shell (CVE-2021-44228)
+        "-Dlog4j2.formatMsgNoLookups=true".into(), // Защита Log4Shell
         "-Djava.awt.headless=false".into(),
-        "-Djava.net.preferIPv4Stack=true".into(), // Избегаем проблем с IPv6 серверами
+        "-Djava.net.preferIPv4Stack=true".into(),
         format!("-Dminecraft.client.jar={}", path_to_string(&client_jar)),
-        "-Dfml.ignoreInvalidMinecraftCertificates=true".into(), // Отключаем проверку подписей Forge
+        "-Dfml.ignoreInvalidMinecraftCertificates=true".into(),
         "-Dfml.ignorePatchDiscrepancies=true".into(),
-        format!("-DlegacyClassPath={}", classpath_str), // Передаем classpath в Forge
-        format!("-Djava.library.path={}", path_to_string(&natives_dir)), // Путь к распакованным нативам
+        format!("-DlegacyClassPath={}", classpath_str),
+        format!("-Djava.library.path={}", path_to_string(&natives_dir)),
         format!("-Dorg.lwjgl.librarypath={}", path_to_string(&natives_dir)),
-    ];
+    ]);
 
     // Добавляем Module Path аргументы для NeoForge
     // Add Module Path arguments for NeoForge

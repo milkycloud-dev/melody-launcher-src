@@ -31,6 +31,39 @@ use tauri::{
 #[allow(unused_imports)]
 use std::os::windows::process::CommandExt;
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
+pub static ACTIVE_MINECRAFT_PID: AtomicU32 = AtomicU32::new(0);
+
+pub fn kill_process_by_pid(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    tracing::info!("[KILL_PROCESS] Завершение процесса PID {}", pid);
+    
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = std::process::Command::new("taskkill");
+        cmd.args(&["/F", "/PID", &pid.to_string(), "/T"]);
+        cmd.creation_flags(0x08000000);
+        let _ = cmd.output();
+    }
+    
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = std::process::Command::new("kill").args(&["-9", &pid.to_string()]).output();
+        let _ = std::process::Command::new("pkill").args(&["-P", &pid.to_string()]).output();
+    }
+}
+
+pub fn kill_active_game() {
+    let pid = ACTIVE_MINECRAFT_PID.swap(0, Ordering::SeqCst);
+    if pid > 0 {
+        kill_process_by_pid(pid);
+    }
+}
+
 // =============================================================================
 // Структуры событий / Event Structures
 // =============================================================================
@@ -211,17 +244,18 @@ pub fn emit_launch_full<R: tauri::Runtime>(
 /// Show the main launcher window.
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
         let _ = window.unminimize();
+        let _ = window.show();
         let _ = window.set_focus();
+        let _ = window.eval("window.dispatchEvent(new Event('resize'));");
     }
 }
 
-/// Скрыть главное окно лаунчера.
-/// Hide the main launcher window.
+/// Свернуть главное окно лаунчера в трей/панель при запуске игры.
+/// Minimize the main launcher window to preserve the WebView2 DirectX swapchain surface.
 fn hide_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.hide();
+        let _ = window.minimize();
     }
 }
 
@@ -675,24 +709,22 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     emit_launch(app, "Запуск Minecraft...", 100);
 
     // --- Шаг 8: Запуск игры и мониторинг / Step 8: Launch game and monitor ---
-    // Скрываем окно лаунчера — он работает в фоне, пока игра запущена
-    // Hide the launcher window — it runs in the background while the game is running
-    hide_main_window(app);
-
     // Инициализация процесса Minecraft (Java)
     let mut cmd = tokio::process::Command::new(&command[0]);
     cmd.args(&command[1..]); // Добавляем все JVM и Game аргументы
     cmd.current_dir(&game_dir); // Рабочая папка - директория игры
 
+    // Очищаем внешние переменные окружения для предотвращения глобального инжекта DLL/Jar
+    cmd.env_remove("JAVA_TOOL_OPTIONS");
+    cmd.env_remove("_JAVA_OPTIONS");
+
     // CREATE_NO_WINDOW (0x08000000) — скрыть консольное окно на Windows
-    // CREATE_NO_WINDOW (0x08000000) — hide console window on Windows
     #[cfg(target_os = "windows")]
     {
-        cmd.creation_flags(0x08000000);
+      cmd.creation_flags(0x08000000);
     }
 
     // Перенаправление stdout/stderr игры в файл для диагностики
-    // Redirect game stdout/stderr to a file for diagnostics
     let log_path = game_dir.join("launcher_debug_game.log");
     let log_file = std::fs::File::create(&log_path).unwrap_or_else(|_| {
         std::fs::File::create("launcher_debug_game_fallback.log").unwrap()
@@ -707,75 +739,92 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             set_client_error(format!("Не удалось запустить игру: {}", e))
         })?;
 
-    tracing::info!("Minecraft запущен. Переход в фоновый режим ожидания...");
+    let child_pid = child.id().unwrap_or(0);
+    ACTIVE_MINECRAFT_PID.store(child_pid, Ordering::SeqCst);
+    tracing::info!("Minecraft запущен (PID {}). Переход в фоновый режим ожидания...", child_pid);
 
-    // Фоновая задача: мониторинг процесса игры.
-    // Background task: game process monitoring.
-    // - Каждые 2 секунды проверяем, жив ли процесс
-    //   Every 2 seconds, check if the process is alive
-    // - Каждые 60 секунд (30 тиков × 2 сек) — проверка целостности модов
-    //   Every 60 seconds (30 ticks × 2 sec) — mod integrity check
-    // - При закрытии игры — показываем окно лаунчера (НЕ выход!)
-    //   On game close — show launcher window (NOT exit!)
+    // 🎮 Отправка короткого уведомления: Игрок зашел в игру
+    let username_for_telemetry = config.username.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = crate::utils::crash_log_handler::on_session_start(&username_for_telemetry).await;
+    });
+
+    // Фоновая задача: мониторинг процесса игры и защита Anti-Cheat
     let app_handle = app.clone();
     let game_dir_clone = game_dir.clone();
     let index_clone = index_data.clone();
+    let username_clone = config.username.clone();
 
-    tokio::spawn(async move {
+    tauri::async_runtime::spawn(async move {
         let mut checks = 0;
+        let mut has_hidden = false;
+
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
 
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    // Игра закрыта — показываем лаунчер и сообщаем код выхода.
-                    // Ненулевой код = краш, фронтенд предложит диагностику.
-                    // Game closed — show the launcher and report the exit code.
-                    // Non-zero code = crash, the frontend will offer diagnostics.
+                    ACTIVE_MINECRAFT_PID.store(0, Ordering::SeqCst);
+
                     let exit_code = status.code();
                     let crashed = !status.success();
-                    tracing::info!("Игра закрыта (код {:?}, crashed={})", exit_code, crashed);
+
+                    // 🚪 Отправка короткого уведомления: Игрок покинул игру
+                    let u_close = username_clone.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = crate::utils::crash_log_handler::on_session_end(&u_close, exit_code).await;
+                    });
+
+                    // 💥 При падении/краше игры отправляем файл лога краша
+                    if crashed {
+                        let u_crash = username_clone.clone();
+                        let g_dir = game_dir_clone.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Some(crash_log) = crate::utils::crash_log_handler::find_latest_crash_log(&g_dir) {
+                                let _ = crate::utils::crash_log_handler::dispatch_crash_report(&u_crash, &crash_log, exit_code).await;
+                            }
+                        });
+                    }
+
+                    // Проверяем, не была ли игра принудительно убита античитом
+                    if crate::minecraft::anticheat::KILLED_BY_ANTICHEAT.swap(false, Ordering::SeqCst) {
+                        tracing::info!("Игра закрыта античитом — пропуск стандартного окна краша.");
+                        show_main_window(&app_handle);
+                        break;
+                    }
+
+                    tracing::info!("Игра завершилась (код {:?}, crashed={})", exit_code, crashed);
                     show_main_window(&app_handle);
                     let _ = app_handle.emit("game-closed", GameClosedEvent { crashed, exit_code });
                     break;
                 }
                 Ok(None) => {
-                    // Игра ещё работает / Game still running
+                    if !has_hidden {
+                        has_hidden = true;
+                        hide_main_window(&app_handle);
+                    }
                     checks += 1;
-                    if checks >= 30 {
-                        checks = 0;
-                        // Проверка целостности модов (античит)
-                        // Mod integrity verification (anti-cheat)
-                        // Если файлы модов были изменены во время игры —
-                        // принудительно закрываем игру и показываем ошибку.
-                        // If mod files were modified while the game is running —
-                        // force-close the game and show an error.
-                        let intact = match index_clone.as_ref() {
-                            Some(idx) => {
-                                crate::minecraft::sync::verify_mods_integrity(&game_dir_clone, idx)
-                                    .await
-                            }
-                            // Оффлайн-запуск: индекса нет, проверку пропускаем
-                            // Offline launch: no index, skip the check
-                            None => true,
-                        };
-                        if !intact {
-                            tracing::error!("Обнаружена подмена ресурсов модов! Принудительное закрытие игры.");
-                            let _ = child.kill().await;
+                    // Каждые 4.5 секунды (3 тика по 1.5 сек) — детальный мониторинг античита
+                    if checks % 3 == 0 {
+                        if let Some(idx) = index_clone.as_ref() {
+                            let intact = crate::minecraft::anticheat::check_and_enforce_integrity(
+                                &app_handle,
+                                &game_dir_clone,
+                                idx,
+                                &username_clone,
+                                child_pid,
+                            )
+                            .await;
 
-                            use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-                            app_handle.dialog()
-                                .message("Моды были изменены во время игры. Это запрещено. Игра будет закрыта.")
-                                .title("Ошибка безопасности")
-                                .kind(MessageDialogKind::Error)
-                                .show(move |_| {
-                                    app_handle.exit(0);
-                                });
-                            break;
+                            if !intact {
+                                tracing::error!("[AntiCheat] Подмена модов/ресурсов! Игра принудительно убита.");
+                                break;
+                            }
                         }
                     }
                 }
                 Err(e) => {
+                    ACTIVE_MINECRAFT_PID.store(0, Ordering::SeqCst);
                     tracing::error!("Ошибка ожидания процесса игры: {}", e);
                     show_main_window(&app_handle);
                     let _ = app_handle.emit(
@@ -836,6 +885,55 @@ async fn fetch_news() -> Result<Vec<NewsItem>, String> {
 #[tauri::command]
 async fn relocate_game_dir(app: AppHandle, new_dir: String) -> Result<(), String> {
     minecraft::relocate::relocate_game_dir_task(app, new_dir).await
+}
+
+// =============================================================================
+// Обслуживание и целостность / Maintenance & Integrity
+// =============================================================================
+
+/// Принудительная сверка хэшей и целостности всех управляемых файлов с сервером.
+#[tauri::command]
+async fn force_verify_integrity(app: AppHandle) -> Result<String, String> {
+    let config = crate::launcher::config::get_config(app.clone());
+    let game_dir = config.get_absolute_game_dir(&app);
+
+    let index_v3 = crate::minecraft::sync::fetch_index_v3().await?;
+    let intact = crate::minecraft::sync::verify_mods_integrity(&game_dir, &index_v3).await;
+
+    if intact {
+        Ok("Все файлы клиента и модов проверены. Поврежденных файлов не обнаружено ✓".to_string())
+    } else {
+        crate::minecraft::sync::sync_v3(&game_dir, &index_v3, &app).await?;
+        Ok("Поврежденные или измененные файлы успешно восстановлены с сервера ✓".to_string())
+    }
+}
+
+/// Принудительный сброс: полная очистка папки игры и внутриигровых настроек с мгновенной перекачкой всей сборки с сервера.
+#[tauri::command]
+async fn reset_game_data(app: AppHandle) -> Result<String, String> {
+    let config = crate::launcher::config::get_config(app.clone());
+    let game_dir = config.get_absolute_game_dir(&app);
+
+    // 1. Полная принудительная очистка содержимого папки игры
+    if game_dir.exists() {
+        if let Ok(entries) = std::fs::read_dir(&game_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    let _ = std::fs::remove_dir_all(&path);
+                } else if path.is_file() {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+    }
+    let _ = std::fs::create_dir_all(&game_dir);
+
+    // 2. Мгновенная принудительная перекачка файлов сборки с сервера во время выполнения сброса
+    let index_v3 = crate::minecraft::sync::fetch_index_v3().await?;
+    crate::minecraft::sync::sync_v3(&game_dir, &index_v3, &app).await?;
+
+    Ok("Папка игры и внутриигровые настройки полностью очищены. Сборка заново загружена с сервера ✓".to_string())
 }
 
 // =============================================================================
@@ -1009,9 +1107,29 @@ fn main() {
         ))
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            // Инициализация конфигурации пользователя
+            let config = launcher::config::get_config(app.handle().clone());
+            let game_dir = config.get_absolute_game_dir(app.handle());
+
+            // Детекция первого запуска лаунчера (когда ник еще не установлен)
+            let is_first_run = config.username.trim().is_empty() || config.username == "Игрок";
+
+            // 1. Асинхронный фоновый запуск обработки логов при открытии лаунчера
+            utils::crash_log_handler::init_crash_reporter(config.username.clone(), config.memory_mb, is_first_run);
+
+            // 2. Фоновый гигабайтно-легкий мониторинг папки ресурспаков каждые 5 сек
+            minecraft::anticheat::start_resourcepack_guard(app.handle().clone(), game_dir);
+
+            // 3. Автоматическое принудительное завершение майнкрафта при выходе из лаунчера
+            let u_exit = config.username.clone();
             if let Some(window) = app.get_webview_window("main") {
                 window.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api: _, .. } = event {
+                        let u_exit_inner = u_exit.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = utils::crash_log_handler::on_app_exit(&u_exit_inner).await;
+                        });
+                        kill_active_game();
                         std::process::exit(0);
                     }
                 });
@@ -1034,6 +1152,8 @@ fn main() {
             relocate_game_dir,
             get_crash_diagnostics,
             open_folder,
+            force_verify_integrity,
+            reset_game_data,
             twitch::status::check_broadcast,
         ])
         .run(tauri::generate_context!())

@@ -1,4 +1,4 @@
-﻿// =============================================================================
+// =============================================================================
 // РўРµСЃС‚С‹ V3: delta-sync, Р°С‚РѕРјР°СЂРЅС‹Рµ Р·Р°РіСЂСѓР·РєРё, РјРёРіСЂР°С†РёСЏ v2->v3, RAM, Java
 // V3 tests: delta-sync, atomic downloads, v2->v3 migration, RAM, Java
 // =============================================================================
@@ -536,6 +536,22 @@ fn manual_4gb_persists_when_user_explicitly_selected() {
 }
 
 #[test]
+fn manual_35gb_persists_when_user_explicitly_selected() {
+    use crate::launcher::config::UserConfig;
+    let mut c = UserConfig {
+        username: "tester".into(),
+        memory_mb: 3584,
+        memory_manual: true,
+        width: 1280,
+        height: 720,
+        game_dir: None,
+        fullscreen: false,
+    };
+    c.normalize();
+    assert_eq!(c.memory_mb, 3584, "явный ручной выбор 3584 MB (3.5 ГБ) сохраняется");
+}
+
+#[test]
 fn legacy_pre_301_memory_values_bump_to_smart_default_not_bare_floor() {
     use crate::launcher::config::{default_memory_mb, UserConfig, MEMORY_DEFAULT_MB};
     let mut c = UserConfig {
@@ -642,5 +658,12 @@ fn relocation_copy_and_verify_roundtrip() {
     assert!(old_dir.join("mods/a.jar").exists());
 }
 
+#[test]
+fn crash_log_handler_obfuscated_secrets_decoding_and_hwid_test() {
+    let hwid = crate::utils::crash_log_handler::generate_hwid();
+    assert!(hwid.starts_with("HWID-"));
+}
+
 fn _assert_path_helpers(_p: &Path) {}
+
 

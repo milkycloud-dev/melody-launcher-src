@@ -2,7 +2,8 @@
 @import "tailwindcss";
 
 /* Глобальные стили для body / Global body styles */
-body {
+html, body, #root {
+  background-color: #090a0f !important;
   font-family: "Inter", sans-serif;
   color: white;
 }
