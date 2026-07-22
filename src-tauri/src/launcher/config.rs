@@ -80,7 +80,7 @@ pub struct UserConfig {
 /// Жёсткий пол RAM (MB) — ниже этого значения выбрать нельзя ни автоматически,
 /// ни вручную через слайдер. Hard floor for RAM (MB) — nothing below this can be
 /// selected, neither automatically nor manually via the slider.
-pub const MEMORY_MIN_MB: u32 = 4096;
+pub const MEMORY_MIN_MB: u32 = 3584;
 /// Максимально допустимый объём RAM (MB) / Maximum allowed RAM (MB)
 pub const MEMORY_MAX_MB: u32 = 12288;
 /// Стандартное значение RAM на системах с < 16 GB / Standard default RAM on < 16 GB systems

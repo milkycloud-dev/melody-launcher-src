@@ -1,18 +1,284 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" type="image/png" href="/images/notebuns_icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>NoteBuns Minecraft Launcher</title>
+    <title>NoteBuns Minecraft</title>
     
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
+
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100vw;
+        height: 100vh;
+        background-color: #090a0f !important;
+        color: #ffffff;
+        overflow: hidden;
+        font-family: 'Inter', system-ui, sans-serif;
+      }
+
+      /* Сплэш контейнер внутри #root (заменяется при монтировании React) */
+      #splash-container {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at center, #121624 0%, #08090d 100%);
+        z-index: 9999;
+        user-select: none;
+      }
+
+      #splash-canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+
+      .splash-card {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        z-index: 10;
+      }
+
+      .logo-wrapper {
+        position: relative;
+        width: 110px;
+        height: 110px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        animation: floatLogo 3s ease-in-out infinite;
+      }
+
+      .logo-ring {
+        position: absolute;
+        inset: -8px;
+        border-radius: 50%;
+        border: 2px solid transparent;
+        border-top-color: #4ade80;
+        border-right-color: #10b981;
+        border-bottom-color: rgba(74, 222, 128, 0.2);
+        animation: spinRing 2s linear infinite;
+        filter: drop-shadow(0 0 10px rgba(74, 222, 128, 0.6));
+      }
+
+      .logo-img {
+        width: 90px;
+        height: 90px;
+        border-radius: 20px;
+        object-fit: cover;
+        box-shadow: 0 0 35px rgba(74, 222, 128, 0.4), inset 0 0 10px rgba(255, 255, 255, 0.2);
+      }
+
+      .splash-title {
+        margin-top: 24px;
+        font-family: 'Outfit', sans-serif;
+        font-size: 26px;
+        font-weight: 800;
+        letter-spacing: -0.5px;
+        background: linear-gradient(135deg, #ffffff 0%, #a7f3d0 50%, #4ade80 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        text-shadow: 0 0 30px rgba(74, 222, 128, 0.3);
+      }
+
+      .splash-loader {
+        margin-top: 20px;
+        width: 140px;
+        height: 4px;
+        background: rgba(255, 255, 255, 0.1);
+        border-radius: 99px;
+        overflow: hidden;
+        position: relative;
+      }
+
+      .splash-loader-bar {
+        position: absolute;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: 50%;
+        background: linear-gradient(90deg, #10b981, #4ade80, #6ee7b7);
+        border-radius: 99px;
+        box-shadow: 0 0 10px #4ade80;
+        animation: loaderAnim 1.4s ease-in-out infinite alternate;
+      }
+
+      @keyframes floatLogo {
+        0%, 100% { transform: translateY(0px) rotate(0deg); }
+        50% { transform: translateY(-8px) rotate(1deg); }
+      }
+
+      @keyframes spinRing {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+      }
+
+      @keyframes loaderAnim {
+        0% { left: 0%; width: 25%; }
+        100% { left: 75%; width: 45%; }
+      }
+    </style>
   </head>
 
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Встроенный темный сплэш-экран с летающими реальными блоками Майнкрафта -->
+      <div id="splash-container">
+        <canvas id="splash-canvas"></canvas>
+      </div>
+      <script>
+        // Анимация парящих блоков Minecraft и мерцающих частиц
+        (function() {
+          const canvas = document.getElementById('splash-canvas');
+          if (!canvas) return;
+          const ctx = canvas.getContext('2d');
+          let width = canvas.width = window.innerWidth;
+          let height = canvas.height = window.innerHeight;
+
+          window.addEventListener('resize', () => {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+          });
+
+          // Мгновенные Base64 Data URIs официальных 16x16 PNG-текстур Майнкрафта (0мс подгрузка)
+          const textures = {
+            grass: new Image(),
+            dirt: new Image(),
+            stone: new Image(),
+            diamond: new Image(),
+            gold: new Image(),
+            emerald: new Image(),
+            tnt: new Image(),
+            log: new Image(),
+            obsidian: new Image()
+          };
+          textures.grass.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAMAAAAoLQ9TAAAAeFBMVEWcy2yXxmeTwmOSwWKQv2CNvF2KuVp/v1V+vlSDslOBsFF2tkx1tUt0tEpzs0lxsUdwsEa5hVxvr0VtrUNsrEJrq0FqqkBpqT9oqD5npz2Hh4dmpjxkpDpiojhhoTdgoDZfnzVXly2WbEpQkCZsbGx0WER5VTpZPSnN78OwAAAAnElEQVR42jWNCw7CMAxDw/8/CBuMbTBGGPb9b4hbQRtZT3Gfaodd0XXnoVrvrk3dv0vbV8vthrfHMJ0XfdVcbEG71zzxsJpN+HrSOJJHkgNLgoQFwhkQc0QQBkYISEADN1e2Ak+jyhKHlGDOsJS6FCNZhkg2oZMlLbIfdJfUwrKoZpRCjSnzBj8pKfgg1U6ZYYlAheP/ratuocjvvsNMH5BFYTKgAAAAAElFTkSuQmCC';
+          textures.dirt.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAFVBMVEW5hVyHh4eWbEpsbGx0WER5VTpZPSnqDkA3AAAAbklEQVR42hXLwQnDQAwEwOVA7uDyNgq6AtJD/mLD6m0Muv5LCJ7/YES6OhNsvjLGhpXJtA1vW+nMQJy31o+Ncu4uJUwzDSQE13I5giyGGuxqCQTTxnX4RPDkJ+5ChZskgPp6HemIqwp8+ojp8voDZ2EdYwBe7AYAAAAASUVORK5CYII=';
+          textures.stone.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAAAAAA6mKC9AAAAZElEQVR42jWNsQ0AMQjEGJcB3HsEr/xSkncBOgkfUyXIguoo4mEXGdkFFvBdlGmpwKCAWIWOeYFladCK4n2BXZZn6vR3dsXRfLnKWfFoXmtUrX81AiboaZ9u4I1G8KdqPICl6AdyLn2NfcJFIAAAAABJRU5ErkJggg==';
+          textures.diamond.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAHlBMVEXV//Z359GNrbGioqIe0NaPj49/f390dHQjlphnZ2fHnuD/AAAAiElEQVR42gVAMQrCMBR93sChg45WmgsI4lwQM4qShK5C3sdRoT9kLTi42SEtva3AR9GcogO1OC+LQpbzc84bwvlmHHyToMzFaCCi/Layyj3StbLGkujKvl5u8YCx9XmlDHiY6WWH+xGTXkrdzQlkdGH8eEg3hXVlA9zuq6e2IeTtfDRJQbIn6f6qxS+NaJn2aQAAAABJRU5ErkJggg==';
+          textures.gold.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAHlBMVEX//7X87kvrnQ6ioqKPj49/f3+ccCB0dHRoaGhcXFxcSQIKAAAAjklEQVR42hXLzQ2CMBgG4JcNjLpA0QTPIGEAWmWAfrZeS/g5C03hjlIWILqt+twfcO7s4IhAttKkFwXli3Ue1wpSLKa5mwZWr6zlYQqp2SYakh5Wxtvyv5zvDql7VChMXnJ6/jpLz+LzFpiSqx/r0wzyk3iFQQtVR7eO7TJcWJBbk/VQ8Z4o4UeQTJ0Uir7gZysnxZjc/QAAAABJRU5ErkJggg==';
+          textures.emerald.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAJFBMVEXZ/+tB84QX3WKPj48XxUR/f390dHRoaGgcmClSa1A3Wz4Aexi817XJAAAAjklEQVR42hXIoQrCUBQG4J9Vi1E0Ly3J4Q58AbG6w39ledwzZh0sWNW+MuHaF4yiyB5P9sUPIj7URoJRxcXOo0yMTTJPxkGy3BC4G1VyQnW7etR1hXBZTmMoBzTPze1lfYo+PYix+KH4CF1sHdqgp+O6M5B078Vd4S3677TvIGXiz9e8gg+Za50KSDEVzz+iVy0bT+zk1AAAAABJRU5ErkJggg==';
+          textures.tnt.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAHlBMVEX////d2dnOzs6+srPqQxjbLxqRLRGxFSc3NlYbGjwg8AI1AAAATUlEQVR42mNwCYdAhtAyCMTHYBJUEhRSFBRgYOyY2KQp0anAIKyp1KGh2CjIwCQh2NihNMmQgVFTsUlTaaICgzEUMJSnQSA+k8vLIBAAaGUqJHBby+wAAAAASUVORK5CYII=';
+          textures.log.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAElBMVEWYeEmRcUJ0WjZfSitMPSY4Kxj0FtFUAAAAaklEQVR42hXGQRHDMAwEQI1VBJINwLoTgLgEaiHohD+YOPtaoaXl3BBqas6C5DeVPBkgkOXSkVDQxKpT+8kqX2ZvbrvCYcJ/XHA3iV8sdLslJhI84UnLVvIJH5qxpJXRGSG2Y5D7TXXGxgPEiBE7ybf/RAAAAABJRU5ErkJggg==';
+          textures.obsidian.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAD1BMVEU7J1QnHj0QDBwGAwsAAAFbDTSxAAAAaUlEQVR42gVAARGAMAj8mUA3AzhYAOUJoED/TB68Ut/xNLiFb9wVhfPpaybePs3KHJ+squmRCVpCNBbG9+ekJvySq3hPVZI7qgl56aBihTmPph+Cyu4ng3kJ2vRSHMoQ+8FGHLU9o5FwkfyEoFb7iY82bAAAAAElFTkSuQmCC';
+
+          // Летающие блоки Майнкрафта
+          const blocks = [];
+          const blockTypes = ['grass', 'dirt', 'stone', 'diamond', 'gold', 'emerald', 'tnt', 'log', 'obsidian'];
+          const numBlocks = 32;
+
+          for (let i = 0; i < numBlocks; i++) {
+            blocks.push({
+              x: Math.random() * width,
+              y: Math.random() * height,
+              size: 24 + Math.random() * 28,
+              type: blockTypes[Math.floor(Math.random() * blockTypes.length)],
+              vx: (Math.random() - 0.5) * 0.6,
+              vy: -0.4 - Math.random() * 0.8,
+              rotation: Math.random() * Math.PI * 2,
+              vRot: (Math.random() - 0.5) * 0.02,
+              alpha: 0.35 + Math.random() * 0.5,
+              vAlpha: (Math.random() - 0.5) * 0.008
+            });
+          }
+
+          // Светящаяся пыльца на фоне
+          const dust = [];
+          const numDust = 45;
+          for (let i = 0; i < numDust; i++) {
+            dust.push({
+              x: Math.random() * width,
+              y: Math.random() * height,
+              r: 1 + Math.random() * 2,
+              color: ['#4ade80', '#10b981', '#6ee7b7', '#fef08a'][Math.floor(Math.random() * 4)],
+              vy: -0.2 - Math.random() * 0.4,
+              alpha: Math.random()
+            });
+          }
+
+          function drawMinecraftBlock(ctx, p) {
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rotation);
+            ctx.globalAlpha = p.alpha;
+
+            const s = p.size;
+            const hs = s / 2;
+
+            // Тень блока
+            ctx.shadowColor = 'rgba(0,0,0,0.6)';
+            ctx.shadowBlur = 12;
+
+            const img = textures[p.type];
+            if (img && img.complete && img.naturalWidth > 0) {
+              ctx.imageSmoothingEnabled = false; // Отключаем размытие для реального пиксель-арта
+              ctx.drawImage(img, -hs, -hs, s, s);
+            } else {
+              ctx.fillStyle = '#4ade80';
+              ctx.fillRect(-hs, -hs, s, s);
+            }
+
+            // Четкая обводка пиксельного блока
+            ctx.shadowColor = 'transparent';
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(-hs, -hs, s, s);
+
+            ctx.restore();
+          }
+
+          function anim() {
+            if (!document.getElementById('splash-canvas')) return;
+            ctx.clearRect(0, 0, width, height);
+
+            // Отрисовка фона пыльцы
+            for (let i = 0; i < dust.length; i++) {
+              const d = dust[i];
+              d.y += d.vy;
+              if (d.y < -5) d.y = height + 5;
+              ctx.save();
+              ctx.globalAlpha = d.alpha;
+              ctx.fillStyle = d.color;
+              ctx.beginPath();
+              ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
+
+            // Отрисовка парящих блоков
+            for (let i = 0; i < blocks.length; i++) {
+              const p = blocks[i];
+              p.x += p.vx;
+              p.y += p.vy;
+              p.rotation += p.vRot;
+              p.alpha += p.vAlpha;
+
+              if (p.alpha <= 0.25 || p.alpha >= 0.85) p.vAlpha = -p.vAlpha;
+              if (p.y < -30) { p.y = height + 30; p.x = Math.random() * width; }
+              if (p.x < -30) p.x = width + 30;
+              if (p.x > width + 30) p.x = -30;
+
+              drawMinecraftBlock(ctx, p);
+            }
+
+            requestAnimationFrame(anim);
+          }
+          anim();
+        })();
+      </script>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

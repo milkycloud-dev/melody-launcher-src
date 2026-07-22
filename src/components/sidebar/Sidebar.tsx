@@ -21,7 +21,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import SettingsModal from "../settings/SettingsModal";
 import Modal from "../modal/Modal";
 import SidebarProgress from "../progress/SidebarProgress";
-import { FaShop } from "react-icons/fa6";
+import { FaShop, FaDiscord, FaCopy } from "react-icons/fa6";
+import { Portal } from "../Portal";
 import { useRemoteConfig } from "../../context/RemoteConfigContext";
 import { toFriendlyError } from "../../utils/friendlyError";
 
@@ -99,16 +100,20 @@ type NavItemProps = {
   label: string;
   onClick?: () => void;
   active?: boolean;
+  disabled?: boolean;
 };
 
-function NavItem({ icon, label, onClick, active }: NavItemProps) {
+function NavItem({ icon, label, onClick, active, disabled }: NavItemProps) {
   return (
     <button
-      onClick={onClick}
-      className={`flex items-center gap-3 w-full px-3 py-2.5 rounded-xl transition-all text-sm ${
-        active
-          ? "bg-white/10 text-white"
-          : "text-gray-400 hover:text-white hover:bg-white/5"
+      onClick={disabled ? undefined : onClick}
+      disabled={disabled}
+      className={`flex items-center gap-3 w-full px-3 py-2.5 rounded-xl transition-all text-sm select-none ${
+        disabled
+          ? "opacity-40 cursor-not-allowed pointer-events-none text-gray-500"
+          : active
+          ? "bg-white/10 text-white cursor-pointer"
+          : "text-gray-400 hover:text-white hover:bg-white/5 cursor-pointer"
       }`}
     >
       <span className="text-lg">{icon}</span>
@@ -138,6 +143,7 @@ const Sidebar = () => {
   // Модалка диагностики после краша игры / Crash diagnostics modal
   const [crashModal, setCrashModal] = useState(false);
   const [diagCopied, setDiagCopied] = useState(false);
+  const [showMilky, setShowMilky] = useState(false);
 
   // Пользовательский конфиг — локально; серверный — из общего контекста
   // (обновляется на лету, когда провайдер подтянет свежие настройки).
@@ -163,7 +169,14 @@ const Sidebar = () => {
     // Подписка на события прогресса загрузки от Rust
     // Subscribe to download progress events from Rust
     const unlistenProgress = listen<LaunchEvent>("launch-status", (e) => {
-      setProgress(e.payload);
+      if (!e.payload) return;
+      setProgress((prev) => {
+        const smoothPct = prev ? Math.max(prev.progress, e.payload.progress) : e.payload.progress;
+        return {
+          ...e.payload,
+          progress: smoothPct,
+        };
+      });
       if (e.payload.progress === 100) {
         setStatus("launched");
       }
@@ -221,6 +234,7 @@ const Sidebar = () => {
       setErrorModal(err || "Введите никнейм перед запуском");
       return;
     }
+    window.dispatchEvent(new Event("play-started"));
     setStatus("loading");
     setProgress(null);
     try {
@@ -289,16 +303,10 @@ const Sidebar = () => {
           <span className="text-white font-bold text-base tracking-tight">
             NoteBuns
           </span>
-          <span className="text-gray-400 text-[11px] tracking-wide">
-            Minecraft Launcher
-          </span>
         </div>
       </div>
 
       <div className="flex-1 flex flex-col gap-2 px-3 py-4 overflow-y-auto scrollbar-thin scrollbar-thumb-white/10">
-        <p className="text-xs text-gray-600 uppercase tracking-wider px-3 mb-1 select-none">
-          Профиль
-        </p>
 
         {/* Блок ввода никнейма / Username input block */}
         <div className="bg-white/5 rounded-xl p-3 border border-white/5">
@@ -383,13 +391,15 @@ const Sidebar = () => {
         <div className="h-px bg-white/5 my-1" />
 
         {/* Навигация / Navigation */}
-        <p className="text-xs text-gray-600 uppercase tracking-wider px-3 mb-1 select-none">
-          Разделы
-        </p>
         <NavItem
           icon={<FaShop />}
           label="Магазин"
           onClick={() => openLink(remoteConfig.link_shop || "https://notebuns.easydonate.ru/")}
+        />
+        <NavItem
+          icon={<FaDiscord />}
+          label="Сообщить о баге"
+          onClick={() => openLink("https://discord.gg/ATrVAemPtA")}
         />
       </div>
 
@@ -398,7 +408,10 @@ const Sidebar = () => {
         <NavItem
           icon={<IoMdSettings />}
           label="Настройки"
-          onClick={() => setSettingsOpen(true)}
+          disabled={isLoading}
+          onClick={() => {
+            if (!isLoading) setSettingsOpen(true);
+          }}
         />
         <button
           onClick={quit}
@@ -408,11 +421,13 @@ const Sidebar = () => {
           <span>Выход</span>
         </button>
         <div className="flex items-center justify-center gap-1.5 mt-2 select-none">
-          <span className="text-[10px] text-gray-600 font-medium tracking-widest">
-            v3.0.1
-          </span>
-          <span className="text-[9px] text-gray-700 tracking-wide">
-            milkycloud
+          <span
+            onClick={() => setShowMilky((prev) => !prev)}
+            className="text-[10px] text-gray-600 font-medium tracking-widest cursor-default select-none"
+          >
+            {showMilky
+              ? "MilkyCloud © 2026 All Rights Reserved (Сборка 22.07.2026)"
+              : "v3.0.1"}
           </span>
         </div>
       </div>
@@ -431,49 +446,81 @@ const Sidebar = () => {
         onClose={() => setErrorModal("")}
       />
 
-      {/* Модалка диагностики после краша игры / Post-crash diagnostics modal */}
+      {/* Полноэкранный модальный оверлей диагностики после краша игры */}
       {crashModal && (
-        <div
-          className="fixed inset-0 z-999 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-          onClick={(e) => e.target === e.currentTarget && setCrashModal(false)}
-        >
-          <div className="w-96 rounded-2xl bg-[#111111] border border-red-500/30 shadow-2xl p-6">
-            <h3 className="text-white font-semibold text-base mb-2">
-              Игра завершилась с ошибкой
-            </h3>
-            <p className="text-gray-400 text-sm mb-5">
-              Похоже, Minecraft или Java аварийно закрылись. Скопируйте
-              диагностику (логи и crash-report) и отправьте её в поддержку.
-            </p>
-            <div className="flex gap-3">
-              <button
-                onClick={() => setCrashModal(false)}
-                className="flex-1 py-2.5 rounded-xl text-sm text-gray-400 border border-white/10 hover:border-white/20 hover:text-white transition-colors"
-              >
-                Закрыть
-              </button>
-              <button
-                onClick={async () => {
-                  try {
-                    const report = await invoke<string>("get_crash_diagnostics");
-                    await navigator.clipboard.writeText(report);
-                    setDiagCopied(true);
-                  } catch (e) {
-                    setCrashModal(false);
-                    setErrorModal(toFriendlyError(e));
-                  }
-                }}
-                className={`flex-1 py-2.5 rounded-xl text-sm font-medium transition-all ${
-                  diagCopied
-                    ? "bg-green-500/20 text-green-400 border border-green-500/30"
-                    : "bg-red-500/20 text-red-300 border border-red-500/30 hover:bg-red-500/30"
-                }`}
-              >
-                {diagCopied ? "Скопировано ✓" : "Скопировать диагностику"}
-              </button>
+        <Portal>
+          <div className="fixed inset-0 z-[2000] w-screen h-screen flex flex-col items-center justify-center bg-black/90 backdrop-blur-2xl p-8 animate-fade-in select-none">
+            <div className="w-[36rem] max-w-full rounded-3xl bg-[#141417] border border-red-500/50 p-8 shadow-[0_0_50px_rgba(239,68,68,0.35)] text-center flex flex-col items-center">
+              
+              {/* Красная пульсирующая иконка ошибки */}
+              <div className="w-16 h-16 rounded-2xl bg-red-500/10 border border-red-500/30 flex items-center justify-center text-red-500 text-3xl mb-4 shadow-[0_0_20px_rgba(239,68,68,0.4)]">
+                🚨
+              </div>
+
+              <h2 className="text-white font-extrabold text-2xl tracking-tight mb-2">
+                Игра завершилась с ошибкой
+              </h2>
+              
+              <p className="text-gray-300 text-sm leading-relaxed mb-6 max-w-lg">
+                Похоже, Minecraft или Java аварийно закрылись. Скопируйте диагностику (логи и crash-report) и отправьте её в поддержку для устранения проблемы.
+              </p>
+
+              {/* Поле предпросмотра информации */}
+              <div className="w-full bg-black/60 rounded-xl border border-red-500/20 p-4 mb-6 text-left">
+                <div className="flex items-center justify-between text-xs text-gray-400 mb-2 font-mono uppercase">
+                  <span>Диагностика и Лог Ошибки</span>
+                  <span className="text-red-400 font-bold">Crash Report</span>
+                </div>
+                <div className="text-[11px] font-mono text-red-300/90 bg-red-950/20 rounded-lg p-3 max-h-32 overflow-y-auto border border-red-500/20 scrollbar-thin">
+                  • Автоматически сформирован отчёт отладки JVM & Minecraft.<br />
+                  • Нажмите кнопку ниже для скопирования подробных логов.
+                </div>
+              </div>
+
+              {/* Кнопки действий */}
+              <div className="w-full flex flex-col gap-3">
+                <div className="flex gap-3 w-full">
+                  <button
+                    onClick={() => setCrashModal(false)}
+                    className="flex-1 py-3 rounded-xl text-xs text-gray-400 border border-white/10 hover:bg-white/5 transition-colors font-medium cursor-pointer"
+                  >
+                    Закрыть
+                  </button>
+
+                  <button
+                    onClick={async () => {
+                      try {
+                        const report = await invoke<string>("get_crash_diagnostics");
+                        await navigator.clipboard.writeText(report);
+                        setDiagCopied(true);
+                      } catch (e) {
+                        setErrorModal(toFriendlyError(e));
+                      }
+                    }}
+                    className={`flex-1 py-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                      diagCopied
+                        ? "bg-green-600/30 text-green-300 border border-green-500/40"
+                        : "bg-red-900/40 hover:bg-red-900/60 text-red-200 border border-red-500/40"
+                    }`}
+                  >
+                    <FaCopy />
+                    <span>{diagCopied ? "Лог скопирован ✓" : "Скопировать диагностику"}</span>
+                  </button>
+                </div>
+
+                {/* Кнопка перехода в Discord поддержки */}
+                <button
+                  onClick={() => openLink(remoteConfig.link_discord || "https://discord.gg/ATrVAemPtA")}
+                  className="w-full py-3.5 rounded-xl text-xs font-extrabold bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white shadow-[0_0_20px_rgba(99,102,241,0.5)] transition-all cursor-pointer flex items-center justify-center gap-2 uppercase tracking-wide"
+                >
+                  <FaDiscord className="text-lg" />
+                  <span>Перейти в Discord</span>
+                </button>
+              </div>
+
             </div>
           </div>
-        </div>
+        </Portal>
       )}
     </aside>
   );

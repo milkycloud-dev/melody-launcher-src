@@ -293,7 +293,12 @@ impl<R: tauri::Runtime> DownloadProgress<R> {
                 let total_mb = total as f64 / 1024.0 / 1024.0;
                 let remaining_mb = (total_mb - dl_mb).max(0.0);
                 let eta = if speed > 0.0 { (remaining_mb / speed) as u64 } else { 0 };
-                let pct = if total > 0 { (dl as f64 / total as f64 * 100.0) as u8 } else { 0 };
+                let pct = if total > 0 {
+                    let ratio = (dl as f64 / total as f64).clamp(0.0, 1.0);
+                    (40.0 + ratio * 50.0) as u8
+                } else {
+                    90
+                };
 
                 let status = self
                     .status_text
@@ -325,7 +330,12 @@ impl<R: tauri::Runtime> DownloadProgress<R> {
         let total = self.total_bytes.load(Ordering::Relaxed);
         let dl_mb = dl as f64 / 1024.0 / 1024.0;
         let total_mb = total as f64 / 1024.0 / 1024.0;
-        let pct = if total > 0 { (dl as f64 / total as f64 * 100.0) as u8 } else { 0 };
+        let pct = if total > 0 {
+            let ratio = (dl as f64 / total as f64).clamp(0.0, 1.0);
+            (40.0 + ratio * 50.0) as u8
+        } else {
+            40
+        };
         crate::emit_launch_full(&self.app, status, pct.clamp(0, 100), 0.0, 0, dl_mb, total_mb, "");
     }
 }

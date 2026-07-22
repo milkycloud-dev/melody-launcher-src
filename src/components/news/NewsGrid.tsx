@@ -38,6 +38,8 @@ export interface NewsItem {
   span: string;
   date?: string;
   slides?: NewsSlide[];
+  // Интервал автосмены слайдов в секундах (по умолчанию 4 сек)
+  interval?: number;
 }
 
 // Две дефолтные карточки — бывшие захардкоженные новости, теперь fallback.
@@ -125,46 +127,74 @@ function NewsCarousel({
 }) {
   const slides = item.slides && item.slides.length > 0 ? item.slides : [];
   const big = item.span === "2x2" || item.span === "1x2";
+  const [activeIndex, setActiveIndex] = useState(0);
+  const intervalSec = Math.max(1, item.interval || 4);
+
+  useEffect(() => {
+    if (slides.length <= 1) return;
+    const timer = setInterval(() => {
+      setActiveIndex((prev) => (prev + 1) % slides.length);
+    }, intervalSec * 1000);
+    return () => clearInterval(timer);
+  }, [slides.length, intervalSec]);
+
   if (slides.length === 0) return null;
 
   return (
     <div
-      className={`relative rounded-2xl border border-white/10 shadow-xl overflow-hidden ${spanClasses(item.span)}`}
+      className={`relative rounded-2xl border border-white/10 shadow-xl overflow-hidden group/carousel ${spanClasses(item.span)}`}
     >
-      <div className="flex w-full h-full overflow-x-auto snap-x snap-mandatory scroll-smooth [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar-thumb]:bg-white/20">
-        {slides.map((slide, i) => (
-          <button
-            key={i}
-            onClick={() => onOpen(slide.link)}
-            className="relative shrink-0 w-full h-full snap-start text-left group"
-          >
-            <div
-              className="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover:scale-105"
-              style={{ backgroundImage: `url(${slide.image || "/images/note.jpg"})` }}
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#0f1117]/95 via-[#0f1117]/40 to-transparent" />
+      <div className="relative w-full h-full">
+        {slides.map((slide, i) => {
+          const isActive = i === activeIndex;
+          return (
+            <button
+              key={i}
+              onClick={() => onOpen(slide.link)}
+              className={`absolute inset-0 w-full h-full text-left transition-opacity duration-700 ease-in-out ${
+                isActive ? "opacity-100 z-10 pointer-events-auto" : "opacity-0 z-0 pointer-events-none"
+              }`}
+            >
+              <div
+                className="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover/carousel:scale-105"
+                style={{ backgroundImage: `url(${slide.image || "/images/note.jpg"})` }}
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0f1117]/95 via-[#0f1117]/40 to-transparent" />
 
-            <div className="absolute bottom-0 left-0 w-full p-4 flex flex-col">
-              <h3
-                className={`font-bold text-white drop-shadow-lg leading-tight ${big ? "text-2xl mb-1.5" : "text-sm mb-1"}`}
-              >
-                {slide.title}
-              </h3>
-              <p
-                className={`text-gray-300 drop-shadow-md ${big ? "text-sm line-clamp-3" : "text-xs line-clamp-2"}`}
-              >
-                {slide.description}
-              </p>
-            </div>
-          </button>
-        ))}
+              <div className="absolute bottom-0 left-0 w-full p-4 flex flex-col">
+                <h3
+                  className={`font-bold text-white drop-shadow-lg leading-tight ${big ? "text-2xl mb-1.5" : "text-sm mb-1"}`}
+                >
+                  {slide.title}
+                </h3>
+                <p
+                  className={`text-gray-300 drop-shadow-md ${big ? "text-sm line-clamp-3" : "text-xs line-clamp-2"}`}
+                >
+                  {slide.description}
+                </p>
+              </div>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Точки-индикаторы прокрута / Scroll indicator dots */}
+      {/* Интерактивные точки-индикаторы с отсчётом */}
       {slides.length > 1 && (
-        <div className="absolute bottom-2 right-3 flex gap-1 pointer-events-none">
+        <div className="absolute bottom-2.5 right-3 z-20 flex gap-1.5 pointer-events-auto">
           {slides.map((_, i) => (
-            <span key={i} className="w-1.5 h-1.5 rounded-full bg-white/60" />
+            <button
+              key={i}
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveIndex(i);
+              }}
+              className={`h-1.5 rounded-full transition-all duration-300 ${
+                i === activeIndex
+                  ? "w-4 bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]"
+                  : "w-1.5 bg-white/40 hover:bg-white/80"
+              }`}
+              title={`Слайд ${i + 1}`}
+            />
           ))}
         </div>
       )}
@@ -173,13 +203,22 @@ function NewsCarousel({
 }
 
 export default function NewsGrid() {
-  const [news, setNews] = useState<NewsItem[]>(FALLBACK_NEWS);
-  const [isFallback, setIsFallback] = useState(true);
+  const [news, setNews] = useState<NewsItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isFallback, setIsFallback] = useState(false);
   const { config } = useRemoteConfig();
 
   useEffect(() => {
+    // 15-секундная задержка до активации стандартных fallback-новостей при отсутствии ответа сервера
+    const fallbackTimer = setTimeout(() => {
+      setIsFallback(true);
+      setNews(FALLBACK_NEWS);
+      setIsLoading(false);
+    }, 15000);
+
     invoke<NewsItem[]>("fetch_news")
       .then((data) => {
+        clearTimeout(fallbackTimer);
         if (Array.isArray(data) && data.length > 0) {
           setNews(
             data.map((n) => ({
@@ -189,15 +228,20 @@ export default function NewsGrid() {
             })),
           );
           setIsFallback(false);
+        } else {
+          setNews(FALLBACK_NEWS);
+          setIsFallback(true);
         }
+        setIsLoading(false);
       })
       .catch((err) => {
-        console.warn("Новости недоступны, используем дефолтные карточки:", err);
+        console.warn("Сервер новостей пока не ответил:", err);
       });
+
+    return () => clearTimeout(fallbackTimer);
   }, []);
 
   // Fallback-карточка Discord подхватывает актуальную ссылку из remote config.
-  // The Discord fallback card picks up the live link from the remote config.
   useEffect(() => {
     if (!isFallback) return;
     setNews((prev) =>
@@ -223,29 +267,39 @@ export default function NewsGrid() {
     }
   };
 
-  if (news.length === 0) return null;
-
   return (
     <div className="w-full">
-      <div className="flex items-center justify-between mb-3 px-1">
-        <p className="text-xs text-gray-500 uppercase tracking-widest select-none">
-          Новости
-        </p>
+      <div className="flex items-center justify-between mb-2 px-1">
+        <div>
+          {isLoading && (
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping inline-block" />
+          )}
+        </div>
         {isFallback && (
-          <span className="text-[10px] text-gray-600 select-none" title="Сервер новостей недоступен">
+          <span className="text-[10px] text-gray-600 select-none" title="Сервер новостей недоступен (активирован встроенный набор)">
             оффлайн
           </span>
         )}
       </div>
-      <div className="grid grid-cols-4 auto-rows-[128px] gap-4 pb-6">
-        {news.map((item) =>
-          item.type === "carousel" ? (
-            <NewsCarousel key={item.id} item={item} onOpen={openLink} />
-          ) : (
-            <NewsCard key={item.id} item={item} onOpen={openLink} />
-          ),
-        )}
-      </div>
+
+      {isLoading && news.length === 0 ? (
+        <div className="grid grid-cols-4 auto-rows-[128px] gap-4 pb-6">
+          <div className="col-span-2 row-span-2 rounded-2xl bg-white/5 border border-white/5 animate-pulse" />
+          <div className="col-span-2 row-span-1 rounded-2xl bg-white/5 border border-white/5 animate-pulse" />
+          <div className="col-span-1 row-span-1 rounded-2xl bg-white/5 border border-white/5 animate-pulse" />
+          <div className="col-span-1 row-span-1 rounded-2xl bg-white/5 border border-white/5 animate-pulse" />
+        </div>
+      ) : news.length > 0 ? (
+        <div className="grid grid-cols-4 auto-rows-[128px] gap-4 pb-6">
+          {news.map((item) =>
+            item.type === "carousel" ? (
+              <NewsCarousel key={item.id} item={item} onOpen={openLink} />
+            ) : (
+              <NewsCard key={item.id} item={item} onOpen={openLink} />
+            ),
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

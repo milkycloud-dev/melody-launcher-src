@@ -23,6 +23,7 @@ import { X, Monitor, Cpu, FolderOpen } from "lucide-react";
 import { IoMdSettings } from "react-icons/io";
 import { Portal } from "../Portal";
 import { toFriendlyError } from "../../utils/friendlyError";
+import MaintenanceOverlay from "../maintenance/MaintenanceOverlay";
 
 // Тип пользовательского конфига (совпадает с Rust UserConfig)
 // User config type (matches Rust UserConfig)
@@ -57,12 +58,9 @@ const PRESETS = [
 // Fixed RAM values (MB): hard floor 4096 — nothing lower, neither auto nor
 // manual; optimal 6144-8192; auto-default 5120 (< 16 GB system RAM) or
 // 6144 (>= 16 GB)
-const ALL_RAM_MARKS = [4096, 5120, 6144, 8192, 10240, 12288];
-const RAM_MIN = 4096;
-const RAM_MAX = 12288;
+const RAM_MIN = 2048;
+const RAM_MAX = 32768;
 const RAM_DEFAULT = 5120;
-const RAM_OPTIMAL_MIN = 6144;
-const RAM_OPTIMAL_MAX = 8192;
 
 // Лимиты памяти от Rust (учитывают реальный объём RAM системы)
 // Memory limits from Rust (aware of the actual system RAM)
@@ -125,8 +123,10 @@ export default function SettingsModal({ open, onClose }: Props) {
   // Error text to show the user (translation of raw Rust errors).
   const [errorText, setErrorText] = useState<string>("");
   const [memInfo, setMemInfo] = useState<MemoryInfo | null>(null);
-  // Прогресс фонового переноса папки / Background folder relocation progress
+  const [showRamConfirmModal, setShowRamConfirmModal] = useState(false);
   const [relocating, setRelocating] = useState<RelocateEvent | null>(null);
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [maintenanceMode, setMaintenanceMode] = useState<"verify" | "reset" | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -225,8 +225,7 @@ export default function SettingsModal({ open, onClose }: Props) {
   // Сохранение настроек. Отправляет ТОЛЬКО UserConfig (6 полей).
   // Save settings. Sends ONLY UserConfig (6 fields).
   // Серверные настройки в remote_settings.json НЕ затрагиваются.
-  // Server settings in remote_settings.json are NOT affected.
-  async function handleSave() {
+  async function doActualSave() {
     try {
       setErrorText("");
       const validCfg = validateConfig(cfg);
@@ -240,47 +239,26 @@ export default function SettingsModal({ open, onClose }: Props) {
       }, 800);
     } catch (e) {
       console.error(e);
-      // Раньше ошибка сохранения молча уходила в консоль — теперь показываем её пользователю.
-      // Previously a save error silently went to the console — now we show it to the user.
       setErrorText(toFriendlyError(e));
     }
   }
 
+  function handleSave() {
+    if (cfg.memory_mb < 5120) {
+      setShowRamConfirmModal(true);
+      return;
+    }
+    doActualSave();
+  }
+
   if (!open) return null;
 
-  // Отсекаем отметки RAM, превышающие физическую память системы
-  // Filter out RAM marks that exceed the physical system memory
-  const ramMarks = ALL_RAM_MARKS.filter(
-    (v) =>
-      v <= RAM_MAX &&
-      (!memInfo || memInfo.system_total_mb === 0 || v <= memInfo.system_total_mb),
-  );
-  const safeMarks = ramMarks.length > 0 ? ramMarks : ALL_RAM_MARKS;
-  const currentIdx = (() => {
-    const idx = safeMarks.indexOf(cfg.memory_mb);
-    if (idx !== -1) return idx;
-    // Ближайшая отметка к текущему значению / Closest mark to the current value
-    let best = 0;
-    for (let i = 1; i < safeMarks.length; i++) {
-      if (
-        Math.abs(safeMarks[i] - cfg.memory_mb) <
-        Math.abs(safeMarks[best] - cfg.memory_mb)
-      ) {
-        best = i;
-      }
-    }
-    return best;
-  })();
-  const ramPercent = (currentIdx / Math.max(1, safeMarks.length - 1)) * 100;
   const recommendedMb = memInfo?.default_mb ?? RAM_DEFAULT;
-  const minMb = memInfo?.min_mb ?? RAM_MIN;
-  const optimalMinMb = memInfo?.optimal_min_mb ?? RAM_OPTIMAL_MIN;
-  const optimalMaxMb = memInfo?.optimal_max_mb ?? RAM_OPTIMAL_MAX;
-  // 4096 MB — это абсолютный минимум лаунчера (ниже уйти нельзя), поэтому
-  // предупреждение показывается всегда, когда выбран именно этот минимум.
-  // 4096 MB is the launcher's absolute minimum (nothing lower is selectable),
-  // so the warning is shown whenever exactly this minimum is selected.
-  const isAtHardMinimum = cfg.memory_mb <= minMb;
+  const isCriticalRAM = cfg.memory_mb < 5120;
+
+  const minRamMb = 3584;
+  const maxRamMb = memInfo?.system_total_mb ? Math.min(32768, memInfo.system_total_mb) : 16384;
+  const ramPercent = Math.min(100, Math.max(0, ((cfg.memory_mb - minRamMb) / (maxRamMb - minRamMb)) * 100));
 
   return (
     <Portal>
@@ -301,7 +279,7 @@ export default function SettingsModal({ open, onClose }: Props) {
             </button>
           </div>
 
-          <div className="px-6 py-5 flex flex-col gap-6">
+          <div className="px-6 py-5 flex flex-col gap-6 max-h-[75vh] overflow-y-auto pr-4 scrollbar-thin scrollbar-thumb-white/10">
             {/* Секция: Папка игры / Section: Game directory */}
             <section>
               <div className="flex items-center gap-2 mb-3 text-gray-400 text-xs uppercase tracking-widest">
@@ -357,11 +335,26 @@ export default function SettingsModal({ open, onClose }: Props) {
               </div>
 
               <div className="flex items-center justify-between mb-2">
-                <span className="text-white text-sm font-medium">
-                  {cfg.memory_mb >= 1024
-                    ? `${(cfg.memory_mb / 1024).toFixed(cfg.memory_mb % 1024 === 0 ? 0 : 1)} GB`
-                    : `${cfg.memory_mb} MB`}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className={`text-sm font-bold transition-colors ${isCriticalRAM ? "text-red-400 animate-pulse" : "text-white"}`}>
+                    {cfg.memory_mb >= 1024
+                      ? `${(cfg.memory_mb / 1024).toFixed(2)} GB`
+                      : `${cfg.memory_mb} MB`}
+                  </span>
+                  <input
+                    type="number"
+                    min={2048}
+                    max={memInfo?.system_total_mb || 32768}
+                    step={128}
+                    value={cfg.memory_mb}
+                    onChange={(e) => {
+                      const val = Math.max(1024, Number(e.target.value));
+                      setField("memory_mb", val);
+                    }}
+                    className="w-24 bg-black/60 border border-white/10 rounded-lg px-2 py-0.5 text-xs text-emerald-400 font-mono text-center outline-none focus:border-emerald-500"
+                  />
+                  <span className="text-[10px] text-gray-400 font-mono">MB</span>
+                </div>
                 <span className="text-gray-500 text-xs">
                   {memInfo && memInfo.system_total_mb > 0
                     ? `В системе ${(memInfo.system_total_mb / 1024).toFixed(0)} GB · рекомендуется ${(recommendedMb / 1024).toFixed(0)} GB`
@@ -369,55 +362,80 @@ export default function SettingsModal({ open, onClose }: Props) {
                 </span>
               </div>
 
-              <p className="text-[11px] text-gray-500 mb-2">
-                Оптимально для модпака: {(optimalMinMb / 1024).toFixed(0)}–{(optimalMaxMb / 1024).toFixed(0)} GB
-              </p>
+              {/* Отображение выбранного профиля GC для Java 21 */}
+              <div className="mb-3 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 flex items-center justify-between">
+                <span className="text-[11px] text-gray-400">Профиль Java 21 GC:</span>
+                <span className="text-[11px] font-bold text-emerald-400 font-mono">
+                  {cfg.memory_mb < 4096
+                    ? "3 GB (Shenandoah GC)"
+                    : cfg.memory_mb < 5120
+                    ? "4 GB (Агрессивный G1GC)"
+                    : cfg.memory_mb < 6144
+                    ? "5 GB (Модернизированный G1GC Aikar)"
+                    : "6+ GB (Generational ZGC)"}
+                </span>
+              </div>
 
               <input
                 type="range"
-                min={0}
-                max={safeMarks.length - 1}
-                step={1}
-                value={currentIdx}
-                onChange={(e) =>
-                  setField("memory_mb", safeMarks[Number(e.target.value)])
-                }
-                className="w-full h-1.5 appearance-none rounded-full outline-none cursor-pointer
+                min={minRamMb}
+                max={maxRamMb}
+                step={128}
+                value={cfg.memory_mb}
+                onChange={(e) => setField("memory_mb", Number(e.target.value))}
+                className={`w-full h-1.5 appearance-none rounded-full outline-none cursor-pointer
                 [&::-webkit-slider-thumb]:appearance-none
                 [&::-webkit-slider-thumb]:w-4
                 [&::-webkit-slider-thumb]:h-4
                 [&::-webkit-slider-thumb]:rounded-full
-                [&::-webkit-slider-thumb]:bg-[#4ade80]
                 [&::-webkit-slider-thumb]:cursor-pointer
                 [&::-webkit-slider-thumb]:border-2
-                [&::-webkit-slider-thumb]:border-black"
+                [&::-webkit-slider-thumb]:border-black ${
+                  isCriticalRAM
+                    ? "[&::-webkit-slider-thumb]:bg-red-500 [&::-webkit-slider-thumb]:shadow-[0_0_10px_#ef4444]"
+                    : "[&::-webkit-slider-thumb]:bg-[#4ade80]"
+                }`}
                 style={{
-                  background: `linear-gradient(to right, #4ade80 ${ramPercent}%, #2a2a2a ${ramPercent}%)`,
+                  background: isCriticalRAM
+                    ? `linear-gradient(to right, #ef4444 ${ramPercent}%, #2a2a2a ${ramPercent}%)`
+                    : `linear-gradient(to right, #4ade80 ${ramPercent}%, #2a2a2a ${ramPercent}%)`,
                 }}
               />
 
               <div className="flex justify-between mt-2">
-                {safeMarks.map((v) => (
-                  <span
-                    key={v}
-                    onClick={() => setField("memory_mb", v)}
-                    className={`text-[10px] cursor-pointer transition-colors ${
-                      cfg.memory_mb === v
-                        ? "text-[#4ade80]"
-                        : "text-gray-600 hover:text-gray-400"
-                    }`}
-                  >
-                    {v >= 1024 ? `${v % 1024 === 0 ? v / 1024 : (v / 1024).toFixed(1)}G` : `${v}`}
-                  </span>
-                ))}
+                {[3584, 4096, 5120, 6144, 8192, 12288, 16384]
+                  .filter((v) => !memInfo || memInfo.system_total_mb === 0 || v <= memInfo.system_total_mb)
+                  .map((v) => (
+                    <span
+                      key={v}
+                      onClick={() => setField("memory_mb", v)}
+                      className={`text-[10px] cursor-pointer transition-colors ${
+                        cfg.memory_mb === v
+                          ? v < 5120
+                            ? "text-red-400 font-bold"
+                            : "text-[#4ade80] font-bold"
+                          : v < 5120
+                            ? "text-red-400/60 hover:text-red-400"
+                            : "text-gray-600 hover:text-gray-400"
+                      }`}
+                    >
+                      {v >= 1024 ? `${v % 1024 === 0 ? v / 1024 : (v / 1024).toFixed(1)}G` : `${v}`}
+                    </span>
+                  ))}
               </div>
 
-              {/* Жёсткое предупреждение на минимальном значении 4 GB */}
-              {/* Hard warning at the 4 GB minimum */}
-              {isAtHardMinimum && (
-                <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
-                  Памяти может быть недостаточно — игра может не загрузиться,
-                  зависнуть или вылетать в мире.
+              {/* Эпическое предупреждение при выделении памяти менее 5 GB (< 5120 МБ) */}
+              {isCriticalRAM && (
+                <div className="mt-3.5 rounded-xl border border-red-500/60 bg-red-950/40 p-4 border-l-4 border-l-red-500 shadow-[0_0_20px_rgba(239,68,68,0.2)] animate-pulse">
+                  <div className="flex items-center gap-2 mb-1.5 text-red-400 font-bold text-xs uppercase tracking-wide">
+                    <span className="text-base">⚠️</span> КРИТИЧЕСКИЙ РЕЖИМ ПАМЯТИ ({cfg.memory_mb >= 1024 ? `${(cfg.memory_mb / 1024).toFixed(cfg.memory_mb % 1024 === 0 ? 0 : 1)} ГБ` : `${cfg.memory_mb} МБ`}) — МЕНЕЕ 5 ГБ
+                  </div>
+                  <p className="text-xs text-red-200 leading-relaxed font-medium">
+                    Сообщения о проблемах и багах <span className="underline font-bold text-white bg-red-600/60 px-1 rounded">НЕ ПРИНИМАЮТСЯ</span> при выделении менее 5 ГБ ОЗУ!
+                  </p>
+                  <p className="text-[11px] text-red-300/80 mt-1.5">
+                    Высокая вероятность вылетов, критических зависаний и ошибок памяти Java. Для стабильной работы сборки с 97+ модами настойчиво рекомендуется выделять от 5–6 ГБ.
+                  </p>
                 </div>
               )}
             </section>
@@ -508,6 +526,32 @@ export default function SettingsModal({ open, onClose }: Props) {
                 </label>
               </div>
             </section>
+
+            {/* Секция: Обслуживание и исправление проблем */}
+            <section className="pt-2 border-t border-white/5">
+              <div className="flex items-center gap-2 mb-3 text-gray-400 text-xs uppercase tracking-widest">
+                <span>Обслуживание и Исправление</span>
+              </div>
+              <div className="flex flex-col gap-2.5">
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMaintenanceMode("verify")}
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 text-emerald-300 text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-2"
+                  >
+                    <span>Проверить целостность</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowResetModal(true)}
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-300 text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-2"
+                  >
+                    <span>Сброс и переустановка</span>
+                  </button>
+                </div>
+              </div>
+            </section>
           </div>
 
           {/* Сообщение об ошибке (если есть) / Error message (if any) */}
@@ -540,6 +584,87 @@ export default function SettingsModal({ open, onClose }: Props) {
           </div>
         </div>
       </div>
+
+      {/* Всплывающее модальное окно подтверждения при выделении RAM <= 4 GB */}
+      {showRamConfirmModal && (
+        <Portal>
+          <div
+            className="fixed z-[1000] inset-0 w-screen flex items-center justify-center bg-black/80 backdrop-blur-md animate-fade-in"
+            onClick={(e) => e.target === e.currentTarget && setShowRamConfirmModal(false)}
+          >
+            <div className="w-[28rem] rounded-2xl bg-[#141417] border border-red-500/50 p-6 shadow-[0_0_30px_rgba(239,68,68,0.3)] text-left">
+              <div className="flex items-center gap-2 mb-3 text-red-400 font-bold text-sm tracking-wide uppercase">
+                <span className="text-xl">⚠️</span> Режим «НА СВОЙ СТРАХ И РИСК»
+              </div>
+              <p className="text-xs text-gray-200 leading-relaxed mb-3">
+                Вы выбрали <span className="font-bold text-red-400">{cfg.memory_mb >= 1024 ? `${(cfg.memory_mb / 1024).toFixed(cfg.memory_mb % 1024 === 0 ? 0 : 1)} ГБ (${cfg.memory_mb} МБ)` : `${cfg.memory_mb} МБ`}</span> оперативной памяти.
+              </p>
+              <div className="rounded-xl border border-red-500/40 bg-red-950/40 p-3.5 mb-5 text-[11px] text-red-300 leading-relaxed">
+                Сообщения об ошибках и багах при таком объёме RAM <strong className="underline font-bold text-white">НЕ ПРИНИМАЮТСЯ</strong>. Вы продолжаете <strong className="text-white">НА СВОЙ СТРАХ И РИСК</strong>. Игра может аварийно вылетать или не грузить чанки.
+              </div>
+              <div className="flex gap-3">
+                <button
+                  onClick={() => setShowRamConfirmModal(false)}
+                  className="flex-1 py-2.5 rounded-xl text-xs text-gray-300 border border-white/10 hover:bg-white/5 transition-colors font-medium"
+                >
+                  Изменить память
+                </button>
+                <button
+                  onClick={() => {
+                    setShowRamConfirmModal(false);
+                    doActualSave();
+                  }}
+                  className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-500 text-white transition-all shadow-[0_0_12px_rgba(220,38,38,0.5)] cursor-pointer"
+                >
+                  Да, я понимаю риски
+                </button>
+              </div>
+            </div>
+          </div>
+        </Portal>
+      )}
+
+      {/* Модалка подтверждения сброса данных */}
+      {showResetModal && (
+        <Portal>
+          <div
+            className="fixed z-[1100] inset-0 w-screen flex items-center justify-center bg-black/85 backdrop-blur-md animate-fade-in"
+            onClick={(e) => e.target === e.currentTarget && setShowResetModal(false)}
+          >
+            <div className="w-[28rem] rounded-2xl bg-[#141417] border border-red-500/50 p-6 shadow-[0_0_30px_rgba(239,68,68,0.3)] text-left">
+              <div className="flex items-center gap-2 mb-3 text-red-400 font-bold text-sm tracking-wide uppercase">
+                <span className="text-xl">🚨</span> Сброс и переустановка данных
+              </div>
+              <p className="text-xs text-gray-200 leading-relaxed mb-3">
+                <strong className="text-red-400">ВНИМАНИЕ:</strong> Это действие принудительно и полностью очистит папку игры и внутриигровые настройки. Все файлы сборки будут заново загружены с сервера прямо сейчас.
+              </p>
+              <div className="flex gap-3">
+                <button
+                  onClick={() => setShowResetModal(false)}
+                  className="flex-1 py-2.5 rounded-xl text-xs text-gray-300 border border-white/10 hover:bg-white/5 transition-colors font-medium cursor-pointer"
+                >
+                  Отмена
+                </button>
+                <button
+                  onClick={() => {
+                    setShowResetModal(false);
+                    setMaintenanceMode("reset");
+                  }}
+                  className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-500 text-white transition-all shadow-[0_0_15px_rgba(239,68,68,0.4)] cursor-pointer"
+                >
+                  Подтвердить сброс
+                </button>
+              </div>
+            </div>
+          </div>
+        </Portal>
+      )}
+
+      {/* Полноэкранный оверлей обслуживания на полный экран лаунчера */}
+      <MaintenanceOverlay
+        mode={maintenanceMode}
+        onClose={() => setMaintenanceMode(null)}
+      />
     </Portal>
   );
 }

@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "NoteBuns Minecraft Launcher",
+        "title": "NoteBuns Minecraft",
         "width": 900,
         "height": 600,
         "minWidth": 800,
@@ -22,7 +22,8 @@
         "resizable": true,
         "decorations": true,
         "visible": true,
-        "fullscreen": false
+        "fullscreen": false,
+        "theme": "Dark"
       }
     ],
     "trayIcon": {

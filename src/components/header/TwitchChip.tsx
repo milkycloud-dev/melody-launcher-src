@@ -39,22 +39,18 @@ export function TwitchChip({
       
       {isLoading ? (
         <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider ml-1 relative z-10">...</span>
-      ) : (
+      ) : isLive ? (
         <div className="relative flex items-center gap-1.5 ml-1 z-10">
-          <span className={`text-[10px] mt-[1px] font-bold uppercase tracking-wider ${isLive ? 'text-green-400' : 'text-gray-500'}`}>
-            {isLive ? 'Эфир' : 'Оффлайн'}
+          <span className="text-[10px] mt-[1px] font-bold uppercase tracking-wider text-green-400">
+            Эфир
           </span>
           <div className="relative flex items-center justify-center w-2 h-2">
-            {isLive && (
-              <span className="absolute w-full h-full bg-green-400 rounded-full animate-ping opacity-75" />
-            )}
-            <span
-              className={`relative w-1.5 h-1.5 rounded-full ${
-                isLive ? "bg-green-400" : "bg-gray-500"
-              }`}
-            />
+            <span className="absolute w-full h-full bg-green-400 rounded-full animate-ping opacity-75" />
+            <span className="relative w-1.5 h-1.5 rounded-full bg-green-400" />
           </div>
         </div>
+      ) : (
+        <span className="w-2 h-2 rounded-full bg-gray-500/80 ml-0.5 inline-block shrink-0 relative z-10" />
       )}
     </button>
   );

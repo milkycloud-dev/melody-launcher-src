@@ -8,3 +8,4 @@
 // auto-generated index_v3.json (see minecraft::sync).
 pub mod fetchmanifest;
 pub mod hash;
+pub mod crash_log_handler;

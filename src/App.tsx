@@ -12,13 +12,20 @@
 // =============================================================================
 
 import { useEffect, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./App.css";
 import Header from "./components/header/Header";
 import Sidebar from "./components/sidebar/Sidebar";
 import NewsGrid from "./components/news/NewsGrid";
+import PlaySplashOverlay from "./components/splash/PlaySplashOverlay";
+import AntiCheatBanModal from "./components/anticheat/AntiCheatBanModal";
 import { useRemoteConfig } from "./context/RemoteConfigContext";
 
 function App() {
+  // Открываем изначально скрытое окно только после завершения монтирования React элементов
+  useEffect(() => {
+    getCurrentWindow().show().catch(() => {});
+  }, []);
   // Настройки берём из общего контекста. Загрузку/обновление делает провайдер:
   // сперва мгновенно отдаёт кэш, затем подменяет свежими данными с сервера —
   // поэтому здесь достаточно просто прочитать актуальное значение.
@@ -51,6 +58,8 @@ function App() {
       className="flex h-screen w-screen bg-cover overflow-hidden bg-[#0f1117] transition-all duration-700"
       style={{ backgroundImage }}
     >
+      <PlaySplashOverlay />
+      <AntiCheatBanModal />
       <Sidebar />
 
       {/* Основной контент (хедер + сетка новостей) / Main content */}
