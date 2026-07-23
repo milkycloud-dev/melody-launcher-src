@@ -1,7 +1,8 @@
 [package]
 # Метаданные пакета / Package metadata
 name = "NoteBuns"
-version = "3.0.1"
+version = "4.0.0"
+
 description = "Melody Launcher for NoteBuns"
 authors = ["MIDrago"]
 license = ""

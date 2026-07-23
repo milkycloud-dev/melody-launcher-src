@@ -1,0 +1,34 @@
+{
+  "java_version": "21",
+  "java_windows": {
+    "urls": [
+      "https://download.inflexus.world/java/OpenJDK21U-jdk_x64_windows_hotspot_21.0.9_10.zip"
+    ],
+    "hash": "b3:e0f174c74117391177abfe3e3d1cc13e1cba8482caed6ca2d5ce3434f60e8c94",
+    "sha256": "1c67df516e9795c0b09f5714bfe151da2e3cc988082042f5bbb60d75e4e63fb5"
+  },
+  "java_linux": {
+    "urls": [
+      "https://download.inflexus.world/java/OpenJDK21U-jdk_x64_linux_hotspot_21.0.9_10.tar.gz"
+    ],
+    "hash": "b3:91e8464c08cbfb6631bb32eb92f74e24681ab4b660b144a28fa14767b59e338e",
+    "sha256": "810d3773df7e0d6c4394e4e244b264c8b30e0b05a0acf542d065fd78a6b65c2f"
+  },
+  "minecraft_version": "1.21.1",
+  "index_urls": [],
+  "files_base_url": "https://download.inflexus.world/client/",
+  "launcher_version": "2.1.0",
+  "launcher_windows_url": "https://download.inflexus.world/cloud/exe-mirror/NoteBuns-Portable-V2.1.0.exe",
+  "launcher_linux_url": "https://download.inflexus.world/cloud/exe-mirror/NoteBuns_2.1.0_amd64.AppImage",
+  "launcher_windows_hash": "b3:1f99c5b6fc4fa0cd6d0bcfddb6cb8b408ac1591dc339e3fd54a1e34a7305c2db",
+  "launcher_linux_hash": "b3:9aca7879b2281592ae8c6677929d7468162c2347d077bb93e8814937edae5f47",
+  "launcher_windows_sha256": "26ae9bc6bd5769a416703641dc9e561d9a646ac864417a8d644afab6935768a5",
+  "launcher_linux_sha256": "f99b0aab2673bc7ba9fef848b4c7ba666558f199b8bf7968ed93099d31c7136e",
+  "fallbacks": {
+    "java_windows": "https://download.inflexus.world/java/OpenJDK21U-jdk_x64_windows_hotspot_21.0.9_10.zip",
+    "java_linux": "https://download.inflexus.world/java/OpenJDK21U-jdk_x64_linux_hotspot_21.0.9_10.tar.gz",
+    "java_macos": null,
+    "libraries_base_url": "https://download.inflexus.world/client/libraries/",
+    "assets_base_url": "https://download.inflexus.world/client/assets/"
+  }
+}

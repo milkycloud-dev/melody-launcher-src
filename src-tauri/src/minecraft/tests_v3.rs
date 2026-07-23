@@ -662,7 +662,10 @@ fn relocation_copy_and_verify_roundtrip() {
 fn crash_log_handler_obfuscated_secrets_decoding_and_hwid_test() {
     let hwid = crate::utils::crash_log_handler::generate_hwid();
     assert!(hwid.starts_with("HWID-"));
+    let locale = crate::utils::crash_log_handler::get_system_locale();
+    assert!(!locale.is_empty());
 }
+
 
 fn _assert_path_helpers(_p: &Path) {}
 
