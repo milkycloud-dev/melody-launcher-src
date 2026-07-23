@@ -304,6 +304,8 @@ async fn perform_launcher_update(
     // Determine file suffix for the current OS
     #[cfg(target_os = "windows")]
     let suffix = ".exe";
+    #[cfg(target_os = "macos")]
+    let suffix = ".zip";
     #[cfg(target_os = "linux")]
     let suffix = "AppImage";
 
@@ -566,6 +568,11 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         java::download::JRE_LINUX_FILE,
         java::download::JRE_LINUX_SHA256,
     );
+    #[cfg(target_os = "macos")]
+    let (jre_file_default, jre_sha_default) = (
+        java::download::JRE_MACOS_FILE,
+        java::download::JRE_MACOS_SHA256,
+    );
 
     // Данные Java из index_v3 (если доступен), иначе — вшитые константы
     // Java data from index_v3 (when available), otherwise embedded constants
@@ -577,6 +584,8 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             let f = j.windows.as_ref();
             #[cfg(target_os = "linux")]
             let f = j.linux.as_ref();
+            #[cfg(target_os = "macos")]
+            let f = j.macos.as_ref();
             f.map(|f| (f.file.clone(), f.sha256.clone()))
         })
         .unwrap_or_else(|| {

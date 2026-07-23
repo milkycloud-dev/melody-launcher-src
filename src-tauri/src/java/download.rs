@@ -40,11 +40,16 @@ pub const JRE_DIR_NAME: &str = "jre-21";
 pub const JRE_WINDOWS_FILE: &str = "OpenJDK21U-jre_x64_windows_hotspot_21.0.11_10.zip";
 /// Имя архива JRE для Linux / Linux JRE archive name
 pub const JRE_LINUX_FILE: &str = "OpenJDK21U-jre_x64_linux_hotspot_21.0.11_10.tar.gz";
+/// Имя архива JRE для macOS / macOS JRE archive name
+pub const JRE_MACOS_FILE: &str = "OpenJDK21U-jre_x64_mac_hotspot_21.0.11_10.tar.gz";
 /// SHA-256 архива JRE для Windows / Windows JRE archive SHA-256
 pub const JRE_WINDOWS_SHA256: &str =
     "be26677aaa20b39a62edcaab4c8857a8b76673b0f45abc0b6143b142b62717e4";
 /// SHA-256 архива JRE для Linux / Linux JRE archive SHA-256
 pub const JRE_LINUX_SHA256: &str =
+    "e5038aae3ca9ff670bc696496b0728dbd23d280026bad30291cb919221ecfdcb";
+/// SHA-256 архива JRE для macOS / macOS JRE archive SHA-256
+pub const JRE_MACOS_SHA256: &str =
     "e5038aae3ca9ff670bc696496b0728dbd23d280026bad30291cb919221ecfdcb";
 
 // Точные строки вывода `java -version` данной сборки, снятые с реальных
