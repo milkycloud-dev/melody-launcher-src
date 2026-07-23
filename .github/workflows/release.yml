@@ -98,13 +98,15 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "NoteBuns Launcher ${{ github.ref_name }}"
           releaseBody: |
-            🚀 **NoteBuns Launcher v4.0.1 Release Notes**:
+            🚀 **NoteBuns Launcher v4.1.1 — Список изменений**:
 
-            - 🛡️ **Enhanced Anti-Cheat Engine**: Instant launch refusal, process termination & security alerts upon any unauthorized mod, texturepack, or locked file.
-            - 📢 **Security Alert & Modal Warnings**: Automatic security logging and UI notification modals ("Модификация сборки запрещена! Нарушение правил грозит баном аккаунта").
-            - 🍏 **Native macOS Dual Releases**: Portable builds for Apple Silicon (M1/M2/M3/M4 ARM64) and Intel (x86_64).
-            - 💻 **Portable Builds Only**: Standalone zero-installation portable binaries for Windows, macOS, and Linux.
-            - 🎨 **Vite Emerald UI & Custom Scrollbars**: Modern dark emerald UI with custom scrollbar styling across settings and news panels.
+            - ⚡ **Исправление работы скинов (OfflinePlayer Java UUID)**: Внедрён детерминированный алгоритм генерации UUID `MD5("OfflinePlayer:" + username)` по спецификации Mojang. Полная автоматическая совместимость со **SkinsRestorer**, **CustomSkinLoader** и серверами Minecraft 1.21.1. Скины игроков загружаются и отображаются штатно.
+            - 🛡️ **Защита целостности и бесшумная синхронизация**: Серверные обновления (удалённые моды и конфиги) очищаются бесшумно при запуске без ложных модальных окон. Если файл мода заблокирован системой, запуск строго предотвращается.
+            - 🧠 **Оптимизация слайдера RAM и скрытый режим 3.5 ГБ**: Переработана шкала памяти без скачков и сдвигов при переключении пресетов.
+            - 💬 **Исправление форматирования уведомлений**: Устранено ошибочное отображение символов переноса строк в диагностических отчётах и диалоговых окнах.
+            - 🎨 **Компактный экран античита**: Обновлённое модальное окно блокировки с анимированными красными частицами на фоне, статичной иконкой и таймером.
+            - 🌐 **Исправление определения IP**: Исключено ошибочное проставление IP `57.13.125.16`.
+            - 💻 **Standalone Portable Релиз**: Готовая автономная portable-сборка для Windows (`NoteBuns.exe`) без установочных инсталляторов.
 
             ---
 

@@ -15,10 +15,35 @@
 // =============================================================================
 
 use anyhow::{anyhow, Result};
+use md5::{Digest, Md5};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
+
+/// Генерирует детерминированный официальный Java OfflinePlayer UUID по никнейму игрока.
+/// Generates a deterministic official Java OfflinePlayer UUID for the player's nickname.
+/// Совпадает с реализацией Java: UUID.nameUUIDFromBytes(("OfflinePlayer:" + username).getBytes(UTF_8))
+pub fn generate_offline_player_uuid(username: &str) -> String {
+    let mut hasher = Md5::new();
+    hasher.update(format!("OfflinePlayer:{}", username).as_bytes());
+    let mut hash = hasher.finalize();
+
+    // Разряд версии 3 (MD5-based UUID)
+    hash[6] = (hash[6] & 0x0f) | 0x30;
+    // Разряд варианта RFC 4122
+    hash[8] = (hash[8] & 0x3f) | 0x80;
+
+    let hex = hex::encode(hash);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
 
 /// Перечисление поддерживаемых операционных систем
 /// Enum for supported operating systems
@@ -117,10 +142,11 @@ pub fn build_launch_command(
         ":"
     };
     
-    // Дефолтный (пиратский) UUID, если авторизация через сервер выключена
-    // Default (cracked) UUID if server authorization is disabled
+    // Официальный Java OfflinePlayer UUID по никнейму игрока для работы скинов
+    // Official Java OfflinePlayer UUID for skin restoration mods & plugins
+    let generated_offline = generate_offline_player_uuid(username);
     let auth_uuid = uuid
-        .unwrap_or("00000000-0000-0000-0000-000000000000")
+        .unwrap_or(&generated_offline)
         .to_string();
 
     let client_jar = game_dir.join("versions").join("1.21.1").join("1.21.1.jar");

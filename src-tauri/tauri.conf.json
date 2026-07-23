@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "NoteBuns",
-  "version": "4.0.1",
+  "version": "4.1.1",
 
 
   "identifier": "com.inflexus.notebuns",
