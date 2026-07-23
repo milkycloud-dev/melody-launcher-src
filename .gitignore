@@ -83,4 +83,10 @@ test_telemetry.py
 *.pyc
 *.zip
 
+# Newsmaker & Legacy Redactor Purge
+news-redactor/
+newsmaker/
+news.json
+changelog*
+*.log
 

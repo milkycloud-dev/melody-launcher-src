@@ -368,7 +368,7 @@ const Sidebar = () => {
         <button
           onClick={handlePlay}
           disabled={!canPlay}
-          className={`w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-sm font-semibold transition-all mt-1 select-none ${
+          className={`w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-sm font-semibold transition-all duration-[2800ms] ease-[cubic-bezier(0.22,1,0.36,1)] mt-1 select-none ${
             isLaunched
               ? "bg-green-500/20 text-green-400 border border-green-500/30 cursor-default"
               : isLoading

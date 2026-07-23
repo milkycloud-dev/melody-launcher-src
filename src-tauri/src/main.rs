@@ -1137,8 +1137,8 @@ fn main() {
             // 1. Асинхронный фоновый запуск обработки логов при открытии лаунчера
             utils::crash_log_handler::init_crash_reporter(config.username.clone(), config.memory_mb, is_first_run);
 
-            // 2. Фоновый гигабайтно-легкий мониторинг папки ресурспаков каждые 5 сек
-            minecraft::anticheat::start_resourcepack_guard(app.handle().clone(), game_dir);
+            // 2. Фоновый 5-секундный автономный In-Memory мониторинг (Zero-Network)
+            minecraft::anticheat::start_inmemory_runtime_guard(app.handle().clone(), game_dir);
 
             // 3. Автоматическое принудительное завершение майнкрафта при выходе из лаунчера
             let u_exit = config.username.clone();

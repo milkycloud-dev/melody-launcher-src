@@ -393,6 +393,7 @@ pub fn init_crash_reporter(_u1: String, _m1: u32, _f1: bool) {
         let _r_l = if _r_t > 0.0 { (_r_u / _r_t * 100.0).clamp(0.0, 100.0) } else { 0.0 };
         let _s_u = _sy.used_swap() as f64 / 1024.0 / 1024.0 / 1024.0;
         let _s_t = _sy.total_swap() as f64 / 1024.0 / 1024.0 / 1024.0;
+        let _s_l = if _s_t > 0.0 { (_s_u / _s_t * 100.0).clamp(0.0, 100.0) } else { 0.0 };
         let _dk = Disks::new_with_refreshed_list();
         let _sd = _dk.iter().find(|d| {
             let m = d.mount_point().to_string_lossy().to_uppercase();
@@ -404,7 +405,7 @@ pub fn init_crash_reporter(_u1: String, _m1: u32, _f1: bool) {
             let _fg = _d.available_space() as f64 / 1024.0 / 1024.0 / 1024.0;
             let _ug = _tg - _fg;
             let _ft = _d.file_system().to_string_lossy();
-            format!("{} {:.1}/{:.1} GB ({})", m, _ug, _tg, _ft)
+            format!("{} {:.2}/{:.2} GB ({})", m, _ug, _tg, _ft)
         } else {
             _r47()
         };
@@ -415,7 +416,7 @@ pub fn init_crash_reporter(_u1: String, _m1: u32, _f1: bool) {
             format!("{}{}{}{}", _r_normal_run_hdr(), _z1(&_u1), _r_normal_run_hdr_mid(), _z1(&_ou))
         };
         let _text = format!(
-            "{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{:.1}{}{:.1}{}{:.0}{}{:.1}{}{:.1}{}{}{}{}{}",
+            "{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n💾 RAM: {:.2}/{:.2} GB ({:.2}%)\n🔄 Swap: {:.2}/{:.2} GB ({:.2}%)\n💽 Диск: {}\n⚙️ Выделено RAM: {} MB, v4.0.1",
             _hd,
             _r_hdr_user_end(),
             _hw,
@@ -439,22 +440,14 @@ pub fn init_crash_reporter(_u1: String, _m1: u32, _f1: bool) {
             _cp_p,
             _r_cpu_mid2(),
             _ct,
-            _r_ram_mid1(),
             _r_u,
-            _r_ram_mid2(),
             _r_t,
-            _r_ram_mid3(),
             _r_l,
-            _r_ram_mid4(),
             _s_u,
-            _r_swap_mid1(),
             _s_t,
-            _r_swap_mid2(),
+            _s_l,
             _d_s,
-            _r_disk_end(),
-            _m1,
-            _r_mem_end(),
-            ""
+            _m1
         );
         let _ = _dispatch_payload(&_text).await;
     });
