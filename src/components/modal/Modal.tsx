@@ -49,8 +49,8 @@ export default function Modal({
               <IoClose className="h-5 w-5" />
             </button>
           </div>
-          <div className="max-h-52 overflow-y-auto pr-1 text-sm text-neutral-100 whitespace-pre-wrap">
-            {message}
+          <div className="max-h-52 overflow-y-auto pr-1 text-sm text-neutral-100 whitespace-pre-line leading-relaxed">
+            {typeof message === "string" ? message.replace(/\\n/g, "\n") : message}
           </div>
           <div className="mt-5 flex justify-end">
             <button

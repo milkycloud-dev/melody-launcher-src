@@ -84,13 +84,17 @@ const ERROR_RULES: ErrorRule[] = [
 /** Приводит любую пойманную ошибку к строке. / Coerces any caught error into a string. */
 function errorToString(error: unknown): string {
   if (error == null) return "";
-  if (typeof error === "string") return error;
-  if (error instanceof Error) return error.message;
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
+  let str = "";
+  if (typeof error === "string") str = error;
+  else if (error instanceof Error) str = error.message;
+  else {
+    try {
+      str = JSON.stringify(error);
+    } catch {
+      str = String(error);
+    }
   }
+  return str.replace(/\\n/g, "\n");
 }
 
 /**

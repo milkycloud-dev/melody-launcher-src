@@ -270,9 +270,13 @@ export default function SettingsModal({ open, onClose }: Props) {
   const isCriticalRAM = cfg.memory_mb < 5120;
 
 
-  const minRamMb = unlocked35GB ? 3584 : 4096;
-  const maxRamMb = 8192;
-  const ramPercent = Math.min(100, Math.max(0, ((cfg.memory_mb - minRamMb) / (maxRamMb - minRamMb)) * 100));
+  const ramSteps = unlocked35GB
+    ? [3584, 4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192]
+    : [4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192];
+
+  const currentStepIdx = ramSteps.indexOf(cfg.memory_mb);
+  const activeStepIdx = currentStepIdx !== -1 ? currentStepIdx : (unlocked35GB ? 3 : 2);
+  const ramPercent = Math.min(100, Math.max(0, (activeStepIdx / (ramSteps.length - 1)) * 100));
 
   return (
     <Portal>
@@ -365,11 +369,15 @@ export default function SettingsModal({ open, onClose }: Props) {
 
               <input
                 type="range"
-                min={minRamMb}
-                max={maxRamMb}
-                step={512}
-                value={cfg.memory_mb}
-                onChange={(e) => setField("memory_mb", Number(e.target.value))}
+                min={0}
+                max={ramSteps.length - 1}
+                step={1}
+                value={activeStepIdx}
+                onChange={(e) => {
+                  const idx = Number(e.target.value);
+                  const selected = ramSteps[idx] || 5120;
+                  setField("memory_mb", selected);
+                }}
                 className={`w-full h-1.5 appearance-none rounded-full outline-none cursor-pointer
                 [&::-webkit-slider-thumb]:appearance-none
                 [&::-webkit-slider-thumb]:w-4
