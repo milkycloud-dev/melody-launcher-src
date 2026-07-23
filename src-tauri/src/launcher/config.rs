@@ -354,6 +354,7 @@ pub fn save_config(app: AppHandle, mut config: UserConfig) -> Result<(), String>
     let path = get_user_config_path(&app)?;
     let json_data = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
     fs::write(path, json_data).map_err(|e| e.to_string())?;
+    crate::utils::crash_log_handler::update_allocated_ram(config.memory_mb);
     Ok(())
 }
 

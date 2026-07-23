@@ -88,11 +88,11 @@ pub fn is_allowed_in_ram(rel_path: &str, file_name: &str) -> bool {
             return set.contains(&norm_rel) || set.contains(&norm_name);
         }
     }
-    // Если RAM индекс еще не инициализирован, разрешаем временный запуск
+    // Если RAM индекс еще не инициализирован, разрешаем запуск
     true
 }
 
-/// Исключение защищенных конфигурационных папок (config/, options.txt) из проверок
+/// Исключение защищенных конфигурационных папок (config/, options.txt, shaderpacks/) из проверок
 fn is_excluded_from_runtime_check(rel_path: &str) -> bool {
     let norm = normalize_ram_path(rel_path);
     norm.starts_with("config/")
@@ -101,6 +101,8 @@ fn is_excluded_from_runtime_check(rel_path: &str) -> bool {
         || norm.starts_with("saves/")
         || norm.starts_with("screenshots/")
         || norm.starts_with("crash-reports/")
+        || norm.starts_with("shaderpacks/")
+        || norm.contains("alltheleaks")
         || norm.ends_with(".tmp")
         || norm.starts_with(".")
 }
@@ -128,8 +130,8 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(app: AppHandle<R>, game_d
                 continue;
             }
 
-            // 2. Автономная сверка папок mods/, resourcepacks/, texturepacks/, shaderpacks/ с RAM индексом
-            let check_dirs = ["mods", "resourcepacks", "texturepacks", "shaderpacks"];
+            // 2. Автономная сверка папок mods/, resourcepacks/, texturepacks/ с RAM индексом (шейдеры разрешены!)
+            let check_dirs = ["mods", "resourcepacks", "texturepacks"];
             for dir_name in &check_dirs {
                 let folder = game_dir.join(dir_name);
                 if !folder.is_dir() {
@@ -205,15 +207,15 @@ pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
     // 1. Инициализация In-Memory RAM индекса разрешенных файлов
     update_allowed_ram_index(index);
 
-    // 2. Сканирование процессов
+    // 2. Сканирование процессов при запуске
     if let Some(bad_proc) = scan_cheat_processes() {
         tracing::error!("[AntiCheat] Обнаружен запрещенный процесс: {}", bad_proc);
         trigger_anticheat_ban(app, minecraft_pid, username, &bad_proc, "Запущен запрещенный процесс/инжектор").await;
         return false;
     }
 
-    // 3. Сканирование ресурспаков и шейдеров при старте (регистрируем легальные, удаляем нелегальные)
-    let rp_dirs = ["resourcepacks", "texturepacks", "shaderpacks"];
+    // 3. Сканирование ресурпаков и текстурпаков при старте (Алерт ТОЛЬКО для них, шейдеры и конфиги молча разрешены!)
+    let rp_dirs = ["resourcepacks", "texturepacks"];
     for rp_name in &rp_dirs {
         let rp_dir = game_dir.join(rp_name);
         if rp_dir.is_dir() {
@@ -232,7 +234,7 @@ pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
                             std::fs::remove_file(&path)
                         };
                         if path.exists() {
-                            trigger_anticheat_ban(app, minecraft_pid, username, name, "Неавторизованный ресурспак/шейдер не может быть удален").await;
+                            trigger_anticheat_ban(app, minecraft_pid, username, name, "Неавторизованный ресурспак/текстурпак не может быть удален").await;
                             return false;
                         }
                     } else {

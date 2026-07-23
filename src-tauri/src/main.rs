@@ -485,6 +485,9 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     let app_version = app.package_info().version.to_string();
     let game_dir = config.get_absolute_game_dir(app);
 
+    // Синхронизация выделенной памяти для точной телеметрии
+    utils::crash_log_handler::update_allocated_ram(config.memory_mb);
+
     // Проверка никнейма. Предотвращает баг "MissingName" —
     // когда пустой username проходил в JVM аргументы.
     // Username validation. Prevents the "MissingName" bug —
