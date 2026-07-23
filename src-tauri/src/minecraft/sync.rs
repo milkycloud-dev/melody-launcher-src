@@ -708,15 +708,28 @@ pub async fn sync_v3<R: tauri::Runtime>(
         result?;
     }
 
-    // Фаза 3: удаление устаревших файлов (пользовательские папки защищены)
-    // Phase 3: stale file deletion (user folders are protected)
+    // Фаза 3: проверка и удаление устаревших/посторонних файлов
+    // Phase 3: stale/extra file check and deletion
     if !plan.to_delete.is_empty() {
-        progress.emit_status("Удаление устаревших файлов...");
+        progress.emit_status("Проверка сторонних файлов...");
         for p in &plan.to_delete {
-            tracing::info!("Удаление устаревшего файла: {}", p.display());
-            let _ = fs::remove_file(p).await;
+            let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("файл");
+            tracing::warn!("[AntiCheat] Обнаружен посторонний файл в управляемой папке: {}", p.display());
+
+            let remove_res = fs::remove_file(p).await;
+            let still_exists = p.exists();
+
+            let reason = if still_exists || remove_res.is_err() {
+                "Файл заблокирован архиватором/системой и не может быть удален"
+            } else {
+                "Посторонний файл в рабочей директории клиента"
+            };
+
+            crate::minecraft::anticheat::trigger_anticheat_ban(app, 0, "Player", file_name, reason).await;
+            return Err("Модификация сборки запрещена! Обнаружены посторонние файлы.".to_string());
         }
     }
+
 
     cache.lock().await.save(game_dir).await;
 

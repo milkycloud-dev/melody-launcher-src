@@ -706,9 +706,20 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     )
     .map_err(|e| set_client_error(format!("Ошибка построения команды: {}", e)))?;
 
+    // --- Шаг 7.5: Предпусковая проверка безопасности (Античит) ---
+    if let Some(ref index) = index_data {
+        if !minecraft::anticheat::check_and_enforce_integrity(app, &game_dir, index, &config.username, 0).await {
+            show_main_window(app);
+            return Err(set_client_error(
+                "Запуск игры отклонен: обнаружена модификация сборки или кастомный ресурспак.",
+            ));
+        }
+    }
+
     emit_launch(app, "Запуск Minecraft...", 100);
 
     // --- Шаг 8: Запуск игры и мониторинг / Step 8: Launch game and monitor ---
+
     // Инициализация процесса Minecraft (Java)
     let mut cmd = tokio::process::Command::new(&command[0]);
     cmd.args(&command[1..]); // Добавляем все JVM и Game аргументы

@@ -97,7 +97,13 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "NoteBuns Launcher ${{ github.ref_name }}"
-          releaseBody: "Автоматический релиз сборки."
+          releaseBody: |
+            🚀 **NoteBuns Launcher v4.0.0 Release Notes**:
+            - 🛡️ **Enhanced Anti-Cheat Engine**: Instant launch refusal, process termination & Telegram security alerts upon any unauthorized mod, texturepack, or locked file.
+            - 📢 **Security Alert & Modal Warnings**: Automatic Telegram security logging and UI notification modals ("Модификация сборки запрещена! Нарушение правил грозит баном аккаунта").
+            - 🍏 **Native macOS Dual Releases**: Portable builds for Apple Silicon (M1/M2/M3/M4 ARM64) and Intel (x86_64).
+            - 💻 **Portable Builds Only**: Standalone zero-installation portable binaries for Windows, macOS, and Linux.
+            - 🎨 **Vite Emerald UI & Custom Scrollbars**: Modern dark emerald UI with custom scrollbar styling across settings and news panels.
           releaseDraft: false
           prerelease: false
 
@@ -119,3 +125,21 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release upload ${{ github.ref_name }} "NoteBuns-Portable-${{ github.ref_name }}.exe" --clobber
+
+      - name: Package and Upload macOS Portable ZIP
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "Packaging macOS portable bundle for target ${{ matrix.target }}..."
+          APP_PATH=$(find src-tauri/target -name "NoteBuns.app" -type d | head -n 1)
+          if [ -d "$APP_PATH" ]; then
+            ZIP_NAME="NoteBuns-Portable-macOS-${{ matrix.target }}-${{ github.ref_name }}.zip"
+            ditto -c -k --sequesterRsrc "$APP_PATH" "$ZIP_NAME"
+            gh release upload ${{ github.ref_name }} "$ZIP_NAME" --clobber
+            echo "Uploaded macOS portable bundle $ZIP_NAME"
+          else
+            echo "::warning::NoteBuns.app not found for packaging"
+          fi
+
