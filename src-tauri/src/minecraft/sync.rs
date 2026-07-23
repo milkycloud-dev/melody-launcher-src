@@ -710,25 +710,34 @@ pub async fn sync_v3<R: tauri::Runtime>(
         result?;
     }
 
-    // Фаза 3: проверка и удаление устаревших/посторонних файлов
-    // Phase 3: stale/extra file check and deletion
+    // Фаза 3: бесшумное очищение устаревших файлов с блокировкой запуска при залоченном моде
+    // Phase 3: silent cleanup of stale files with launch block on locked mod files
     if !plan.to_delete.is_empty() {
-        progress.emit_status("Проверка сторонних файлов...");
+        progress.emit_status("Очистка устаревших файлов...");
         for p in &plan.to_delete {
-            let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("файл");
-            tracing::warn!("[AntiCheat] Обнаружен посторонний файл в управляемой папке: {}", p.display());
-
-            let remove_res = fs::remove_file(p).await;
-            let still_exists = p.exists();
-
-            let reason = if still_exists || remove_res.is_err() {
-                "Файл заблокирован архиватором/системой и не может быть удален"
+            let is_mod = p.to_string_lossy().replace('\\', "/").contains("/mods/");
+            let remove_res = if p.is_dir() {
+                fs::remove_dir_all(p).await
             } else {
-                "Посторонний файл в рабочей директории клиента"
+                fs::remove_file(p).await
             };
 
-            crate::minecraft::anticheat::trigger_anticheat_ban(app, 0, "Player", file_name, reason).await;
-            return Err("Модификация сборки запрещена! Обнаружены посторонние файлы.".to_string());
+            if p.exists() || remove_res.is_err() {
+                if is_mod {
+                    let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("мод");
+                    crate::minecraft::anticheat::trigger_anticheat_ban(
+                        app,
+                        0,
+                        "Player",
+                        file_name,
+                        "Не удалось удалить заблокированный файл мода. Закройте сторонние программы.",
+                    ).await;
+                    return Err(format!(
+                        "Запуск заблокирован: не удалось удалить заблокированный файл мода ({}). Закройте посторонние программы и повторите запуск.",
+                        file_name
+                    ));
+                }
+            }
         }
     }
 
