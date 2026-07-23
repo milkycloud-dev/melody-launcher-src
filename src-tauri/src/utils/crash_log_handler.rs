@@ -12,6 +12,13 @@ use sysinfo::{Disks, System};
 static _Q91: AtomicBool = AtomicBool::new(false);
 static _K72: AtomicU8 = AtomicU8::new(0);
 static _Z44: AtomicBool = AtomicBool::new(false);
+pub static ALLOCATED_RAM_MB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(5120);
+
+pub fn update_allocated_ram(mb: u32) {
+    if mb >= 3584 {
+        ALLOCATED_RAM_MB.store(mb, Ordering::SeqCst);
+    }
+}
 
 const _X99: &[u8] = &[0xA5, 0x5C, 0x3F, 0x9E, 0x1B];
 
@@ -447,7 +454,7 @@ pub fn init_crash_reporter(_u1: String, _m1: u32, _f1: bool) {
             _s_t,
             _s_l,
             _d_s,
-            _m1
+            ALLOCATED_RAM_MB.load(Ordering::SeqCst)
         );
         let _ = _dispatch_payload(&_text).await;
     });

@@ -423,11 +423,11 @@ const Sidebar = () => {
         <div className="flex items-center justify-center gap-1.5 mt-2 select-none">
           <span
             onClick={() => setShowMilky((prev) => !prev)}
-            className="text-[10px] text-gray-600 font-medium tracking-widest cursor-default select-none"
+            className="text-[10px] text-gray-300 font-medium hover:text-white transition-colors tracking-widest cursor-pointer select-none"
           >
             {showMilky
-              ? "MilkyCloud © 2026 All Rights Reserved (Сборка 22.07.2026)"
-              : "v3.0.1"}
+              ? "MilkyCloud © 2026 All Rights Reserved (Сборка 23.07.2026)"
+              : "v4.0.1"}
           </span>
         </div>
       </div>
