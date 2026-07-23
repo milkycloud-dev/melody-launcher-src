@@ -1,13 +1,14 @@
 @echo off
 chcp 65001 >nul
 :: =============================================================================
-:: Запуск NoteBuns Launcher v3.0.1 (релизная portable-сборка)
-:: Launch NoteBuns Launcher v3.0.1 (release portable build)
+:: Запуск NoteBuns Launcher v4.0.0 (релизная portable-сборка)
+:: Launch NoteBuns Launcher v4.0.0 (release portable build)
 :: =============================================================================
 
-set "LAUNCHER=releases\NoteBuns-Portable-V3.0.1.exe"
+set "LAUNCHER=releases\NoteBuns-Portable-V4.0.0.exe"
 
-echo [INFO] NoteBuns Launcher v3.0.1 · milkycloud
+echo [INFO] NoteBuns Launcher v4.0.0 · milkycloud
+
 echo [INFO] Путь / Path: %~dp0%LAUNCHER%
 echo.
 

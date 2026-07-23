@@ -14,7 +14,8 @@
 // Server settings (links, bg, logo) are NOT affected.
 // =============================================================================
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -58,9 +59,10 @@ const PRESETS = [
 // Fixed RAM values (MB): hard floor 4096 — nothing lower, neither auto nor
 // manual; optimal 6144-8192; auto-default 5120 (< 16 GB system RAM) or
 // 6144 (>= 16 GB)
-const RAM_MIN = 2048;
-const RAM_MAX = 32768;
+const RAM_MIN = 3584;
+const RAM_MAX = 8192;
 const RAM_DEFAULT = 5120;
+
 
 // Лимиты памяти от Rust (учитывают реальный объём RAM системы)
 // Memory limits from Rust (aware of the actual system RAM)
@@ -127,6 +129,18 @@ export default function SettingsModal({ open, onClose }: Props) {
   const [relocating, setRelocating] = useState<RelocateEvent | null>(null);
   const [showResetModal, setShowResetModal] = useState(false);
   const [maintenanceMode, setMaintenanceMode] = useState<"verify" | "reset" | null>(null);
+  const [unlocked35GB, setUnlocked35GB] = useState(false);
+  const clickCount4GB = useRef(0);
+
+  function handle4GBClick() {
+    setField("memory_mb", 4096);
+    clickCount4GB.current += 1;
+    if (clickCount4GB.current >= 8) {
+      setUnlocked35GB(true);
+    }
+  }
+
+
 
   useEffect(() => {
     if (open) {
@@ -253,11 +267,11 @@ export default function SettingsModal({ open, onClose }: Props) {
 
   if (!open) return null;
 
-  const recommendedMb = memInfo?.default_mb ?? RAM_DEFAULT;
   const isCriticalRAM = cfg.memory_mb < 5120;
 
-  const minRamMb = 3584;
-  const maxRamMb = memInfo?.system_total_mb ? Math.min(32768, memInfo.system_total_mb) : 16384;
+
+  const minRamMb = unlocked35GB ? 3584 : 4096;
+  const maxRamMb = 8192;
   const ramPercent = Math.min(100, Math.max(0, ((cfg.memory_mb - minRamMb) / (maxRamMb - minRamMb)) * 100));
 
   return (
@@ -279,7 +293,8 @@ export default function SettingsModal({ open, onClose }: Props) {
             </button>
           </div>
 
-          <div className="px-6 py-5 flex flex-col gap-6 max-h-[75vh] overflow-y-auto pr-4 scrollbar-thin scrollbar-thumb-white/10">
+          <div className="px-6 py-5 flex flex-col gap-6 max-h-[75vh] overflow-y-auto pr-4 custom-scrollbar">
+
             {/* Секция: Папка игры / Section: Game directory */}
             <section>
               <div className="flex items-center gap-2 mb-3 text-gray-400 text-xs uppercase tracking-widest">
@@ -302,8 +317,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                 </button>
               </div>
 
-              {/* Прогресс фонового переноса: копия -> проверка -> удаление */}
-              {/* Background move progress: copy -> verify -> delete */}
+              {/* Прогресс фонового переноса */}
               {relocating && (
                 <div className="mt-3 space-y-1.5">
                   <div className="flex justify-between items-center">
@@ -334,45 +348,18 @@ export default function SettingsModal({ open, onClose }: Props) {
                 <span>Оперативная память</span>
               </div>
 
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
                   <span className={`text-sm font-bold transition-colors ${isCriticalRAM ? "text-red-400 animate-pulse" : "text-white"}`}>
                     {cfg.memory_mb >= 1024
-                      ? `${(cfg.memory_mb / 1024).toFixed(2)} GB`
+                      ? `${(cfg.memory_mb / 1024).toFixed(cfg.memory_mb % 1024 === 0 ? 0 : 1)} GB`
                       : `${cfg.memory_mb} MB`}
                   </span>
-                  <input
-                    type="number"
-                    min={2048}
-                    max={memInfo?.system_total_mb || 32768}
-                    step={128}
-                    value={cfg.memory_mb}
-                    onChange={(e) => {
-                      const val = Math.max(1024, Number(e.target.value));
-                      setField("memory_mb", val);
-                    }}
-                    className="w-24 bg-black/60 border border-white/10 rounded-lg px-2 py-0.5 text-xs text-emerald-400 font-mono text-center outline-none focus:border-emerald-500"
-                  />
-                  <span className="text-[10px] text-gray-400 font-mono">MB</span>
                 </div>
                 <span className="text-gray-500 text-xs">
                   {memInfo && memInfo.system_total_mb > 0
-                    ? `В системе ${(memInfo.system_total_mb / 1024).toFixed(0)} GB · рекомендуется ${(recommendedMb / 1024).toFixed(0)} GB`
-                    : `Рекомендуется ${(recommendedMb / 1024).toFixed(0)} GB`}
-                </span>
-              </div>
-
-              {/* Отображение выбранного профиля GC для Java 21 */}
-              <div className="mb-3 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 flex items-center justify-between">
-                <span className="text-[11px] text-gray-400">Профиль Java 21 GC:</span>
-                <span className="text-[11px] font-bold text-emerald-400 font-mono">
-                  {cfg.memory_mb < 4096
-                    ? "3 GB (Shenandoah GC)"
-                    : cfg.memory_mb < 5120
-                    ? "4 GB (Агрессивный G1GC)"
-                    : cfg.memory_mb < 6144
-                    ? "5 GB (Модернизированный G1GC Aikar)"
-                    : "6+ GB (Generational ZGC)"}
+                    ? `В системе ${(memInfo.system_total_mb / 1024).toFixed(0)} GB · рекомендуется 5 GB`
+                    : `Рекомендуется 5 GB`}
                 </span>
               </div>
 
@@ -380,7 +367,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                 type="range"
                 min={minRamMb}
                 max={maxRamMb}
-                step={128}
+                step={512}
                 value={cfg.memory_mb}
                 onChange={(e) => setField("memory_mb", Number(e.target.value))}
                 className={`w-full h-1.5 appearance-none rounded-full outline-none cursor-pointer
@@ -403,30 +390,34 @@ export default function SettingsModal({ open, onClose }: Props) {
               />
 
               <div className="flex justify-between mt-2">
-                {[3584, 4096, 5120, 6144, 8192, 12288, 16384]
-                  .filter((v) => !memInfo || memInfo.system_total_mb === 0 || v <= memInfo.system_total_mb)
-                  .map((v) => (
-                    <span
-                      key={v}
-                      onClick={() => setField("memory_mb", v)}
-                      className={`text-[10px] cursor-pointer transition-colors ${
-                        cfg.memory_mb === v
-                          ? v < 5120
-                            ? "text-red-400 font-bold"
-                            : "text-[#4ade80] font-bold"
-                          : v < 5120
-                            ? "text-red-400/60 hover:text-red-400"
-                            : "text-gray-600 hover:text-gray-400"
-                      }`}
-                    >
-                      {v >= 1024 ? `${v % 1024 === 0 ? v / 1024 : (v / 1024).toFixed(1)}G` : `${v}`}
-                    </span>
-                  ))}
+                {(unlocked35GB ? [3584, 4096, 5120, 6144, 7168, 8192] : [4096, 5120, 6144, 7168, 8192]).map((v) => (
+                  <span
+                    key={v}
+                    onClick={() => {
+                      if (v === 4096) {
+                        handle4GBClick();
+                      } else {
+                        setField("memory_mb", v);
+                      }
+                    }}
+                    className={`text-[10px] cursor-pointer transition-colors ${
+                      cfg.memory_mb === v
+                        ? v < 5120
+                          ? "text-red-400 font-bold"
+                          : "text-[#4ade80] font-bold"
+                        : v < 5120
+                          ? "text-red-400/60 hover:text-red-400"
+                          : "text-gray-600 hover:text-gray-400"
+                    }`}
+                  >
+                    {v >= 1024 ? `${v % 1024 === 0 ? v / 1024 : (v / 1024).toFixed(1)}G` : `${v}`}
+                  </span>
+                ))}
               </div>
 
-              {/* Эпическое предупреждение при выделении памяти менее 5 GB (< 5120 МБ) */}
+              {/* Предупреждение при выделении памяти менее 5 GB (< 5120 МБ) */}
               {isCriticalRAM && (
-                <div className="mt-3.5 rounded-xl border border-red-500/60 bg-red-950/40 p-4 border-l-4 border-l-red-500 shadow-[0_0_20px_rgba(239,68,68,0.2)] animate-pulse">
+                <div className="mt-3.5 rounded-xl border border-red-500/60 bg-red-950/40 p-4 shadow-[0_0_20px_rgba(239,68,68,0.2)] animate-pulse">
                   <div className="flex items-center gap-2 mb-1.5 text-red-400 font-bold text-xs uppercase tracking-wide">
                     <span className="text-base">⚠️</span> КРИТИЧЕСКИЙ РЕЖИМ ПАМЯТИ ({cfg.memory_mb >= 1024 ? `${(cfg.memory_mb / 1024).toFixed(cfg.memory_mb % 1024 === 0 ? 0 : 1)} ГБ` : `${cfg.memory_mb} МБ`}) — МЕНЕЕ 5 ГБ
                   </div>
@@ -434,11 +425,12 @@ export default function SettingsModal({ open, onClose }: Props) {
                     Сообщения о проблемах и багах <span className="underline font-bold text-white bg-red-600/60 px-1 rounded">НЕ ПРИНИМАЮТСЯ</span> при выделении менее 5 ГБ ОЗУ!
                   </p>
                   <p className="text-[11px] text-red-300/80 mt-1.5">
-                    Высокая вероятность вылетов, критических зависаний и ошибок памяти Java. Для стабильной работы сборки с 97+ модами настойчиво рекомендуется выделять от 5–6 ГБ.
+                    Высокая вероятность вылетов, критических зависаний и ошибок памяти Java. Для стабильной работы сборки настойчиво рекомендуется выделять от 5–6 ГБ.
                   </p>
                 </div>
               )}
             </section>
+
 
             {/* Секция: Разрешение / Section: Resolution */}
             <section>

@@ -19,3 +19,35 @@ html, body, #root {
     100% { transform: translateX(200%) skewX(-12deg); }
   }
 }
+
+/* Кастомный красивый скроллбар в стиле Emerald Dark Theme */
+.custom-scrollbar::-webkit-scrollbar,
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track,
+::-webkit-scrollbar-track {
+  background: rgba(18, 18, 22, 0.6);
+  border-radius: 9999px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb,
+::-webkit-scrollbar-thumb {
+  background: rgba(16, 185, 129, 0.5) !important;
+  border-radius: 9999px;
+  border: 1px solid rgba(52, 211, 153, 0.3);
+  transition: background 0.2s ease-in-out;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(16, 185, 129, 0.9) !important;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.6);
+}
+
+.custom-scrollbar::-webkit-scrollbar-corner,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}

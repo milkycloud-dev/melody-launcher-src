@@ -79,5 +79,8 @@ temp_*
 *.pem
 rsa_*
 tests/diagnostics.log
+test_telemetry.py
 *.pyc
+*.zip
+
 
