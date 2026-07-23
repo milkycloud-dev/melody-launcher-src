@@ -105,6 +105,12 @@ jobs:
             - 🍏 **Native macOS Dual Releases**: Portable builds for Apple Silicon (M1/M2/M3/M4 ARM64) and Intel (x86_64).
             - 💻 **Portable Builds Only**: Standalone zero-installation portable binaries for Windows, macOS, and Linux.
             - 🎨 **Vite Emerald UI & Custom Scrollbars**: Modern dark emerald UI with custom scrollbar styling across settings and news panels.
+
+            ---
+
+            ### 🍏 Инструкция по запуску на macOS (Portable ZIP):
+            1. **Распакуйте ZIP**: Двойной клик по архиву в Finder извлечёт `NoteBuns.app`.
+            2. **Запуск**: Нажмите на `NoteBuns.app` **правой кнопкой мыши (Control + клик)** → выберите **«Открыть» (Open)** → подтвердите **«Открыть»**.
           releaseDraft: false
           prerelease: false
 
