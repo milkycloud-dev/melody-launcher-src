@@ -108,13 +108,12 @@ function NavItem({ icon, label, onClick, active, disabled }: NavItemProps) {
     <button
       onClick={disabled ? undefined : onClick}
       disabled={disabled}
-      className={`flex items-center gap-3 w-full px-3 py-2.5 rounded-xl transition-all text-sm select-none ${
-        disabled
+      className={`flex items-center gap-3 w-full px-3 py-2.5 rounded-xl transition-all text-sm select-none ${disabled
           ? "opacity-40 cursor-not-allowed pointer-events-none text-gray-500"
           : active
-          ? "bg-white/10 text-white cursor-pointer"
-          : "text-gray-400 hover:text-white hover:bg-white/5 cursor-pointer"
-      }`}
+            ? "bg-white/10 text-white cursor-pointer"
+            : "text-gray-400 hover:text-white hover:bg-white/5 cursor-pointer"
+        }`}
     >
       <span className="text-lg">{icon}</span>
       <span>{label}</span>
@@ -160,7 +159,7 @@ const Sidebar = () => {
         setUserConfig(c);
         setNickError(validateUsername(c.username));
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   useEffect(() => {
@@ -221,7 +220,7 @@ const Sidebar = () => {
       setNickError(err);
       // Сохраняем только если ник валидный / Save only if nick is valid
       if (!err && value.trim()) {
-        invoke("save_config", { config: updated }).catch(() => {});
+        invoke("save_config", { config: updated }).catch(() => { });
       }
     },
     [userConfig],
@@ -341,23 +340,21 @@ const Sidebar = () => {
               disabled={isLoading || isLaunched}
               autoComplete="off"
               spellCheck={false}
-              className={`w-full pl-11 pr-3 py-2 rounded-xl bg-black/30 text-white text-sm outline-none border transition-colors placeholder:text-gray-600 disabled:opacity-50 disabled:cursor-not-allowed ${
-                nickError
+              className={`w-full pl-11 pr-3 py-2 rounded-xl bg-black/30 text-white text-sm outline-none border transition-colors placeholder:text-gray-600 disabled:opacity-50 disabled:cursor-not-allowed ${nickError
                   ? "border-red-500/50 focus:border-red-500/80"
                   : nickValid
                     ? "border-green-500/30 focus:border-green-500/60"
                     : "border-white/10 focus:border-white/25"
-              }`}
+                }`}
             />
           </div>
           <p
-            className={`text-xs px-1 transition-colors ${
-              nickError
+            className={`text-xs px-1 transition-colors ${nickError
                 ? "text-red-400"
                 : nickValid
                   ? "text-green-400"
                   : "text-gray-600"
-            }`}
+              }`}
           >
             {nickError ||
               (nickValid ? "✓ Готово к игре" : "3–16 символов, a-z, 0-9, _")}
@@ -368,15 +365,14 @@ const Sidebar = () => {
         <button
           onClick={handlePlay}
           disabled={!canPlay}
-          className={`w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-sm font-semibold transition-all duration-[2800ms] ease-[cubic-bezier(0.22,1,0.36,1)] mt-1 select-none ${
-            isLaunched
+          className={`w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-sm font-semibold transition-all duration-[2800ms] ease-[cubic-bezier(0.22,1,0.36,1)] mt-1 select-none ${isLaunched
               ? "bg-green-500/20 text-green-400 border border-green-500/30 cursor-default"
               : isLoading
                 ? "bg-white/5 text-gray-500 cursor-not-allowed border border-white/5"
                 : canPlay
                   ? "bg-green-500/20 hover:bg-green-500/30 active:scale-[0.98] text-green-400 border border-green-500/30 cursor-pointer"
                   : "bg-blue-500/20 text-blue-400 border border-blue-500/30 opacity-70 cursor-not-allowed"
-          }`}
+            }`}
         >
           <IoPlayOutline className="text-base shrink-0" />
           <span>
@@ -451,7 +447,7 @@ const Sidebar = () => {
         <Portal>
           <div className="fixed inset-0 z-[2000] w-screen h-screen flex flex-col items-center justify-center bg-black/90 backdrop-blur-2xl p-8 animate-fade-in select-none">
             <div className="w-[36rem] max-w-full rounded-3xl bg-[#141417] border border-red-500/50 p-8 shadow-[0_0_50px_rgba(239,68,68,0.35)] text-center flex flex-col items-center">
-              
+
               {/* Красная пульсирующая иконка ошибки */}
               <div className="w-16 h-16 rounded-2xl bg-red-500/10 border border-red-500/30 flex items-center justify-center text-red-500 text-3xl mb-4 shadow-[0_0_20px_rgba(239,68,68,0.4)]">
                 🚨
@@ -460,7 +456,7 @@ const Sidebar = () => {
               <h2 className="text-white font-extrabold text-2xl tracking-tight mb-2">
                 Игра завершилась с ошибкой
               </h2>
-              
+
               <p className="text-gray-300 text-sm leading-relaxed mb-6 max-w-lg">
                 Похоже, Minecraft или Java аварийно закрылись. Скопируйте диагностику (логи и crash-report) и отправьте её в поддержку для устранения проблемы.
               </p>
@@ -497,11 +493,10 @@ const Sidebar = () => {
                         setErrorModal(toFriendlyError(e));
                       }
                     }}
-                    className={`flex-1 py-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2 ${
-                      diagCopied
+                    className={`flex-1 py-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2 ${diagCopied
                         ? "bg-green-600/30 text-green-300 border border-green-500/40"
                         : "bg-red-900/40 hover:bg-red-900/60 text-red-200 border border-red-500/40"
-                    }`}
+                      }`}
                   >
                     <FaCopy />
                     <span>{diagCopied ? "Лог скопирован ✓" : "Скопировать диагностику"}</span>
