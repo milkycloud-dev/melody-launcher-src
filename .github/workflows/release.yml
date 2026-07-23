@@ -100,8 +100,8 @@ jobs:
           releaseBody: |
             🚀 **NoteBuns Launcher v4.0.1 Release Notes**:
 
-            - 🛡️ **Enhanced Anti-Cheat Engine**: Instant launch refusal, process termination & Telegram security alerts upon any unauthorized mod, texturepack, or locked file.
-            - 📢 **Security Alert & Modal Warnings**: Automatic Telegram security logging and UI notification modals ("Модификация сборки запрещена! Нарушение правил грозит баном аккаунта").
+            - 🛡️ **Enhanced Anti-Cheat Engine**: Instant launch refusal, process termination & security alerts upon any unauthorized mod, texturepack, or locked file.
+            - 📢 **Security Alert & Modal Warnings**: Automatic security logging and UI notification modals ("Модификация сборки запрещена! Нарушение правил грозит баном аккаунта").
             - 🍏 **Native macOS Dual Releases**: Portable builds for Apple Silicon (M1/M2/M3/M4 ARM64) and Intel (x86_64).
             - 💻 **Portable Builds Only**: Standalone zero-installation portable binaries for Windows, macOS, and Linux.
             - 🎨 **Vite Emerald UI & Custom Scrollbars**: Modern dark emerald UI with custom scrollbar styling across settings and news panels.
