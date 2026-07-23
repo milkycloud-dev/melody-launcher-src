@@ -3,17 +3,23 @@
 // Anti-Cheat Engine (Resourcepacks, Mods, Process Scanner, Enforcement)
 // =============================================================================
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::RwLock;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
 use sysinfo::System;
+use tauri::{AppHandle, Emitter};
 
 use crate::minecraft::sync::IndexV3;
 use crate::utils::crash_log_handler::report_security_event;
 
 pub static KILLED_BY_ANTICHEAT: AtomicBool = AtomicBool::new(false);
 static GUARD_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Глобальный индекс разрешенных файлов в ОЗУ клиента (In-Memory RAM Index)
+/// Global allowed file index in Client RAM (Zero-Network Runtime Lookup)
+pub static ALLOWED_RAM_INDEX: RwLock<Option<HashSet<String>>> = RwLock::new(None);
 
 /// Известные имена процессов чит-клиентов и инжекторов
 const PROHIBITED_PROCESSES: &[&str] = &[
@@ -29,8 +35,78 @@ const PROHIBITED_PROCESSES: &[&str] = &[
     "injex",
 ];
 
-/// Фоновый мониторинг папки resourcepacks/ каждые 5 секунд
-pub fn start_resourcepack_guard<R: tauri::Runtime>(app: AppHandle<R>, game_dir: PathBuf) {
+/// Нормализация пути для единообразного сравнения в In-Memory RAM Index
+pub fn normalize_ram_path(path_str: &str) -> String {
+    path_str.replace('\\', "/").trim_start_matches('/').to_lowercase()
+}
+
+/// Загрузка/обновление манифеста разрешенных файлов в RAM клиента при старте лаунчера
+pub fn update_allowed_ram_index(index: &IndexV3) {
+    let mut allowed = HashSet::new();
+
+    // 1. Добавляем все явные файлы из серверного индекса (mods/, options.txt и т.д.)
+    for rel_path in index.files.keys() {
+        allowed.insert(normalize_ram_path(rel_path));
+        if let Some(file_name) = Path::new(rel_path).file_name().and_then(|n| n.to_str()) {
+            allowed.insert(file_name.to_lowercase());
+        }
+    }
+
+    // 2. Добавляем управляемые файлы
+    for rel_path in &index.managed_files {
+        allowed.insert(normalize_ram_path(rel_path));
+        if let Some(file_name) = Path::new(rel_path).file_name().and_then(|n| n.to_str()) {
+            allowed.insert(file_name.to_lowercase());
+        }
+    }
+
+    if let Ok(mut lock) = ALLOWED_RAM_INDEX.write() {
+        *lock = Some(allowed);
+    }
+    tracing::info!("[AntiCheat] In-Memory RAM Index обновлен в ОЗУ клиента");
+}
+
+/// Добавление разрешенного локального файла в RAM индекс (например, ресурспак/шейдер при старте)
+pub fn register_allowed_ram_file(rel_path: &str) {
+    if let Ok(mut lock) = ALLOWED_RAM_INDEX.write() {
+        if let Some(ref mut set) = *lock {
+            set.insert(normalize_ram_path(rel_path));
+            if let Some(file_name) = Path::new(rel_path).file_name().and_then(|n| n.to_str()) {
+                set.insert(file_name.to_lowercase());
+            }
+        }
+    }
+}
+
+/// Быстрая сверка файла с RAM индексом (Zero-Network, O(1) время)
+pub fn is_allowed_in_ram(rel_path: &str, file_name: &str) -> bool {
+    let norm_rel = normalize_ram_path(rel_path);
+    let norm_name = file_name.to_lowercase();
+
+    if let Ok(lock) = ALLOWED_RAM_INDEX.read() {
+        if let Some(ref set) = *lock {
+            return set.contains(&norm_rel) || set.contains(&norm_name);
+        }
+    }
+    // Если RAM индекс еще не инициализирован, разрешаем временный запуск
+    true
+}
+
+/// Исключение защищенных конфигурационных папок (config/, options.txt) из проверок
+fn is_excluded_from_runtime_check(rel_path: &str) -> bool {
+    let norm = normalize_ram_path(rel_path);
+    norm.starts_with("config/")
+        || norm.starts_with("options")
+        || norm.starts_with("logs/")
+        || norm.starts_with("saves/")
+        || norm.starts_with("screenshots/")
+        || norm.starts_with("crash-reports/")
+        || norm.ends_with(".tmp")
+        || norm.starts_with(".")
+}
+
+/// Автономный 5-секундный мониторинг в RAM (Zero-Network, Без PING сервера)
+pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(app: AppHandle<R>, game_dir: PathBuf) {
     if GUARD_RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -39,53 +115,67 @@ pub fn start_resourcepack_guard<R: tauri::Runtime>(app: AppHandle<R>, game_dir: 
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
             let active_pid = crate::ACTIVE_MINECRAFT_PID.load(Ordering::SeqCst);
-            let username = "Player";
-            enforce_resourcepack_rules(&app, &game_dir, username, active_pid).await;
-        }
-    });
-}
-
-/// Проверка и очистка кастомных ресурспаков с немедленным баном/киллом
-pub async fn enforce_resourcepack_rules<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    game_dir: &Path,
-    username: &str,
-    minecraft_pid: u32,
-) -> bool {
-    let rp_dir = game_dir.join("resourcepacks");
-    if !rp_dir.is_dir() {
-        return true;
-    }
-
-    if let Ok(entries) = std::fs::read_dir(&rp_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-            if name.starts_with('.') || name == "README.txt" {
+            if active_pid == 0 {
                 continue;
             }
+
+            let username = "Player";
             
-            // Кастомный ресурспак / текстурпак обнаружен
-            tracing::warn!("[AntiCheat] Обнаружен кастомный ресурспак: {:?}", path);
-            let remove_res = if path.is_dir() {
-                std::fs::remove_dir_all(&path)
-            } else {
-                std::fs::remove_file(&path)
-            };
+            // 1. Быстрое сканирование процессов на наличие инжекторов
+            if let Some(bad_proc) = scan_cheat_processes() {
+                tracing::error!("[AntiCheat] Обнаружен чит-процесс во время игры: {}", bad_proc);
+                trigger_anticheat_ban(&app, active_pid, username, &bad_proc, "Запущен запрещенный процесс/инжектор во время игры").await;
+                continue;
+            }
 
-            let is_still_present = path.exists();
-            let reason = if is_still_present || remove_res.is_err() {
-                "Кастомный ресурспак заблокирован архиватором/системой и не может быть удален"
-            } else {
-                "Модификация сборки запрещена (кастомный ресурспак/текстурпак)"
-            };
+            // 2. Автономная сверка папок mods/, resourcepacks/, texturepacks/, shaderpacks/ с RAM индексом
+            let check_dirs = ["mods", "resourcepacks", "texturepacks", "shaderpacks"];
+            for dir_name in &check_dirs {
+                let folder = game_dir.join(dir_name);
+                if !folder.is_dir() {
+                    continue;
+                }
 
-            trigger_anticheat_ban(app, minecraft_pid, username, name, reason).await;
-            return false;
+                if let Ok(entries) = std::fs::read_dir(&folder) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+                        if file_name.starts_with('.') || file_name == "README.txt" {
+                            continue;
+                        }
+
+                        let rel_path = match path.strip_prefix(&game_dir) {
+                            Ok(r) => r.to_string_lossy().to_string(),
+                            Err(_) => format!("{}/{}", dir_name, file_name),
+                        };
+
+                        if is_excluded_from_runtime_check(&rel_path) {
+                            continue;
+                        }
+
+                        // Сверка с RAM индексом без обращения к сети
+                        if !is_allowed_in_ram(&rel_path, file_name) {
+                            tracing::error!("[AntiCheat] Вредоносный файл в {}: {}", dir_name, file_name);
+                            let remove_res = if path.is_dir() {
+                                std::fs::remove_dir_all(&path)
+                            } else {
+                                std::fs::remove_file(&path)
+                            };
+
+                            let reason = if path.exists() || remove_res.is_err() {
+                                "Сторонний файл заблокирован системой и не может быть удален"
+                            } else {
+                                "Обнаружен сторонний модификатор/ресурспак во время игры"
+                            };
+
+                            trigger_anticheat_ban(&app, active_pid, username, file_name, reason).await;
+                            break;
+                        }
+                    }
+                }
+            }
         }
-    }
-
-    true
+    });
 }
 
 /// Сканирование активных процессов ПК на наличие чит-клиентов
@@ -104,7 +194,7 @@ pub fn scan_cheat_processes() -> Option<String> {
     None
 }
 
-/// Полная проверка модов и ресурспаков с немедленным киллом и отказом запуска
+/// Стартовая проверка целостности сборки и инициализация RAM индекса
 pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
     app: &AppHandle<R>,
     game_dir: &Path,
@@ -112,47 +202,41 @@ pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
     username: &str,
     minecraft_pid: u32,
 ) -> bool {
-    // 1. Проверка ресурспаков
-    if !enforce_resourcepack_rules(app, game_dir, username, minecraft_pid).await {
-        return false;
-    }
+    // 1. Инициализация In-Memory RAM индекса разрешенных файлов
+    update_allowed_ram_index(index);
 
-    // 2. Проверка процессов
+    // 2. Сканирование процессов
     if let Some(bad_proc) = scan_cheat_processes() {
         tracing::error!("[AntiCheat] Обнаружен запрещенный процесс: {}", bad_proc);
         trigger_anticheat_ban(app, minecraft_pid, username, &bad_proc, "Запущен запрещенный процесс/инжектор").await;
         return false;
     }
 
-    // 3. Проверка модов в mods/
-    let mods_dir = game_dir.join("mods");
-    if mods_dir.is_dir() {
-        if let Ok(entries) = std::fs::read_dir(&mods_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-                    if file_name.starts_with('.') {
+    // 3. Сканирование ресурспаков и шейдеров при старте (регистрируем легальные, удаляем нелегальные)
+    let rp_dirs = ["resourcepacks", "texturepacks", "shaderpacks"];
+    for rp_name in &rp_dirs {
+        let rp_dir = game_dir.join(rp_name);
+        if rp_dir.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(&rp_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+                    if name.starts_with('.') || name == "README.txt" {
                         continue;
                     }
-
-                    // Проверяем, есть ли этот файл в managed_files или index.files
-                    let is_managed = index.files.keys().any(|k| k.ends_with(file_name))
-                        || index.managed_files.iter().any(|k| k.ends_with(file_name));
-
-                    if !is_managed {
-                        tracing::error!("[AntiCheat] Сторонняя модификация в mods/: {}", file_name);
-                        let remove_res = std::fs::remove_file(&path);
-                        let is_still_present = path.exists();
-
-                        let reason = if is_still_present || remove_res.is_err() {
-                            "Файл мода заблокирован архиватором/системой и не может быть удален"
+                    let rel_path = format!("{}/{}", rp_name, name);
+                    if !is_allowed_in_ram(&rel_path, name) {
+                        let _ = if path.is_dir() {
+                            std::fs::remove_dir_all(&path)
                         } else {
-                            "Сторонняя модификация в папке mods/"
+                            std::fs::remove_file(&path)
                         };
-
-                        trigger_anticheat_ban(app, minecraft_pid, username, file_name, reason).await;
-                        return false;
+                        if path.exists() {
+                            trigger_anticheat_ban(app, minecraft_pid, username, name, "Неавторизованный ресурспак/шейдер не может быть удален").await;
+                            return false;
+                        }
+                    } else {
+                        register_allowed_ram_file(&rel_path);
                     }
                 }
             }
@@ -162,7 +246,7 @@ pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
     true
 }
 
-/// Завершение майнкрафта, отправка Red Alert в Telegram и блокировка UI
+/// Завершение майнкрафта, отправка отчета безопасности и модальное окно бана
 pub async fn trigger_anticheat_ban<R: tauri::Runtime>(
     app: &AppHandle<R>,
     minecraft_pid: u32,
@@ -173,15 +257,15 @@ pub async fn trigger_anticheat_ban<R: tauri::Runtime>(
     // 1. Флаг подавления обычного диалога краша
     KILLED_BY_ANTICHEAT.store(true, Ordering::SeqCst);
 
-    // 2. Жесткое принудительное уничтожение процесса Minecraft
+    // 2. Принудительное уничтожение процесса Minecraft
     if minecraft_pid > 0 {
         crate::kill_process_by_pid(minecraft_pid);
     }
 
-    // 3. Отправка URGENT RED ALERT в Telegram
+    // 3. Отправка отчета безопасности
     report_security_event(username, file_or_proc, reason).await;
 
-    // 4. Отправка события в React UI для показа модального окна бан-предупреждения
+    // 4. Отправка события в React UI
     let _ = app.emit(
         "anticheat-violation",
         serde_json::json!({

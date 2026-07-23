@@ -44,16 +44,16 @@ export default function AntiCheatBanModal() {
 
   return (
     <Portal>
-      <div className="fixed z-[9999] inset-0 w-screen h-screen flex items-center justify-center bg-black/95 backdrop-blur-xl p-6">
-        <div className="relative w-full max-w-xl rounded-3xl bg-gradient-to-b from-red-950 via-[#180505] to-black border-2 border-red-600 shadow-[0_0_100px_rgba(220,38,38,0.7)] overflow-hidden text-center p-8 border-l-8 border-l-red-500">
-          <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-red-600/20 border-2 border-red-500 shadow-[0_0_40px_rgba(239,68,68,0.9)] animate-pulse">
-            <ShieldAlert size={48} className="text-red-500 animate-bounce" />
+      <div className="fixed z-[9999] inset-0 w-screen h-screen flex items-center justify-center bg-black/95 backdrop-blur-xl p-4">
+        <div className="relative w-full max-w-md rounded-2xl bg-gradient-to-b from-red-950 via-[#180505] to-black border-2 border-red-600 shadow-[0_0_60px_rgba(220,38,38,0.7)] overflow-y-auto max-h-[90vh] text-center p-5 border-l-6 border-l-red-500">
+          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-red-600/20 border-2 border-red-500 shadow-[0_0_30px_rgba(239,68,68,0.9)] animate-pulse">
+            <ShieldAlert size={32} className="text-red-500 animate-bounce" />
           </div>
 
-          <h2 className="text-2xl font-black uppercase tracking-widest text-red-500 mb-1 drop-shadow-[0_0_10px_rgba(239,68,68,0.8)]">
+          <h2 className="text-lg font-black uppercase tracking-widest text-red-500 mb-1 drop-shadow-[0_0_10px_rgba(239,68,68,0.8)]">
             🚨 ВНИМАНИЕ: НАРУШЕНИЕ БЕЗОПАСНОСТИ!
           </h2>
-          <p className="text-xs font-bold uppercase text-red-400/90 tracking-wide mb-6">
+          <p className="text-[10px] font-bold uppercase text-red-400/90 tracking-wide mb-4">
             ОБНАРУЖЕН ЗАПРЕЩЕННЫЙ СОФТ ИЛИ КАСТОМНЫЙ РЕСУРСПАК
           </p>
 
