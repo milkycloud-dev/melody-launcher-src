@@ -91,6 +91,8 @@ pub struct JavaV3 {
     pub windows: Option<JavaFileV3>,
     #[serde(default)]
     pub linux: Option<JavaFileV3>,
+    #[serde(default)]
+    pub macos: Option<JavaFileV3>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
