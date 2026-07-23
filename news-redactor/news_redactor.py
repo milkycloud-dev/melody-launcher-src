@@ -268,11 +268,11 @@ class NewsRedactorApp(ctk.CTk):
 
         # SFTP Connection Row
         self.host_entry = ctk.CTkEntry(header, placeholder_text="Сервер", width=135, fg_color=VITE_BG_DARK, text_color=VITE_TEXT_PRIMARY, border_color=VITE_BORDER, font=font_diodrum(12))
-        self.host_entry.insert(0, self.local_cfg.get("host", "94.26.249.202"))
+        self.host_entry.insert(0, self.local_cfg.get("host", ""))
         self.host_entry.pack(side="left", padx=3)
 
         self.user_entry = ctk.CTkEntry(header, placeholder_text="User", width=90, fg_color=VITE_BG_DARK, text_color=VITE_TEXT_PRIMARY, border_color=VITE_BORDER, font=font_diodrum(12))
-        self.user_entry.insert(0, self.local_cfg.get("user", "root"))
+        self.user_entry.insert(0, self.local_cfg.get("user", ""))
         self.user_entry.pack(side="left", padx=3)
 
         self.pass_entry = ctk.CTkEntry(header, placeholder_text="Пароль", show="*", width=115, fg_color=VITE_BG_DARK, text_color=VITE_TEXT_PRIMARY, border_color=VITE_BORDER, font=font_diodrum(12))
