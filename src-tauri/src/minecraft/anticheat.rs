@@ -30,7 +30,7 @@ const PROHIBITED_PROCESSES: &[&str] = &[
 ];
 
 /// Фоновый мониторинг папки resourcepacks/ каждые 5 секунд
-pub fn start_resourcepack_guard<R: tauri::Runtime>(_app: AppHandle<R>, game_dir: PathBuf) {
+pub fn start_resourcepack_guard<R: tauri::Runtime>(app: AppHandle<R>, game_dir: PathBuf) {
     if GUARD_RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -38,16 +38,23 @@ pub fn start_resourcepack_guard<R: tauri::Runtime>(_app: AppHandle<R>, game_dir:
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
-            enforce_resourcepack_rules(&game_dir);
+            let active_pid = crate::ACTIVE_MINECRAFT_PID.load(Ordering::SeqCst);
+            let username = "Player";
+            enforce_resourcepack_rules(&app, &game_dir, username, active_pid).await;
         }
     });
 }
 
-/// Принудительное удаление кастомных ресурспаков
-pub fn enforce_resourcepack_rules(game_dir: &Path) {
+/// Проверка и очистка кастомных ресурспаков с немедленным баном/киллом
+pub async fn enforce_resourcepack_rules<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    game_dir: &Path,
+    username: &str,
+    minecraft_pid: u32,
+) -> bool {
     let rp_dir = game_dir.join("resourcepacks");
     if !rp_dir.is_dir() {
-        return;
+        return true;
     }
 
     if let Ok(entries) = std::fs::read_dir(&rp_dir) {
@@ -58,15 +65,27 @@ pub fn enforce_resourcepack_rules(game_dir: &Path) {
                 continue;
             }
             
-            // Удаляем несанкционированные ресурспаки
-            tracing::warn!("[AntiCheat] Удаление кастомного ресурспака: {:?}", path);
-            if path.is_dir() {
-                let _ = std::fs::remove_dir_all(&path);
-            } else if path.is_file() {
-                let _ = std::fs::remove_file(&path);
-            }
+            // Кастомный ресурспак / текстурпак обнаружен
+            tracing::warn!("[AntiCheat] Обнаружен кастомный ресурспак: {:?}", path);
+            let remove_res = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+
+            let is_still_present = path.exists();
+            let reason = if is_still_present || remove_res.is_err() {
+                "Кастомный ресурспак заблокирован архиватором/системой и не может быть удален"
+            } else {
+                "Модификация сборки запрещена (кастомный ресурспак/текстурпак)"
+            };
+
+            trigger_anticheat_ban(app, minecraft_pid, username, name, reason).await;
+            return false;
         }
     }
+
+    true
 }
 
 /// Сканирование активных процессов ПК на наличие чит-клиентов
@@ -85,7 +104,7 @@ pub fn scan_cheat_processes() -> Option<String> {
     None
 }
 
-/// Полная проверка модов и ресурспаков с немедленным киллом при подмене
+/// Полная проверка модов и ресурспаков с немедленным киллом и отказом запуска
 pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
     app: &AppHandle<R>,
     game_dir: &Path,
@@ -94,7 +113,9 @@ pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
     minecraft_pid: u32,
 ) -> bool {
     // 1. Проверка ресурспаков
-    enforce_resourcepack_rules(game_dir);
+    if !enforce_resourcepack_rules(app, game_dir, username, minecraft_pid).await {
+        return false;
+    }
 
     // 2. Проверка процессов
     if let Some(bad_proc) = scan_cheat_processes() {
@@ -120,9 +141,17 @@ pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
                         || index.managed_files.iter().any(|k| k.ends_with(file_name));
 
                     if !is_managed {
-                        tracing::error!("[AntiCheat] Несанкционированный мод: {}", file_name);
-                        let _ = std::fs::remove_file(&path);
-                        trigger_anticheat_ban(app, minecraft_pid, username, file_name, "Сторонняя модификация в папке mods/").await;
+                        tracing::error!("[AntiCheat] Сторонняя модификация в mods/: {}", file_name);
+                        let remove_res = std::fs::remove_file(&path);
+                        let is_still_present = path.exists();
+
+                        let reason = if is_still_present || remove_res.is_err() {
+                            "Файл мода заблокирован архиватором/системой и не может быть удален"
+                        } else {
+                            "Сторонняя модификация в папке mods/"
+                        };
+
+                        trigger_anticheat_ban(app, minecraft_pid, username, file_name, reason).await;
                         return false;
                     }
                 }
