@@ -95,6 +95,7 @@ jobs:
           MANIFEST_SYM_KEY: ${{ secrets.MANIFEST_SYM_KEY }}
           MANIFEST_ED25519_PUB: ${{ secrets.MANIFEST_ED25519_PUB }}
         with:
+          args: ${{ matrix.os == 'windows-latest' && '--no-bundle' || (matrix.os == 'macos-latest' && '--bundles app' || '--bundles appimage') }}
           tagName: ${{ github.ref_name }}
           releaseName: "NoteBuns Launcher ${{ github.ref_name }}"
           releaseBody: |
