@@ -104,7 +104,7 @@ fn _r_ram_mid4() -> String { _a1(&[0x80, 0x75, 0x13, 0xBE, 0x48, 0xD2, 0x3D, 0x4
 fn _r_swap_mid1() -> String { _a1(&[0x8A]) }
 fn _r_swap_mid2() -> String { _a1(&[0x85, 0x8C, 0xAC, 0x4E, 0x8A, 0x89, 0x7C]) }
 fn _r_disk_end() -> String { _a1(&[0xF9, 0x32, 0xDD, 0x04, 0x82, 0x4A, 0xE4, 0xB0, 0xBE]) }
-fn _r_mem_end() -> String { " MB, v4.1.1".to_string() }
+fn _r_mem_end() -> String { " MB, v4.2.0".to_string() }
 
 
 
@@ -424,7 +424,7 @@ pub fn init_crash_reporter(_u1: String, _m1: u32, _f1: bool) {
             format!("{}{}{}{}", _r_normal_run_hdr(), _z1(&_u1), _r_normal_run_hdr_mid(), _z1(&_ou))
         };
         let _text = format!(
-            "{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n💾 RAM: {:.2}/{:.2} GB ({:.2}%)\n🔄 Swap: {:.2}/{:.2} GB ({:.2}%)\n💽 Диск: {}\n⚙️ Выделено RAM: {} MB, v4.1.1",
+            "{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n💾 RAM: {:.2}/{:.2} GB ({:.2}%)\n🔄 Swap: {:.2}/{:.2} GB ({:.2}%)\n💽 Диск: {}\n⚙️ Выделено RAM: {} MB, v4.2.0",
             _hd,
             _r_hdr_user_end(),
             _hw,
