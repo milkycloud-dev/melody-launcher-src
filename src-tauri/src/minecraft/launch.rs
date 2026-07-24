@@ -353,10 +353,7 @@ pub fn build_launch_command(
         "-Dlog4j2.formatMsgNoLookups=true".into(), // Защита Log4Shell
         "-Djava.awt.headless=false".into(),
         "-Djava.net.preferIPv4Stack=true".into(),
-        "-XX:-AllowAttachSelf".into(),             // Запрет динамического инжекта Java-агентов
         "-Dcom.sun.management.jmxremote=false".into(), // Отключение JMX удаленного управления
-        "-Dcom.sun.management.jmxremote.port=".into(),
-        "-Xnoagent".into(),                        // Отключение отладочных агентов
         format!("-Dminecraft.client.jar={}", path_to_string(&client_jar)),
         "-Dfml.ignoreInvalidMinecraftCertificates=true".into(),
         "-Dfml.ignorePatchDiscrepancies=true".into(),
