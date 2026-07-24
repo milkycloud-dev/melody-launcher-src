@@ -340,7 +340,7 @@ pub fn build_launch_command(
         ]);
     }
 
-    // Общие оптимизации системных свойств Java 21 для модов и стабильности FPS
+    // Общие оптимизации системных свойств Java 21 и защита от инжекторов для всех профилей RAM
     jvm_args.extend(vec![
         "-XX:+UseStringDeduplication".into(), // Экономия 10-15% ОЗУ на повторяющихся строках
         "-Dfile.encoding=UTF-8".into(),      // Принудительный UTF-8
@@ -353,6 +353,10 @@ pub fn build_launch_command(
         "-Dlog4j2.formatMsgNoLookups=true".into(), // Защита Log4Shell
         "-Djava.awt.headless=false".into(),
         "-Djava.net.preferIPv4Stack=true".into(),
+        "-XX:-AllowAttachSelf".into(),             // Запрет динамического инжекта Java-агентов
+        "-Dcom.sun.management.jmxremote=false".into(), // Отключение JMX удаленного управления
+        "-Dcom.sun.management.jmxremote.port=".into(),
+        "-Xnoagent".into(),                        // Отключение отладочных агентов
         format!("-Dminecraft.client.jar={}", path_to_string(&client_jar)),
         "-Dfml.ignoreInvalidMinecraftCertificates=true".into(),
         "-Dfml.ignorePatchDiscrepancies=true".into(),

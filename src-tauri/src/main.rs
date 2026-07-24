@@ -740,6 +740,8 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     // Очищаем внешние переменные окружения для предотвращения глобального инжекта DLL/Jar
     cmd.env_remove("JAVA_TOOL_OPTIONS");
     cmd.env_remove("_JAVA_OPTIONS");
+    cmd.env_remove("JAVA_OPTIONS");
+    cmd.env_remove("CLASSPATH");
 
     // CREATE_NO_WINDOW (0x08000000) — скрыть консольное окно на Windows
     #[cfg(target_os = "windows")]

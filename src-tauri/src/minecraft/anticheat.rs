@@ -25,6 +25,13 @@ pub static ALLOWED_RAM_INDEX: RwLock<Option<HashSet<String>>> = RwLock::new(None
 const PROHIBITED_PROCESSES: &[&str] = &[
     "cheatengine",
     "cheat engine",
+    "processhacker",
+    "process hacker",
+    "x64dbg",
+    "x32dbg",
+    "extremeinjector",
+    "injector",
+    "vape",
     "wurst",
     "aristois",
     "liquidbounce",
