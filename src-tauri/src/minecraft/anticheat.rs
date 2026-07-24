@@ -36,7 +36,6 @@ const PROHIBITED_PROCESSES: &[&str] = &[
     "aristois",
     "liquidbounce",
     "meteor",
-    "xray",
     "killaura",
     "jnativehook",
     "injex",
