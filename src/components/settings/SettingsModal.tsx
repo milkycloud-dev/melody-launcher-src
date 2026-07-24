@@ -137,6 +137,7 @@ export default function SettingsModal({ open, onClose }: Props) {
     clickCount4GB.current += 1;
     if (clickCount4GB.current >= 8) {
       setUnlocked35GB(true);
+      setField("memory_mb", 3584);
     }
   }
 
@@ -147,7 +148,13 @@ export default function SettingsModal({ open, onClose }: Props) {
       // Загрузка пользовательских настроек из Rust (UserConfig)
       // Load user settings from Rust (UserConfig)
       invoke<UserConfig>("get_config")
-        .then((c) => setCfg(validateConfig(c)))
+        .then((c) => {
+          const validated = validateConfig(c);
+          setCfg(validated);
+          if (validated.memory_mb <= 3584) {
+            setUnlocked35GB(true);
+          }
+        })
         .catch(() => setCfg(DEFAULT_CONFIG));
 
       // Лимиты RAM с учётом объёма памяти системы
@@ -397,30 +404,42 @@ export default function SettingsModal({ open, onClose }: Props) {
                 }}
               />
 
-              <div className="flex justify-between mt-2">
-                {(unlocked35GB ? [3584, 4096, 5120, 6144, 7168, 8192] : [4096, 5120, 6144, 7168, 8192]).map((v) => (
-                  <span
-                    key={v}
-                    onClick={() => {
-                      if (v === 4096) {
-                        handle4GBClick();
-                      } else {
-                        setField("memory_mb", v);
-                      }
-                    }}
-                    className={`text-[10px] cursor-pointer transition-colors ${
-                      cfg.memory_mb === v
-                        ? v < 5120
-                          ? "text-red-400 font-bold"
-                          : "text-[#4ade80] font-bold"
-                        : v < 5120
-                          ? "text-red-400/60 hover:text-red-400"
-                          : "text-gray-600 hover:text-gray-400"
-                    }`}
-                  >
-                    {v >= 1024 ? `${v % 1024 === 0 ? v / 1024 : (v / 1024).toFixed(1)}G` : `${v}`}
-                  </span>
-                ))}
+              <div className="relative w-full h-5 mt-2 select-none">
+                {(unlocked35GB ? [3584, 4096, 5120, 6144, 7168, 8192] : [4096, 5120, 6144, 7168, 8192]).map((v) => {
+                  const stepIdx = ramSteps.indexOf(v);
+                  const pct = stepIdx !== -1 ? (stepIdx / (ramSteps.length - 1)) * 100 : 0;
+                  const isSelected = cfg.memory_mb === v;
+                  const isLow = v < 5120;
+
+                  let transformClass = "-translate-x-1/2";
+                  if (pct === 0) transformClass = "translate-x-0";
+                  else if (pct === 100) transformClass = "-translate-x-full";
+
+                  return (
+                    <span
+                      key={v}
+                      onClick={() => {
+                        if (v === 4096) {
+                          handle4GBClick();
+                        } else {
+                          setField("memory_mb", v);
+                        }
+                      }}
+                      style={{ left: `${pct}%` }}
+                      className={`absolute text-[10px] cursor-pointer transition-all duration-150 ${transformClass} ${
+                        isSelected
+                          ? isLow
+                            ? "text-red-400 font-bold scale-110"
+                            : "text-[#4ade80] font-bold scale-110"
+                          : isLow
+                            ? "text-red-400/60 hover:text-red-400"
+                            : "text-gray-600 hover:text-gray-400"
+                      }`}
+                    >
+                      {v >= 1024 ? `${v % 1024 === 0 ? v / 1024 : (v / 1024).toFixed(1)}G` : `${v}`}
+                    </span>
+                  );
+                })}
               </div>
 
               {/* Предупреждение при выделении памяти менее 5 GB (< 5120 МБ) */}
