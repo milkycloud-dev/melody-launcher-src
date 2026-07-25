@@ -1,11 +1,11 @@
 [package]
 # Метаданные пакета / Package metadata
 name = "NoteBuns"
-version = "4.2.0"
+version = "4.2.3"
 
 
 description = "Melody Launcher for NoteBuns"
-authors = ["MIDrago"]
+authors = ["milkydev"]
 license = ""
 repository = ""
 edition = "2021" # Версия издания Rust / Rust edition
