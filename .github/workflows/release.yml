@@ -98,21 +98,19 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "NoteBuns Launcher ${{ github.ref_name }}"
           releaseBody: |
-            🚀 **NoteBuns Launcher v4.2.0 — Официальный релиз**:
+            🚀 **NoteBuns Launcher v4.2.3 — Официальный Релиз**:
 
-            - ⚡ **Исправление отображения скинов (OfflinePlayer Java UUID)**: Внедрён детерминированный алгоритм генерации UUID `MD5("OfflinePlayer:" + username)` по спецификации Mojang. Полная автоматическая совместимость со **SkinsRestorer**, **CustomSkinLoader** и серверами Minecraft 1.21.1.
-            - 🛡️ **Античит & Защита процессов ОЗУ**: Внедрён фоновый мониторинг запущенных процессов для мгновенного предотвращения работы сторонних чит-инжекторов (`CheatEngine`, `ProcessHacker`, `x64dbg`, `Injector`, `Vape`).
-            - 🧠 **Динамическая адаптация слайдера RAM**: Полностью переработана геометрия и выравнивание меток памяти в настройках. Слайдер адаптируется пиксель-в-пиксель при переключении режима 3.5 ГБ без скачков и сдвигов.
-            - 💬 **Форматирование отчётов и модальных окон**: Исправлена передача переносов строк (`\n`) в диагностических отчётах и диалоговых окнах античита.
-            - 🌐 **Корректное определение IP**: Исключены ложные fallback-значения IP.
-            - 💻 **Standalone Portable Версия**: Готовая автономная portable-сборка для Windows (`NoteBuns.exe`) без сторонних установочных пакетов.
+            - ⚡ **Оптимизация производительности и стабильности**: Улучшена работа авто-обновителя, валидация конфигураций и защита игровых процессов.
+            - 🔒 **Полная безопасность TLS**: Усилена валидация SSL-сертификатов и гибридное шифрование соединений.
+            - ⚙️ **Переключатель краш-репортов**: В Настройки добавлен тумблер **«Отправка отчётов о крашах»** для управления отправкой файлов `latest.log`.
+            - 💻 **Standalone Portable Релиз**: Автономные сборки для Windows, macOS и Linux.
 
             ---
 
-            ### 🍏 Инструкция по запуску на macOS (Portable ZIP):
-            1. **Распакуйте ZIP**: Двойной клик по архиву в Finder извлечёт `NoteBuns.app`.
-            2. **Первый запуск**: Нажмите на `NoteBuns.app` **правой кнопкой мыши (Control + клик)** → выберите **«Открыть» (Open)** → подтвердите **«Открыть»**.
-            3. **Разрешение системы**: Если macOS блокирует запуск не подписываемого разработчиком приложения, откройте *Системные настройки → Конфиденциальность и безопасность* и нажмите *«Всё равно открыть»*.
+            ### 🍏 Инструкция по запуску на macOS (DMG Инсталлер / Portable ZIP):
+            1. **Откройте DMG Инсталлер**: Скачайте `.dmg` файл релиза и дважды кликните по нему для монтирования диска. Перетащите `NoteBuns.app` в папку **Программы (Applications)**.
+            2. **Первый запуск**: Нажмите на `NoteBuns.app` в папке Программы **правой кнопкой мыши (Control + клик)** → выберите **«Открыть» (Open)** → подтвердите **«Открыть»**.
+            3. **Разрешение системы (Gatekeeper)**: Если macOS блокирует запуск приложения не из App Store, откройте *Системные настройки → Конфиденциальность и безопасность* и нажмите *«Всё равно открыть»*.
 
             ---
 
@@ -153,20 +151,26 @@ jobs:
             gh release delete-asset ${{ github.ref_name }} "$ASSET" -y || true
           done
 
-      - name: Package and Upload macOS Portable ZIP
+      - name: Package and Upload macOS Bundles & DMG Installer
         if: matrix.os == 'macos-latest'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "Packaging macOS portable bundle for target ${{ matrix.target }}..."
+          echo "Packaging macOS releases for target ${{ matrix.target }}..."
           APP_PATH=$(find src-tauri/target -name "NoteBuns.app" -type d | head -n 1)
           if [ -d "$APP_PATH" ]; then
             ZIP_NAME="NoteBuns-Portable-macOS-${{ matrix.target }}-${{ github.ref_name }}.zip"
             ditto -c -k --sequesterRsrc "$APP_PATH" "$ZIP_NAME"
             gh release upload ${{ github.ref_name }} "$ZIP_NAME" --clobber
             echo "Uploaded macOS portable bundle $ZIP_NAME"
-          else
-            echo "::warning::NoteBuns.app not found for packaging"
+          fi
+
+          DMG_PATH=$(find src-tauri/target -name "*.dmg" -type f | head -n 1)
+          if [ -f "$DMG_PATH" ]; then
+            DMG_NAME="NoteBuns-Installer-macOS-${{ matrix.target }}-${{ github.ref_name }}.dmg"
+            cp "$DMG_PATH" "$DMG_NAME"
+            gh release upload ${{ github.ref_name }} "$DMG_NAME" --clobber
+            echo "Uploaded macOS DMG installer $DMG_NAME"
           fi
 
