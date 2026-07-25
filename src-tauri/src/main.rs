@@ -1140,7 +1140,7 @@ fn main() {
             let is_first_run = config.username.trim().is_empty() || config.username == "Игрок";
 
             // 1. Асинхронный фоновый запуск обработки логов при открытии лаунчера
-            utils::crash_log_handler::init_crash_reporter(config.username.clone(), config.memory_mb, is_first_run);
+            utils::crash_log_handler::init_crash_reporter(config.username.clone(), config.memory_mb, config.send_crash_reports);
 
             // 2. Фоновый 5-секундный автономный In-Memory мониторинг (Zero-Network)
             minecraft::anticheat::start_inmemory_runtime_guard(app.handle().clone(), game_dir);

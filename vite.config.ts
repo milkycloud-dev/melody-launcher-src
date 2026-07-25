@@ -11,9 +11,9 @@ export default defineConfig({
   publicDir: "public", // Папка со статичными файлами / Static files directory
   // Настройки Dev-сервера / Dev server settings
   server: {
-    port: 1420,
-    strictPort: true, // Использовать только порт 1420 / Use exactly port 1420
-    host: true, // Слушать на всех адресах / Listen on all addresses
+    port: 14320,
+    strictPort: true, // Использовать только порт 14320 / Use exactly port 14320
+    host: "127.0.0.1", // Слушать на 127.0.0.1 / Listen on 127.0.0.1
     watch: {
       // Игнорируем изменения в бэкенде Rust для Vite / Ignore Rust backend changes for Vite
       ignored: ["**/src-tauri/**"],

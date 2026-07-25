@@ -423,7 +423,7 @@ const Sidebar = () => {
           >
             {showMilky
               ? "MilkyCloud © 2026 All Rights Reserved (Сборка 25.07.2026)"
-              : "v4.2.3"}
+              : "v4.4.0"}
           </span>
         </div>
       </div>

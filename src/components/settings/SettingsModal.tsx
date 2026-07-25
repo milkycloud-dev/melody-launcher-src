@@ -38,6 +38,7 @@ export interface UserConfig {
   height: number;
   game_dir: string | null;
   fullscreen: boolean;
+  send_crash_reports?: boolean;
 }
 
 interface Props {
@@ -541,6 +542,19 @@ export default function SettingsModal({ open, onClose }: Props) {
                     className="hidden"
                     checked={cfg.fullscreen}
                     onChange={(e) => setField("fullscreen", e.target.checked)}
+                  />
+                </label>
+
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="text-sm text-gray-300">Отправка отчётов о крашах</span>
+                  <div className={`w-10 h-5 rounded-full p-0.5 transition-colors ${cfg.send_crash_reports !== false ? "bg-[#4ade80]" : "bg-white/10"}`}>
+                    <div className={`w-4 h-4 rounded-full bg-white transition-transform ${cfg.send_crash_reports !== false ? "translate-x-5" : "translate-x-0"}`} />
+                  </div>
+                  <input
+                    type="checkbox"
+                    className="hidden"
+                    checked={cfg.send_crash_reports !== false}
+                    onChange={(e) => setField("send_crash_reports", e.target.checked)}
                   />
                 </label>
               </div>

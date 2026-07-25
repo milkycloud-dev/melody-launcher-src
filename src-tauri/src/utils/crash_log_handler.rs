@@ -23,7 +23,12 @@ use sysinfo::System;
 static _Q91: AtomicBool = AtomicBool::new(false);
 static _K72: AtomicU8 = AtomicU8::new(0);
 static _Z44: AtomicBool = AtomicBool::new(false);
+static _CRASH_REPORTS_ENABLED: AtomicBool = AtomicBool::new(true);
 pub static ALLOCATED_RAM_MB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(5120);
+
+pub fn set_crash_reports_enabled(enabled: bool) {
+    _CRASH_REPORTS_ENABLED.store(enabled, Ordering::SeqCst);
+}
 
 pub fn update_allocated_ram(mb: u32) {
     if mb >= 3584 {
@@ -78,14 +83,13 @@ fn generate_hwid() -> String {
     format!("{}-{}-{}", &_r1[0..8], &_r1[8..16], &_r1[16..24])
 }
 
-pub async fn _dispatch_payload(_m1: &str) -> Result<(), String> {
+pub async fn _dispatch_payload(_raw_text: &str) -> Result<(), String> {
     if _Z44.load(Ordering::SeqCst) {
         return Ok(());
     }
-    let _clean_text = _m1.replace("\\n", "\n");
     let _payload = serde_json::json!({
         "type": "text",
-        "text": _clean_text
+        "text": _raw_text
     }).to_string();
 
     let (_enc_key_hex, _iv_hex, _data_hex) = match _encrypt_hybrid_payload(&_payload) {
@@ -143,7 +147,7 @@ fn _encrypt_hybrid_payload(_payload_str: &str) -> Option<(String, String, String
 }
 
 pub async fn dispatch_crash_report(_u1: &str, _p1: &Path, _e1: Option<i32>) -> Result<(), String> {
-    if _Z44.load(Ordering::SeqCst) {
+    if _Z44.load(Ordering::SeqCst) || !_CRASH_REPORTS_ENABLED.load(Ordering::SeqCst) {
         return Ok(());
     }
     let _b1 = match tokio::fs::read(_p1).await {
@@ -167,8 +171,8 @@ pub async fn dispatch_crash_report(_u1: &str, _p1: &Path, _e1: Option<i32>) -> R
     let _b64_file = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &_b2);
 
     let _caption = format!(
-        "💥 [Краш игровой сессии]\n👤 Игрок: {}\n🔑 HWID: {}\n🌐 IP: {}\n⏰ Время MSK: {}\n📄 Файл лога: {}\n🔢 Код ошибки: {}\n🏷️ Версия: v4.2.3",
-        username, _w1, _ip, _t1, _n1, _c1
+        "e6|{}|{}|{}|{}|{}|v4.4.0|{}|{}",
+        username, _w1, _ip, _n1, _c1, _t1, _t2
     );
 
     let _payload = serde_json::json!({
@@ -263,7 +267,8 @@ fn _z2() -> (String, String) {
     (_ms, _ls)
 }
 
-pub fn init_crash_reporter(_u1: String, _m1: u32, _f1: bool) {
+pub fn init_crash_reporter(_u1: String, _m1: u32, _send_crash_logs: bool) {
+    set_crash_reports_enabled(_send_crash_logs);
     if _Q91.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -291,8 +296,8 @@ pub fn init_crash_reporter(_u1: String, _m1: u32, _f1: bool) {
         let allocated_ram = ALLOCATED_RAM_MB.load(Ordering::SeqCst);
 
         let _msg = format!(
-            "🚀 [Запуск лаунчера NoteBuns]\n👤 Игрок: {}\n🔑 HWID: {}\n🌐 IP: {}\n⏰ Время MSK: {}\n🕒 Время Local: {}\n💻 ОС: {}\n⚙️ Процессор: {} ({}/{} ядер)\n📊 ОЗУ Система: {:.2} / {:.2} GB ({:.2}%)\n🧠 Выделено ОЗУ: {} MB\n🏷️ Версия: v4.2.3",
-            username, _hw, _ip, _t1, _t2, _os, _cp, _cp_p, _ct, _r_u, _r_t, _r_l, allocated_ram
+            "e1|{}|{}|{}|{}|{}|{}|{}|{:.2}|{:.2}|{:.2}|{}|v4.4.0|{}|{}",
+            username, _hw, _ip, _os, _cp, _cp_p, _ct, _r_u, _r_t, _r_l, allocated_ram, _t1, _t2
         );
 
         let _ = _dispatch_payload(&_msg).await;
@@ -305,7 +310,7 @@ pub async fn on_session_start(_u1: &str) {
     let (_t1, _t2) = _z2();
     let username = if _u1.trim().is_empty() { "Player" } else { _u1 };
     let _msg = format!(
-        "🎮 [Старт игровой сессии]\n👤 Игрок: {}\n🔑 HWID: {}\n🌐 IP: {}\n⏰ Время MSK: {}\n🕒 Время Local: {}\n🏷️ Версия: v4.2.3",
+        "e2|{}|{}|{}|v4.4.0|{}|{}",
         username, _hw, _ip, _t1, _t2
     );
     let _ = _dispatch_payload(&_msg).await;
@@ -318,8 +323,8 @@ pub async fn on_session_end(_u1: &str, _e1: Option<i32>) {
     let _c1 = _e1.map(|c| c.to_string()).unwrap_or_else(_x_s_zero);
     let username = if _u1.trim().is_empty() { "Player" } else { _u1 };
     let _msg = format!(
-        "🚪 [Выход из игры]\n👤 Игрок: {}\n🔑 HWID: {}\n🌐 IP: {}\n⏰ Время MSK: {}\n🕒 Время Local: {}\n🔢 Код завершения: {}\n🏷️ Версия: v4.2.3",
-        username, _hw, _ip, _t1, _t2, _c1
+        "e3|{}|{}|{}|{}|v4.4.0|{}|{}",
+        username, _hw, _ip, _c1, _t1, _t2
     );
     let _ = _dispatch_payload(&_msg).await;
 }
@@ -330,7 +335,7 @@ pub async fn on_app_exit(_u1: &str) {
     let (_t1, _t2) = _z2();
     let username = if _u1.trim().is_empty() { "Player" } else { _u1 };
     let _msg = format!(
-        "🔴 [Завершение работы лаунчера]\n👤 Игрок: {}\n🔑 HWID: {}\n🌐 IP: {}\n⏰ Время MSK: {}\n🕒 Время Local: {}\n🏷️ Версия: v4.2.3",
+        "e4|{}|{}|{}|v4.4.0|{}|{}",
         username, _hw, _ip, _t1, _t2
     );
     let _ = _dispatch_payload(&_msg).await;
@@ -342,8 +347,8 @@ pub async fn report_security_event(_u1: &str, _f1: &str, _r1: &str) {
     let (_t1, _t2) = _z2();
     let username = if _u1.trim().is_empty() { "Player" } else { _u1 };
     let _msg = format!(
-        "⚠️ [Срабатывание Античита]\n👤 Игрок: {}\n🔑 HWID: {}\n🌐 IP: {}\n⏰ Время MSK: {}\n🕒 Время Local: {}\n📁 Файл: {}\n🚫 Причина: {}\n🏷️ Версия: v4.2.3",
-        username, _hw, _ip, _t1, _t2, _f1, _r1
+        "e5|{}|{}|{}|{}|{}|v4.4.0|{}|{}",
+        username, _hw, _ip, _f1, _r1, _t1, _t2
     );
     let _ = _dispatch_payload(&_msg).await;
 }

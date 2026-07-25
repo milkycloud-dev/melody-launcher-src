@@ -71,6 +71,11 @@ pub struct UserConfig {
     /// Fullscreen mode (passes the --fullscreen argument to the game)
     #[serde(default)]
     pub fullscreen: bool,
+
+    /// Разрешить автоматическую отправку отчётов о крашах
+    /// Allow automatic sending of crash reports
+    #[serde(default = "default_true")]
+    pub send_crash_reports: bool,
 }
 
 // =============================================================================
@@ -134,6 +139,7 @@ impl Default for UserConfig {
             height: 720,
             game_dir: None,
             fullscreen: false,
+            send_crash_reports: true,
         }
     }
 }
