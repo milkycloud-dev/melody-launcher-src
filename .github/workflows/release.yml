@@ -174,3 +174,25 @@ jobs:
             echo "Uploaded macOS DMG installer $DMG_NAME"
           fi
 
+      - name: Mirror release assets to public releases repository
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          PUBLIC_REPO="milkycloud-dev/melody-launcher-minecraft"
+
+          # Delete old release in public repo if it exists
+          gh release delete "$TAG" --repo "$PUBLIC_REPO" -y --cleanup-tag 2>/dev/null || true
+
+          # Download all assets from this (private) release
+          mkdir -p /tmp/release_mirror
+          gh release download "$TAG" --dir /tmp/release_mirror --repo milkycloud-dev/melody-launcher-src
+
+          # Create release in public repo with all downloaded assets
+          gh release create "$TAG" /tmp/release_mirror/* \
+            --repo "$PUBLIC_REPO" \
+            --title "NoteBuns Launcher $TAG" \
+            --notes "${{ github.event.release.body }}"
+          echo "Mirrored $TAG to $PUBLIC_REPO"

@@ -97,7 +97,8 @@ pub async fn fetch_github_release() -> Option<GithubRelease> {
         .build()
         .ok()?;
         
-    // Обращение к GitHub REST API
+    // Обращение к публичному GitHub API для проверки новых релизов
+    // Public GitHub API call for checking new releases
     let url = "https://api.github.com/repos/milkycloud-dev/melody-launcher-minecraft/releases/latest";
     let response = client.get(url).send().await.ok()?;
     
