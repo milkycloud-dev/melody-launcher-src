@@ -182,17 +182,25 @@ jobs:
         run: |
           TAG="${{ github.ref_name }}"
           PUBLIC_REPO="milkycloud-dev/melody-launcher-minecraft"
+          PRIVATE_REPO="milkycloud-dev/melody-launcher-src"
+
+          echo "Waiting 60s for all assets to be uploaded to private release..."
+          sleep 60
+
+          # Fetch the release body from the private repo
+          gh release view "$TAG" --repo "$PRIVATE_REPO" --json body -q '.body' > /tmp/release_body.md
 
           # Delete old release in public repo if it exists
           gh release delete "$TAG" --repo "$PUBLIC_REPO" -y --cleanup-tag 2>/dev/null || true
 
-          # Download all assets from this (private) release
+          # Download all assets from the private release
           mkdir -p /tmp/release_mirror
-          gh release download "$TAG" --dir /tmp/release_mirror --repo milkycloud-dev/melody-launcher-src
+          gh release download "$TAG" --dir /tmp/release_mirror --repo "$PRIVATE_REPO"
 
-          # Create release in public repo with all downloaded assets
+          # Create release in public repo with all downloaded assets and the same release notes
           gh release create "$TAG" /tmp/release_mirror/* \
             --repo "$PUBLIC_REPO" \
             --title "NoteBuns Launcher $TAG" \
-            --notes "${{ github.event.release.body }}"
-          echo "Mirrored $TAG to $PUBLIC_REPO"
+            --notes-file /tmp/release_body.md
+
+          echo "Successfully mirrored $TAG to $PUBLIC_REPO"
