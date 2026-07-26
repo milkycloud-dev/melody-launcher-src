@@ -991,8 +991,29 @@ fn telemetry_version_field_matches_cargo_version() {
     // be hardcoded as "v4.4.0" and never changed when new versions shipped.
     assert_eq!(LAUNCHER_VERSION, concat!("v", env!("CARGO_PKG_VERSION")));
     assert!(LAUNCHER_VERSION.starts_with('v'));
-    // Сервер сегодня ожидает именно этот формат / the server expects this format today
-    assert_eq!(LAUNCHER_VERSION, "v4.4.0");
+
+    // Проверяется ФОРМАТ, а не конкретная версия. Здесь стояло
+    // `assert_eq!(LAUNCHER_VERSION, "v4.4.0")` — такая проверка ломала весь
+    // прогон тестов при каждом повышении версии и при этом ничего не
+    // гарантировала: строка уже сверена с CARGO_PKG_VERSION выше.
+    //
+    // This checks the FORMAT, not a specific version. It used to be
+    // `assert_eq!(LAUNCHER_VERSION, "v4.4.0")`, which broke the whole test run
+    // on every version bump while guaranteeing nothing: the string is already
+    // compared against CARGO_PKG_VERSION above.
+    let semver = LAUNCHER_VERSION.trim_start_matches('v');
+    let parts: Vec<&str> = semver.split('.').collect();
+    assert_eq!(
+        parts.len(),
+        3,
+        "сервер ожидает формат vMAJOR.MINOR.PATCH, получено {}",
+        LAUNCHER_VERSION
+    );
+    assert!(
+        parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())),
+        "каждая часть версии должна быть числом, получено {}",
+        LAUNCHER_VERSION
+    );
 }
 
 #[test]
