@@ -1,7 +1,7 @@
 [package]
 # Метаданные пакета / Package metadata
 name = "NoteBuns"
-version = "4.4.0"
+version = "5.0.0"
 
 
 description = "Melody Launcher for NoteBuns"
@@ -41,6 +41,7 @@ aes-gcm = "0.10"
 rand = "0.8"
 base64 = "0.22"
 rsa = "0.9"
+ed25519-dalek = "2" # Проверка подписи вайтлиста античита / Anti-cheat whitelist signature verification
 sysinfo = "0.33" # Определение объёма RAM системы / Detecting total system RAM
 chrono = "0.4" # Часовые пояса и расчет времени относительно МСК
 
@@ -73,9 +74,30 @@ tempfile = "3"
 
 [profile.release]
 # Настройки компиляции релизной версии / Release compilation settings
-windows_subsystem = "windows" # Скрываем консоль на Windows / Hide console on Windows
+#
+# Профиль подобран так, чтобы бинарник не выглядел упакованным. Эвристики
+# антивирусов считают подозрительным исполняемый файл, у которого нет таблицы
+# символов, высокая энтропия секций и нет читаемых импортов — то есть профиль
+# «как после упаковщика». Обычная оптимизация такой картины не даёт, а вот
+# полный strip — даёт.
+#
+# The profile is tuned so the binary does not look packed. Antivirus heuristics
+# treat an executable with no symbol table, high section entropy and no readable
+# imports as suspicious — the profile a packer leaves behind. Ordinary
+# optimization does not produce that picture, but a full strip does.
+
 lto = "fat" # Оптимизация на этапе линковки / Link Time Optimization
-strip = true # Удаление отладочных символов / Remove debug symbols
 opt-level = 3 # Максимальная оптимизация по скорости / Maximum speed optimization
 codegen-units = 1 # Улучшает оптимизацию за счет времени компиляции / Improves optimization at cost of compile time
-panic = "abort" # Немедленное завершение программы при панике для уменьшения бинарника / Immediate abort on panic to reduce binary size
+panic = "abort" # Немедленное завершение при панике / Immediate abort on panic
+
+# Раньше здесь стоял `strip = true`, который срезает И отладочную информацию,
+# И таблицу символов. Бинарник без символов неотличим от распакованного в
+# память пейлоада, и это прямой вклад в ложные срабатывания. `"debuginfo"`
+# убирает вес отладочных данных, но оставляет таблицу символов читаемой.
+#
+# This used to be `strip = true`, which removes BOTH the debug info AND the
+# symbol table. A symbol-less binary is indistinguishable from a payload
+# unpacked into memory, and that directly feeds false positives. `"debuginfo"`
+# drops the weight of the debug data but leaves the symbol table readable.
+strip = "debuginfo"

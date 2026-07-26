@@ -18,6 +18,7 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useRemoteConfig } from "../../context/RemoteConfigContext";
+import { openExternalSafely } from "../../utils/safeOpen";
 
 export interface NewsSlide {
   title: string;
@@ -258,13 +259,7 @@ export default function NewsGrid() {
   }, [isFallback, config.link_discord, config.link_telegram]);
 
   const openLink = async (url: string) => {
-    if (!url || url === "#") return;
-    try {
-      const { openUrl } = await import("@tauri-apps/plugin-opener");
-      await openUrl(url);
-    } catch {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
+    await openExternalSafely(url);
   };
 
   return (

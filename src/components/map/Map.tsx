@@ -1,21 +1,16 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import gsap from "gsap";
-import { invoke } from "@tauri-apps/api/core";
 import {
   IoOpenOutline,
   IoRefreshOutline,
   IoLocateOutline,
 } from "react-icons/io5";
 
-// Открывает внешние ссылки либо через Tauri API, либо через window.open
-// Opens external links either via Tauri API or window.open
+// Открывает внешние ссылки с проверкой схемы / Opens external links with scheme validation
+import { openExternalSafely } from "../../utils/safeOpen";
+
 async function openExternal(url: string) {
-  if (!url) return;
-  try {
-    await invoke("open_url", { url });
-  } catch {
-    window.open(url, "_blank", "noopener,noreferrer");
-  }
+  await openExternalSafely(url);
 }
 
 // URL карты BlueMap из окружения или дефолтный

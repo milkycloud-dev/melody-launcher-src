@@ -9,6 +9,7 @@ pub mod launch;
 pub mod migrate;
 pub mod relocate;
 pub mod sync;
+pub mod whitelist;
 
 #[cfg(test)]
 mod tests_v3;

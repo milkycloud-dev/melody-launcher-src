@@ -155,6 +155,18 @@ fn make_index(base_url: &str, files: &[(&str, &[u8])], archives: &[(&str, &[u8])
     .unwrap()
 }
 
+/// Индекс с заданным списком пользовательских настроек (user_owned).
+/// Index with an explicit user-preference list (user_owned).
+fn make_index_user_owned(
+    base_url: &str,
+    files: &[(&str, &[u8])],
+    user_owned: &[&str],
+) -> IndexV3 {
+    let mut index = make_index(base_url, files, &[]);
+    index.user_owned = user_owned.iter().map(|s| s.to_string()).collect();
+    index
+}
+
 fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut buf = std::io::Cursor::new(Vec::new());
     {
@@ -473,6 +485,7 @@ fn memory_clamps_to_new_limits() {
         height: 720,
         game_dir: None,
         fullscreen: false,
+        send_crash_reports: true,
     };
     c.normalize();
     assert_eq!(c.memory_mb, 12288, "максимум 12288 MB");
@@ -505,6 +518,7 @@ fn auto_path_never_assigns_below_5gb_including_stale_4gb_floor() {
         height: 720,
         game_dir: None,
         fullscreen: false,
+        send_crash_reports: true,
     };
     c.normalize();
     assert!(
@@ -530,6 +544,7 @@ fn manual_4gb_persists_when_user_explicitly_selected() {
         height: 720,
         game_dir: None,
         fullscreen: false,
+        send_crash_reports: true,
     };
     c.normalize();
     assert_eq!(c.memory_mb, 4096, "явный ручной выбор 4096 MB сохраняется");
@@ -546,6 +561,7 @@ fn manual_35gb_persists_when_user_explicitly_selected() {
         height: 720,
         game_dir: None,
         fullscreen: false,
+        send_crash_reports: true,
     };
     c.normalize();
     assert_eq!(c.memory_mb, 3584, "явный ручной выбор 3584 MB (3.5 ГБ) сохраняется");
@@ -562,6 +578,7 @@ fn legacy_pre_301_memory_values_bump_to_smart_default_not_bare_floor() {
         height: 720,
         game_dir: None,
         fullscreen: false,
+        send_crash_reports: true,
     };
     c.normalize();
     assert_eq!(
@@ -593,6 +610,7 @@ fn zero_memory_uses_auto_default_never_below_5gb() {
         height: 720,
         game_dir: None,
         fullscreen: false,
+        send_crash_reports: true,
     };
     c.normalize();
     assert!(c.memory_mb >= MEMORY_DEFAULT_MB, "авто-дефолт никогда меньше 5120 MB");
@@ -661,11 +679,335 @@ fn relocation_copy_and_verify_roundtrip() {
 #[test]
 fn crash_log_handler_obfuscated_secrets_decoding_and_hwid_test() {
     let hwid = crate::utils::crash_log_handler::generate_hwid();
-    assert!(hwid.starts_with("HWID-"));
+    // Формат HWID: три группы по 8 заглавных hex-символов (SHA-256 префикс).
+    // HWID format: three groups of 8 uppercase hex chars (SHA-256 prefix).
+    let groups: Vec<&str> = hwid.split('-').collect();
+    assert_eq!(groups.len(), 3, "HWID должен состоять из 3 групп: {}", hwid);
+    for g in &groups {
+        assert_eq!(g.len(), 8, "каждая группа HWID = 8 символов: {}", hwid);
+        assert!(
+            g.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_lowercase()),
+            "группы HWID — только заглавные hex: {}",
+            hwid
+        );
+    }
+    // HWID стабилен между вызовами на одной машине / HWID is stable across calls on one machine
+    assert_eq!(hwid, crate::utils::crash_log_handler::generate_hwid());
     let locale = crate::utils::crash_log_handler::get_system_locale();
     assert!(!locale.is_empty());
 }
 
+
+// =============================================================================
+// Пользовательские настройки (user_owned) / User preferences (user_owned)
+// =============================================================================
+
+#[test]
+fn user_owned_matches_exact_paths_and_directory_prefixes() {
+    use crate::minecraft::sync::is_user_owned;
+    let owned: Vec<String> = vec![
+        "config/iris.properties".into(),
+        "config/xaero/".into(),
+    ];
+
+    // Точное совпадение / Exact match
+    assert!(is_user_owned("config/iris.properties", &owned));
+    // Префикс каталога покрывает поддерево / Directory prefix covers the subtree
+    assert!(is_user_owned("config/xaero/lib/client.cfg", &owned));
+    assert!(is_user_owned("config/xaero", &owned));
+    // Регистр и разделители не влияют / Case and separators do not matter
+    assert!(is_user_owned("config\\Iris.Properties", &owned));
+    // options.txt защищён всегда, даже если сервер его не перечислил
+    // options.txt is always protected, even when the server did not list it
+    assert!(is_user_owned("options.txt", &[]));
+
+    // Обычные серверные конфиги НЕ являются пользовательскими
+    // Regular server configs are NOT user-owned
+    assert!(!is_user_owned("config/balance.toml", &owned));
+    assert!(!is_user_owned("mods/some.jar", &owned));
+    // Похожее имя не должно ложно срабатывать по префиксу
+    // A similar name must not false-positive on the prefix
+    assert!(!is_user_owned("config/xaeropatreon.txt", &owned));
+}
+
+/// Клиентские настройки модов должны переживать синхронизацию даже при пустом
+/// индексе: до этого сервер, забывший про user_owned, стирал игроку микрофон,
+/// эмодзи и выбор шейдера при каждом запуске.
+///
+/// Client-side mod preferences must survive a sync even with an empty index:
+/// before this, a server that forgot about user_owned wiped the player's
+/// microphone, emoji and shader selection on every launch.
+#[test]
+fn user_owned_fallback_covers_client_mod_preferences() {
+    use crate::minecraft::sync::is_user_owned;
+
+    // Пустой серверный список — работает только встроенная страховка
+    // Empty server list — only the built-in safety net applies
+    let empty: [String; 0] = [];
+
+    // Голосовой чат: микрофон, громкость, режим передачи
+    // Voice chat: microphone, volume, transmission mode
+    assert!(is_user_owned(
+        "config/voicechat/voicechat-client.properties",
+        &empty
+    ));
+    // Эмодзи / Emoji
+    assert!(is_user_owned("config/emojiful-client.toml", &empty));
+    // Выбор шейдера / Shader selection
+    assert!(is_user_owned("config/iris.properties", &empty));
+    // Настройки рендера / Renderer settings
+    assert!(is_user_owned("config/sodium-options.json", &empty));
+    // Список серверов и ванильные настройки / Server list and vanilla settings
+    assert!(is_user_owned("servers.dat", &empty));
+    assert!(is_user_owned("options.txt", &empty));
+
+    // Разделители и регистр не должны обходить страховку
+    // Separators and case must not bypass the safety net
+    assert!(is_user_owned(
+        "config\\VoiceChat\\VoiceChat-Client.Properties",
+        &empty
+    ));
+
+    // КРИТИЧНО: игровые/балансные конфиги остаются серверными, иначе команда
+    // потеряет возможность раскатывать изменения модов.
+    // CRITICAL: gameplay/balance configs stay server-managed, otherwise the team
+    // loses the ability to roll out mod changes.
+    assert!(!is_user_owned("config/balance.toml", &empty));
+    assert!(!is_user_owned("config/voicechat/voicechat-server.properties", &empty));
+    assert!(!is_user_owned("mods/voicechat.jar", &empty));
+}
+
+/// Настройки должны переживать обрыв записи. Раньше `fs::write` обрезал файл
+/// до нуля перед записью, и краш в этот момент оставлял пустой config.json.
+///
+/// Settings must survive an interrupted write. `fs::write` used to truncate the
+/// file to zero before writing, and a crash in that window left an empty
+/// config.json behind.
+#[test]
+fn config_write_is_atomic_and_survives_corruption() {
+    use crate::launcher::config::{read_json_or_default, write_json_atomic, UserConfig};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("config.json");
+
+    let mut config = UserConfig::default();
+    config.username = "Steve123".into();
+    config.memory_mb = 6144;
+
+    write_json_atomic(&path, &config).unwrap();
+
+    // Временный файл не должен пережить успешную запись
+    // The temporary file must not survive a successful write
+    assert!(!path.with_extension("json.tmp").exists());
+
+    let loaded: UserConfig = read_json_or_default(&path);
+    assert_eq!(loaded.username, "Steve123");
+    assert_eq!(loaded.memory_mb, 6144);
+
+    // Повреждённый файл: возвращаются дефолты, но оригинал сохраняется рядом
+    // для диагностики, а не молча затирается.
+    // Corrupted file: defaults are returned, but the original is preserved
+    // alongside for diagnosis instead of being silently discarded.
+    std::fs::write(&path, "{ this is not json").unwrap();
+    let recovered: UserConfig = read_json_or_default(&path);
+    assert_eq!(recovered.username, UserConfig::default().username);
+    assert!(
+        path.with_extension("json.corrupt").exists(),
+        "повреждённый конфиг должен сохраняться для диагностики"
+    );
+}
+
+#[tokio::test]
+async fn user_owned_files_are_seeded_once_then_never_overwritten() {
+    let tmp = tempfile::tempdir().unwrap();
+    let game = tmp.path();
+    std::fs::create_dir_all(game.join("config")).unwrap();
+
+    let index = make_index_user_owned(
+        "https://example.invalid/",
+        &[
+            ("config/iris.properties", b"shaderPack=ServerDefault"),
+            ("config/balance.toml", b"server-controlled"),
+        ],
+        &["config/iris.properties"],
+    );
+    let cache = tokio::sync::Mutex::new(HashCache::default());
+
+    // 1. Файла нет — он должен быть засеян с сервера
+    // 1. File missing — it must be seeded from the server
+    let plan = build_sync_plan(game, &index, &cache).await;
+    assert!(
+        plan.to_download.iter().any(|p| p == "config/iris.properties"),
+        "отсутствующая пользовательская настройка должна скачаться"
+    );
+
+    // 2. Игрок выбрал свой шейдер — сервер больше не имеет права перезаписать файл
+    // 2. Player picked their own shader — the server may no longer overwrite it
+    std::fs::write(game.join("config/iris.properties"), b"shaderPack=PlayerChoice").unwrap();
+    let plan = build_sync_plan(game, &index, &cache).await;
+    assert!(
+        !plan.to_download.iter().any(|p| p == "config/iris.properties"),
+        "выбор игрока не должен перезаписываться сервером"
+    );
+
+    // 3. Обычный конфиг по-прежнему управляется сервером (отличается хэш -> качаем)
+    // 3. A regular config is still server-managed (hash differs -> download)
+    std::fs::write(game.join("config/balance.toml"), b"locally-tampered").unwrap();
+    let plan = build_sync_plan(game, &index, &cache).await;
+    assert!(
+        plan.to_download.iter().any(|p| p == "config/balance.toml"),
+        "серверный конфиг обязан восстанавливаться поверх локальных правок"
+    );
+}
+
+#[tokio::test]
+async fn user_owned_files_are_never_deleted_as_stale() {
+    let tmp = tempfile::tempdir().unwrap();
+    let game = tmp.path();
+    std::fs::create_dir_all(game.join("config/xaero/lib")).unwrap();
+
+    // Индекс НЕ содержит этих файлов — обычно они были бы удалены как устаревшие
+    // The index does NOT contain these files — normally they'd be deleted as stale
+    let index = make_index_user_owned(
+        "https://example.invalid/",
+        &[("config/balance.toml", b"server-controlled")],
+        &["config/xaero/"],
+    );
+
+    let user_cfg = game.join("config/xaero/lib/client.cfg");
+    std::fs::write(&user_cfg, b"keybind=CustomPlayerBinding").unwrap();
+    let stale = game.join("config/leftover.toml");
+    std::fs::write(&stale, b"obsolete").unwrap();
+
+    let cache = tokio::sync::Mutex::new(HashCache::default());
+    let plan = build_sync_plan(game, &index, &cache).await;
+
+    assert!(
+        !plan.to_delete.iter().any(|p| p == &user_cfg),
+        "личные настройки игрока не должны удаляться как устаревшие"
+    );
+    assert!(
+        plan.to_delete.iter().any(|p| p == &stale),
+        "настоящие устаревшие файлы всё ещё должны удаляться"
+    );
+}
+
+// =============================================================================
+// Подписанный вайтлист античита / Signed anti-cheat whitelist
+// =============================================================================
+
+/// Настоящий подписанный ответ боевого сервера (зафиксирован как фикстура).
+/// A real signed response from the production server (pinned as a fixture).
+const LIVE_SIG: &str = "J+q2Aw7y86ZUnqWtMGzCKUGC8KNVQdiN5Bghmqavwe36KsjA89eGUAgQ/CZYEUkIzK4XSgaK8lzvi2xs/dUoDg==";
+const LIVE_PAYLOAD: &str = "eyJhbGxvd2VkX3Jlc291cmNlcGFja3MiOlt7Im5hbWUiOiJUZXN0UGFjay56aXAiLCJzaGEyNTYiOiIxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIn1dLCJieXBhc3Nfbmlja25hbWVzIjpbIlRlc3RBZG1pbiJdLCJleHBpcmVzIjoxNzg3Njk1NDkxLCJnZW5lcmF0ZWQiOjE3ODUxMDM1MzcsInZlcnNpb24iOjF9";
+
+/// Время внутри срока действия фикстуры / A timestamp inside the fixture's validity window
+const FIXTURE_NOW: u64 = 1_785_200_000;
+
+fn live_envelope() -> String {
+    format!(
+        r#"{{"v":1,"alg":"ed25519","sig":"{}","payload":"{}"}}"#,
+        LIVE_SIG, LIVE_PAYLOAD
+    )
+}
+
+#[test]
+fn whitelist_accepts_genuine_server_signature() {
+    use crate::minecraft::whitelist::verify_and_parse;
+    let payload = verify_and_parse(&live_envelope(), FIXTURE_NOW)
+        .expect("настоящая подпись сервера должна проходить проверку");
+
+    assert_eq!(payload.version, 1);
+    assert_eq!(payload.bypass_nicknames, vec!["TestAdmin".to_string()]);
+    assert_eq!(payload.allowed_resourcepacks.len(), 1);
+    assert_eq!(payload.allowed_resourcepacks[0].sha256, "1".repeat(64));
+}
+
+#[test]
+fn whitelist_rejects_tampered_payload() {
+    use crate::minecraft::whitelist::verify_and_parse;
+    use base64::{engine::general_purpose::STANDARD as B64, Engine};
+
+    // Злоумышленник дописывает свой ник в payload, оставляя подпись прежней.
+    // An attacker appends their own nickname to the payload, keeping the old signature.
+    let raw = B64.decode(LIVE_PAYLOAD).unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    json["bypass_nicknames"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!("HackerInjected"));
+    let forged = B64.encode(serde_json::to_vec(&json).unwrap());
+
+    let envelope = format!(
+        r#"{{"v":1,"alg":"ed25519","sig":"{}","payload":"{}"}}"#,
+        LIVE_SIG, forged
+    );
+
+    let err = verify_and_parse(&envelope, FIXTURE_NOW)
+        .expect_err("подделанный вайтлист обязан быть отвергнут");
+    assert!(err.contains("подпись") || err.to_lowercase().contains("подмен"), "{}", err);
+}
+
+#[test]
+fn whitelist_rejects_expired_payload_to_block_rollback() {
+    use crate::minecraft::whitelist::verify_and_parse;
+    // Тот же валидно подписанный файл, но время ушло далеко за expires:
+    // защита от повторного проигрывания старого вайтлиста (rollback).
+    // The same validly signed file, but the clock is far past expires:
+    // protection against replaying an old whitelist (rollback).
+    let far_future = 9_999_999_999;
+    let err = verify_and_parse(&live_envelope(), far_future)
+        .expect_err("истёкший вайтлист обязан быть отвергнут");
+    assert!(err.contains("истёк"), "{}", err);
+}
+
+#[test]
+fn whitelist_rejects_garbage_and_wrong_algorithm() {
+    use crate::minecraft::whitelist::verify_and_parse;
+
+    assert!(verify_and_parse("not json at all", FIXTURE_NOW).is_err());
+    assert!(verify_and_parse("{}", FIXTURE_NOW).is_err());
+
+    // Подмена алгоритма не должна открывать обходной путь
+    // Swapping the algorithm must not open a bypass path
+    let envelope = format!(
+        r#"{{"v":1,"alg":"none","sig":"{}","payload":"{}"}}"#,
+        LIVE_SIG, LIVE_PAYLOAD
+    );
+    let err = verify_and_parse(&envelope, FIXTURE_NOW).expect_err("alg=none должен быть отвергнут");
+    assert!(err.contains("алгоритм"), "{}", err);
+}
+
+// =============================================================================
+// Формат телеметрии / Telemetry wire format
+// =============================================================================
+
+#[test]
+fn telemetry_version_field_matches_cargo_version() {
+    use crate::utils::crash_log_handler::LAUNCHER_VERSION;
+    // Поле версии уходит на сервер в каждом событии (e1..e6). Раньше оно было
+    // захардкожено как "v4.4.0" и не менялось при выпуске новых версий.
+    // The version field is sent to the server in every event (e1..e6). It used to
+    // be hardcoded as "v4.4.0" and never changed when new versions shipped.
+    assert_eq!(LAUNCHER_VERSION, concat!("v", env!("CARGO_PKG_VERSION")));
+    assert!(LAUNCHER_VERSION.starts_with('v'));
+    // Сервер сегодня ожидает именно этот формат / the server expects this format today
+    assert_eq!(LAUNCHER_VERSION, "v4.4.0");
+}
+
+#[test]
+fn telemetry_username_normalization_is_consistent_across_events() {
+    use crate::utils::crash_log_handler::normalize_username;
+    // Раньше стартовое событие приводило "Игрок" к "Player", а остальные — нет,
+    // из-за чего один игрок попадал в телеметрию под двумя именами.
+    // The startup event used to map "Игрок" to "Player" while the others did not,
+    // so a single player appeared in telemetry under two identities.
+    assert_eq!(normalize_username(""), "Player");
+    assert_eq!(normalize_username("   "), "Player");
+    assert_eq!(normalize_username("Игрок"), "Player");
+    // Настоящий ник не трогаем / a real nickname is left untouched
+    assert_eq!(normalize_username("Steve123"), "Steve123");
+}
 
 fn _assert_path_helpers(_p: &Path) {}
 

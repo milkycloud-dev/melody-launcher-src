@@ -316,6 +316,100 @@ fn get_remote_config_path(app: &AppHandle) -> Result<PathBuf, String> {
 // =============================================================================
 // Tauri-команды / Tauri commands
 // =============================================================================
+// Атомарная запись настроек / Atomic settings persistence
+// =============================================================================
+
+/// Записывает JSON атомарно: во временный файл рядом, затем переименование.
+///
+/// `fs::write` сначала обрезает файл до нуля и только потом пишет содержимое.
+/// Если процесс умрёт в этом промежутке — выключение питания, краш, завершение
+/// антивирусом — на диске останется пустой или обрезанный config.json, и все
+/// настройки игрока будут потеряны. Это одна из причин жалоб на «сброс
+/// настроек».
+///
+/// Переименование в пределах одной папки атомарно: файл виден либо полностью
+/// старым, либо полностью новым, промежуточного состояния не существует.
+///
+/// Writes JSON atomically: to a temporary file alongside, then renames.
+///
+/// `fs::write` first truncates the file to zero and only then writes the
+/// content. If the process dies in that window — power loss, crash, termination
+/// by antivirus — a zero-length or truncated config.json is left on disk and all
+/// of the player's settings are gone. This is one cause of "settings reset"
+/// complaints.
+///
+/// A rename within one directory is atomic: the file is visible as either fully
+/// old or fully new, with no intermediate state.
+pub(crate) fn write_json_atomic<T: Serialize>(
+    path: &std::path::Path,
+    value: &T,
+) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    // Временный файл обязан лежать в той же папке: переименование между томами
+    // не атомарно и деградирует до копирования.
+    // The temporary file must live in the same directory: a cross-volume rename
+    // is not atomic and degrades into a copy.
+    let tmp_path = path.with_extension("json.tmp");
+    fs::write(&tmp_path, json).map_err(|e| e.to_string())?;
+
+    // Windows не заменяет существующий файл через rename, поэтому убираем цель.
+    // Windows will not replace an existing file via rename, so drop the target.
+    #[cfg(target_os = "windows")]
+    let _ = fs::remove_file(path);
+
+    fs::rename(&tmp_path, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        e.to_string()
+    })
+}
+
+/// Читает JSON, переживая повреждённый файл.
+///
+/// Прежний код глотал ошибку разбора через `.ok()` и молча возвращал значения
+/// по умолчанию — то есть повреждённый файл выглядел для игрока как «настройки
+/// сбросились сами», без следов в логе и без возможности восстановления.
+/// Теперь повреждённый файл сохраняется рядом как `.corrupt` и пишется warning.
+///
+/// Reads JSON, surviving a corrupted file.
+///
+/// The previous code swallowed parse errors via `.ok()` and silently returned
+/// defaults — so to the player a corrupted file looked like "settings reset
+/// themselves", with nothing in the log and no way to recover. The corrupted
+/// file is now preserved alongside as `.corrupt` and a warning is logged.
+pub(crate) fn read_json_or_default<T: serde::de::DeserializeOwned + Default>(
+    path: &std::path::Path,
+) -> T {
+    if !path.exists() {
+        return T::default();
+    }
+
+    let Ok(data) = fs::read_to_string(path) else {
+        tracing::warn!("[Config] Не удалось прочитать {:?}, берутся значения по умолчанию", path);
+        return T::default();
+    };
+
+    match serde_json::from_str::<T>(&data) {
+        Ok(value) => value,
+        Err(e) => {
+            let backup = path.with_extension("json.corrupt");
+            let _ = fs::rename(path, &backup);
+            tracing::warn!(
+                "[Config] {:?} повреждён ({}). Копия сохранена в {:?}, применены значения по умолчанию",
+                path,
+                e,
+                backup
+            );
+            T::default()
+        }
+    }
+}
+
+// =============================================================================
 // Эти функции могут быть вызваны прямо из JavaScript (frontend'а) через invoke()
 // These functions can be called directly from JavaScript (frontend) via invoke()
 
@@ -327,11 +421,8 @@ fn get_remote_config_path(app: &AppHandle) -> Result<PathBuf, String> {
 pub fn get_config(app: AppHandle) -> UserConfig {
     let path = get_user_config_path(&app).ok();
     let mut config = match path.as_ref() {
-        Some(p) if p.exists() => fs::read_to_string(p)
-            .ok()
-            .and_then(|data| serde_json::from_str::<UserConfig>(&data).ok())
-            .unwrap_or_default(),
-        _ => UserConfig::default(),
+        Some(p) => read_json_or_default::<UserConfig>(p),
+        None => UserConfig::default(),
     };
 
     let before_mb = config.memory_mb;
@@ -342,9 +433,7 @@ pub fn get_config(app: AppHandle) -> UserConfig {
     // immediately so the next launch does not still "see" the old value.
     if config.memory_mb != before_mb {
         if let Some(p) = path {
-            if let Ok(json) = serde_json::to_string_pretty(&config) {
-                let _ = fs::write(p, json);
-            }
+            let _ = write_json_atomic(&p, &config);
         }
     }
     config
@@ -358,8 +447,7 @@ pub fn get_config(app: AppHandle) -> UserConfig {
 pub fn save_config(app: AppHandle, mut config: UserConfig) -> Result<(), String> {
     config.normalize(); // Обязательная нормализация перед сохранением на диск / Mandatory normalization before saving
     let path = get_user_config_path(&app)?;
-    let json_data = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
-    fs::write(path, json_data).map_err(|e| e.to_string())?;
+    write_json_atomic(&path, &config)?;
     crate::utils::crash_log_handler::update_allocated_ram(config.memory_mb);
     Ok(())
 }
@@ -468,8 +556,7 @@ pub async fn fetch_remote_settings(app: AppHandle) -> Result<RemoteConfig, Strin
     // Сохраняем в remote_settings.json (кэш для оффлайн-режима)
     // Save to remote_settings.json (cache for offline mode)
     if let Ok(path) = get_remote_config_path(&app) {
-        let json = serde_json::to_string_pretty(&config).unwrap_or_default();
-        let _ = fs::write(path, json);
+        let _ = write_json_atomic(&path, &config);
     }
 
     Ok(config)

@@ -143,7 +143,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload ${{ github.ref_name }} "NoteBuns-Portable-${{ github.ref_name }}.exe" --clobber
+          EXE_NAME="NoteBuns-Portable-${{ github.ref_name }}.exe"
+          gh release upload ${{ github.ref_name }} "$EXE_NAME" --clobber
+
+          # Публикуем SHA-256 sidecar: лаунчер обязан сверить его перед самообновлением.
+          # Publish the SHA-256 sidecar: the launcher verifies it before self-updating.
+          sha256sum "$EXE_NAME" | awk '{print $1"  '"$EXE_NAME"'"}' > "$EXE_NAME.sha256"
+          gh release upload ${{ github.ref_name }} "$EXE_NAME.sha256" --clobber
+          echo "Published checksum: $(cat "$EXE_NAME.sha256")"
+
           # Remove setup installers uploaded by tauri-action to keep portable release only
           ASSETS=$(gh release view ${{ github.ref_name }} --json assets -q '.assets[].name' | grep -iE 'setup|msi' || true)
           for ASSET in $ASSETS; do
@@ -163,7 +171,10 @@ jobs:
             ZIP_NAME="NoteBuns-Portable-macOS-${{ matrix.target }}-${{ github.ref_name }}.zip"
             ditto -c -k --sequesterRsrc "$APP_PATH" "$ZIP_NAME"
             gh release upload ${{ github.ref_name }} "$ZIP_NAME" --clobber
-            echo "Uploaded macOS portable bundle $ZIP_NAME"
+            # SHA-256 sidecar для самообновления / SHA-256 sidecar for self-update
+            shasum -a 256 "$ZIP_NAME" | awk '{print $1"  '"$ZIP_NAME"'"}' > "$ZIP_NAME.sha256"
+            gh release upload ${{ github.ref_name }} "$ZIP_NAME.sha256" --clobber
+            echo "Uploaded macOS portable bundle $ZIP_NAME + checksum"
           fi
 
           DMG_PATH=$(find src-tauri/target -name "*.dmg" -type f | head -n 1)

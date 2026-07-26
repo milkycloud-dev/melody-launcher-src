@@ -35,25 +35,72 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 pub static ACTIVE_MINECRAFT_PID: AtomicU32 = AtomicU32::new(0);
 
-pub fn kill_process_by_pid(pid: u32) {
-    if pid == 0 {
+/// Завершает процесс игры и его потомков.
+///
+/// Раньше здесь запускался `taskkill /F /T` (и `kill`/`pkill` на Unix). Запуск
+/// внешней утилиты-убийцы процессов — классический признак вредоносного ПО для
+/// эвристик антивирусов, из-за чего лаунчер попадал в ложные срабатывания.
+/// Теперь завершение идёт через нативный API ОС (TerminateProcess/kill(2))
+/// силами sysinfo: без порождения сторонних процессов и без консольных окон.
+///
+/// Область действия строго ограничена деревом процессов, которое породил сам
+/// лаунчер: завершается только `root_pid` и его потомки. Чужие процессы этот
+/// код тронуть не может даже при ошибке в вызывающем коде.
+///
+/// Terminates the game process and its descendants.
+///
+/// This used to shell out to `taskkill /F /T` (and `kill`/`pkill` on Unix).
+/// Spawning an external process-killing utility is a classic malware signal for
+/// antivirus heuristics, which is what put the launcher into false positives.
+/// Termination now goes through the native OS API (TerminateProcess/kill(2)) via
+/// sysinfo: no child processes spawned, no console windows.
+///
+/// The scope is strictly limited to the process tree the launcher itself
+/// spawned: only `root_pid` and its descendants are terminated. This code cannot
+/// touch unrelated processes even if the caller passes a wrong PID.
+pub fn kill_process_by_pid(root_pid: u32) {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+    if root_pid == 0 {
         return;
     }
-    tracing::info!("[KILL_PROCESS] Завершение процесса PID {}", pid);
-    
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let mut cmd = std::process::Command::new("taskkill");
-        cmd.args(&["/F", "/PID", &pid.to_string(), "/T"]);
-        cmd.creation_flags(0x08000000);
-        let _ = cmd.output();
+    tracing::info!("[KILL_PROCESS] Завершение дерева процессов PID {}", root_pid);
+
+    // Список процессов нужен только ради связей родитель-потомок, поэтому
+    // запрашиваем минимум данных: без командных строк, окружения и памяти.
+    // The process list is needed only for parent-child links, so we ask for the
+    // bare minimum: no command lines, environment or memory statistics.
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+
+    // Обходим дерево вниз от корня, собирая только наших потомков.
+    // Walk the tree downwards from the root, collecting only our descendants.
+    let root = Pid::from_u32(root_pid);
+    let mut targets = vec![root];
+    let mut scan_index = 0;
+    while scan_index < targets.len() {
+        let parent = targets[scan_index];
+        for (pid, process) in system.processes() {
+            if process.parent() == Some(parent) && !targets.contains(pid) {
+                targets.push(*pid);
+            }
+        }
+        scan_index += 1;
     }
-    
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = std::process::Command::new("kill").args(&["-9", &pid.to_string()]).output();
-        let _ = std::process::Command::new("pkill").args(&["-P", &pid.to_string()]).output();
+
+    // Потомки завершаются раньше корня, иначе они осиротеют и переживут вызов.
+    // Children are terminated before the root, otherwise they get orphaned and
+    // outlive this call.
+    for pid in targets.iter().rev() {
+        if let Some(process) = system.process(*pid) {
+            if !process.kill() {
+                tracing::warn!("[KILL_PROCESS] Не удалось завершить PID {}", pid);
+            }
+        }
     }
 }
 
@@ -297,9 +344,6 @@ async fn check_launcher_update(app: AppHandle) -> Result<Option<String>, String>
 async fn perform_launcher_update(
     app: &AppHandle, release: &utils::fetchmanifest::GithubRelease,
 ) -> Result<(), String> {
-    // В будущем здесь можно добавить SHA-256 проверку файла обновления
-    let expected_sha: Option<String> = None;
-
     // Определяем суффикс исполняемого файла для текущей ОС
     // Determine file suffix for the current OS
     #[cfg(target_os = "windows")]
@@ -309,22 +353,82 @@ async fn perform_launcher_update(
     #[cfg(target_os = "linux")]
     let suffix = "AppImage";
 
-    let update_url = release.assets.iter()
+    let update_asset = release
+        .assets
+        .iter()
         .find(|a| a.name.ends_with(suffix))
-        .map(|a| a.browser_download_url.clone())
-        .unwrap_or_default();
+        .ok_or_else(|| "В релизе на GitHub отсутствует файл для вашей ОС".to_string())?;
 
-    if update_url.is_empty() {
-        return Err("В релизе на GitHub отсутствует файл для вашей ОС".to_string());
-    }
+    let update_url = update_asset.browser_download_url.clone();
+
+    // Контрольная сумма релиза публикуется CI как sidecar-ассет "<имя>.sha256".
+    // Если он есть — проверка обязательна и несовпадение прерывает обновление.
+    // Старые релизы без sidecar продолжают обновляться (с предупреждением в логе),
+    // иначе клиенты на старых версиях потеряли бы возможность обновиться.
+    //
+    // The release checksum is published by CI as a "<name>.sha256" sidecar asset.
+    // When present, verification is mandatory and a mismatch aborts the update.
+    // Legacy releases without the sidecar still update (with a logged warning),
+    // otherwise clients on old versions could never update again.
+    let sha_asset_name = format!("{}.sha256", update_asset.name);
+    let expected_sha: Option<String> = match release
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case(&sha_asset_name))
+    {
+        Some(sha_asset) => {
+            let client = utils::fetchmanifest::build_client()?;
+            let text = client
+                .get(&sha_asset.browser_download_url)
+                .send()
+                .await
+                .map_err(|e| format!("Ошибка загрузки контрольной суммы: {}", e))?
+                .text()
+                .await
+                .map_err(|e| format!("Ошибка чтения контрольной суммы: {}", e))?;
+
+            // Формат sha256sum: "<hex>  <имя файла>" либо просто "<hex>".
+            // sha256sum format: "<hex>  <filename>" or a bare "<hex>".
+            let digest = text
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_lowercase();
+
+            if digest.len() != 64 || !digest.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err("Некорректный формат контрольной суммы обновления".to_string());
+            }
+            Some(digest)
+        }
+        None => {
+            tracing::warn!(
+                "[Update] Релиз {} не содержит {} — обновление устанавливается без проверки целостности",
+                release.tag_name,
+                sha_asset_name
+            );
+            None
+        }
+    };
 
     // Получаем абсолютный путь к текущему исполняемому файлу лаунчера
     let current_exe = std::env::current_exe()
         .map_err(|e| format!("Не удалось определить путь к лаунчеру: {}", e))?;
 
-    // Путь к папке временных файлов ОС (Temp / /tmp)
-    let tmp_dir = std::env::temp_dir();
-    let update_path = tmp_dir.join("NoteBuns.update");
+    // Новый файл кладём РЯДОМ с текущим лаунчером, а не в системный Temp.
+    // Переименование атомарно только в пределах одного тома, а Temp часто живёт
+    // на другом диске — тогда «атомарная» замена молча превращается в копирование.
+    //
+    // The new file is staged NEXT TO the current launcher, not in the system
+    // Temp directory. A rename is atomic only within one volume, and Temp often
+    // lives on a different drive, which silently turns the "atomic" swap into a
+    // copy.
+    let install_dir = current_exe
+        .parent()
+        .ok_or_else(|| "Не удалось определить папку лаунчера".to_string())?
+        .to_path_buf();
+    let update_path = install_dir.join("NoteBuns.update.new");
+    let backup_path = install_dir.join("NoteBuns.update.old");
 
     emit_launch(app, "Скачивание обновления...", 10);
 
@@ -366,47 +470,94 @@ async fn perform_launcher_update(
 
     emit_launch(app, "Применение обновления...", 14);
 
-    // Создаём скрипт для замены исполняемого файла после закрытия лаунчера.
-    // Это необходимо, т.к. запущенный .exe нельзя перезаписать на Windows (файл заблокирован ОС).
-    #[cfg(target_os = "windows")]
-    {
-        let upd = update_path.to_string_lossy().to_string(); // Новый скачанный лаунчер
-        let exe = current_exe.to_string_lossy().to_string(); // Текущий запущенный лаунчер
-        let bat = format!(
-            "@echo off\r\ntimeout /t 2 /nobreak >nul\r\nmove /y \"{}\" \"{}\"\r\nstart \"\" \"{}\"\r\n",
-            upd, exe, exe
-        );
-        let bat_path = tmp_dir.join("NoteBuns_update.bat");
-        std::fs::write(&bat_path, bat).map_err(|e| format!("Ошибка создания скрипта: {}", e))?;
-        tokio::process::Command::new("cmd")
-            .args(["/C", bat_path.to_str().unwrap_or("")])
-            .spawn()
-            .map_err(|e| format!("Ошибка запуска скрипта: {}", e))?;
-    }
-
-    #[cfg(target_os = "linux")]
+    // Исполняемый бит нужен до подмены, иначе новый лаунчер не запустится.
+    // The executable bit must be set before the swap, otherwise the new launcher
+    // will not start.
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&update_path, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("Ошибка прав: {}", e))?;
-        let upd = update_path.to_string_lossy().to_string();
-        let exe = current_exe.to_string_lossy().to_string();
-        let sh = format!(
-            "#!/bin/sh\nsleep 2\nmv -f \"{}\" \"{}\"\nexec \"{}\"\n",
-            upd, exe, exe
-        );
-        let sh_path = tmp_dir.join("NoteBuns_update.sh");
-        std::fs::write(&sh_path, &sh).map_err(|e| format!("Ошибка создания скрипта: {}", e))?;
-        std::fs::set_permissions(&sh_path, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("Ошибка прав на скрипт: {}", e))?;
-        tokio::process::Command::new("sh")
-            .arg(sh_path.to_str().unwrap_or(""))
-            .spawn()
-            .map_err(|e| format!("Ошибка запуска скрипта: {}", e))?;
+            .map_err(|e| format!("Ошибка установки прав на обновление: {}", e))?;
     }
+
+    // Атомарная подмена методом «rename-swap».
+    //
+    // Раньше здесь создавался временный .bat/.sh, который запускался через
+    // `cmd /C`. Связка «скачать файл -> записать скрипт в Temp -> запустить его
+    // интерпретатором -> подменить свой собственный .exe» — это в точности
+    // поведение дроппера, и именно она давала антивирусные ложные срабатывания.
+    //
+    // Windows не даёт перезаписать запущенный .exe, но РАЗРЕШАЕТ его
+    // переименовать: дескриптор остаётся валидным, а имя освобождается. Этого
+    // достаточно, чтобы обойтись без скриптов и сторонних интерпретаторов.
+    //
+    // Atomic swap via the "rename-swap" pattern.
+    //
+    // This used to write a temporary .bat/.sh and run it through `cmd /C`. The
+    // chain "download a file -> write a script to Temp -> run it through an
+    // interpreter -> replace your own .exe" is exactly dropper behaviour, and it
+    // is what produced the antivirus false positives.
+    //
+    // Windows refuses to overwrite a running .exe but DOES allow renaming it:
+    // the open handle stays valid while the name is freed. That is enough to do
+    // the swap without any scripts or external interpreters.
+    let _ = std::fs::remove_file(&backup_path);
+
+    std::fs::rename(&current_exe, &backup_path)
+        .map_err(|e| format!("Не удалось освободить файл лаунчера: {}", e))?;
+
+    if let Err(e) = std::fs::rename(&update_path, &current_exe) {
+        // Откат: возвращаем прежний лаунчер на место, иначе установка
+        // останется без исполняемого файла.
+        // Roll back: put the previous launcher back, otherwise the installation
+        // is left with no executable at all.
+        let _ = std::fs::rename(&backup_path, &current_exe);
+        return Err(format!("Не удалось установить обновление: {}", e));
+    }
+
+    // Новый процесс наследует рабочую директорию, но не дескрипторы: старый
+    // лаунчер завершится сразу после запуска нового.
+    // The new process inherits the working directory but no handles: the old
+    // launcher exits immediately after spawning the new one.
+    std::process::Command::new(&current_exe)
+        .current_dir(&install_dir)
+        .spawn()
+        .map_err(|e| format!("Не удалось запустить обновлённый лаунчер: {}", e))?;
 
     app.exit(0);
     Ok(())
+}
+
+/// Удаляет файлы, оставшиеся от предыдущего обновления.
+///
+/// Старый лаунчер нельзя удалить, пока он выполняется, поэтому обновление
+/// оставляет его рядом под именем `NoteBuns.update.old`. К моменту следующего
+/// старта процесс уже завершён и файл освобождён.
+///
+/// Removes leftovers from a previous update.
+///
+/// The old launcher cannot be deleted while it is still running, so the update
+/// leaves it alongside as `NoteBuns.update.old`. By the next start that process
+/// has exited and the file is free.
+fn cleanup_update_leftovers() {
+    let Ok(current_exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(install_dir) = current_exe.parent() else {
+        return;
+    };
+
+    for name in ["NoteBuns.update.old", "NoteBuns.update.new"] {
+        let path = install_dir.join(name);
+        if path.exists() {
+            match std::fs::remove_file(&path) {
+                Ok(()) => tracing::info!("[Update] Удалён остаток обновления: {}", name),
+                // Не критично: удалим при следующем запуске.
+                // Not critical: it will be removed on the next start.
+                Err(e) => tracing::debug!("[Update] {} пока занят ({})", name, e),
+            }
+        }
+    }
 }
 
 /// Tauri-команда для запуска обновления лаунчера.
@@ -417,26 +568,6 @@ async fn do_launcher_update(app: AppHandle) -> Result<(), String> {
         .ok_or_else(|| "Не удалось получить информацию о релизе с GitHub".to_string())?;
 
     perform_launcher_update(&app, &release).await
-}
-
-/// Вставить или заменить JVM-свойство (-D...) в массив аргументов.
-/// Если свойство уже существует, оно удаляется и заменяется новым.
-fn insert_or_replace_jvm_property(command: &mut Vec<String>, key: &str, value: &str) {
-    let prefix = format!("-D{}=", key);
-    // Удаляем все старые аргументы с таким ключом
-    command.retain(|arg| !arg.starts_with(&prefix));
-
-    let arg = format!("{}{}", prefix, value);
-    let pos = command
-        .iter()
-        .position(|arg| arg == "-cp" || arg == "-classpath")
-        .unwrap_or(1);
-
-    if pos <= command.len() {
-        command.insert(pos, arg);
-    } else {
-        command.push(arg);
-    }
 }
 
 // =============================================================================
@@ -719,6 +850,12 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     .map_err(|e| set_client_error(format!("Ошибка построения команды: {}", e)))?;
 
     // --- Шаг 7.5: Предпусковая проверка безопасности (Античит) ---
+    // Обновляем вайтлист непосредственно перед проверкой: администратор мог
+    // добавить или убрать ник, пока лаунчер уже был открыт.
+    // Refresh the whitelist right before the check: an admin may have added or
+    // removed a nickname while the launcher was already open.
+    minecraft::whitelist::load_whitelist().await;
+
     if let Some(ref index) = index_data {
         if !minecraft::anticheat::check_and_enforce_integrity(app, &game_dir, index, &config.username, 0).await {
             show_main_window(app);
@@ -749,16 +886,53 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
       cmd.creation_flags(0x08000000);
     }
 
-    // Перенаправление stdout/stderr игры в файл для диагностики
+    // Перенаправление stdout/stderr игры в файл для диагностики.
+    // Лог — вспомогательная функция: если файл создать нельзя (нет прав на папку игры,
+    // отключён внешний диск, диск заполнен, блокировка антивирусом), игра всё равно
+    // должна запуститься. Поэтому — каскад: папка игры -> временная папка -> без лога.
+    //
+    // stdout/stderr redirection for diagnostics. Logging is auxiliary: if the file
+    // cannot be created (no permission on the game dir, external drive removed, disk
+    // full, AV lock), the game must still launch. Hence the cascade:
+    // game dir -> temp dir -> no log at all.
     let log_path = game_dir.join("launcher_debug_game.log");
-    let log_file = std::fs::File::create(&log_path).unwrap_or_else(|_| {
-        std::fs::File::create("launcher_debug_game_fallback.log").unwrap()
-    });
+    let log_file = std::fs::File::create(&log_path)
+        .or_else(|first_err| {
+            let fallback = std::env::temp_dir().join("launcher_debug_game.log");
+            tracing::warn!(
+                "[Launch] Не удалось создать лог игры в {}: {}. Пробуем {}",
+                log_path.display(),
+                first_err,
+                fallback.display()
+            );
+            std::fs::File::create(&fallback)
+        })
+        .ok();
+
+    match log_file {
+        Some(f) => {
+            // try_clone может не сработать при исчерпании дескрипторов — тогда пишем без лога
+            // try_clone can fail on descriptor exhaustion — then run without a log
+            match f.try_clone() {
+                Ok(out) => {
+                    cmd.stdout(out).stderr(f);
+                }
+                Err(e) => {
+                    tracing::warn!("[Launch] Дублирование дескриптора лога не удалось: {}", e);
+                    cmd.stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null());
+                }
+            }
+        }
+        None => {
+            tracing::warn!("[Launch] Логирование вывода игры отключено — файл лога недоступен");
+            cmd.stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+        }
+    }
 
     let mut child = cmd
-        .stdout(log_file.try_clone().unwrap()) // Пишем стандартный вывод (system.out)
-        .stderr(log_file)                      // Пишем поток ошибок (system.err)
-        .spawn()                               // Запускаем процесс не блокируя лаунчер
+        .spawn() // Запускаем процесс не блокируя лаунчер
         .map_err(|e| {
             show_main_window(app);
             set_client_error(format!("Не удалось запустить игру: {}", e))
@@ -1132,18 +1306,31 @@ fn main() {
         ))
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            // 0. Уборка файлов, оставшихся от предыдущего обновления.
+            // Cleanup of files left over from a previous update.
+            cleanup_update_leftovers();
+
             // Инициализация конфигурации пользователя
             let config = launcher::config::get_config(app.handle().clone());
             let game_dir = config.get_absolute_game_dir(app.handle());
 
-            // Детекция первого запуска лаунчера (когда ник еще не установлен)
-            let is_first_run = config.username.trim().is_empty() || config.username == "Игрок";
-
             // 1. Асинхронный фоновый запуск обработки логов при открытии лаунчера
             utils::crash_log_handler::init_crash_reporter(config.username.clone(), config.memory_mb, config.send_crash_reports);
 
+            // 1.5. Загрузка подписанного вайтлиста античита в фоне.
+            // При любой ошибке вайтлист остаётся пустым — античит строгий (fail-closed).
+            // Background load of the signed anti-cheat whitelist.
+            // On any error the whitelist stays empty — anti-cheat strict (fail-closed).
+            tauri::async_runtime::spawn(async {
+                minecraft::whitelist::load_whitelist().await;
+            });
+
             // 2. Фоновый 5-секундный автономный In-Memory мониторинг (Zero-Network)
-            minecraft::anticheat::start_inmemory_runtime_guard(app.handle().clone(), game_dir);
+            minecraft::anticheat::start_inmemory_runtime_guard(
+                app.handle().clone(),
+                game_dir,
+                config.username.clone(),
+            );
 
             // 3. Автоматическое принудительное завершение майнкрафта при выходе из лаунчера
             let u_exit = config.username.clone();

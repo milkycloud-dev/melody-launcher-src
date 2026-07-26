@@ -103,6 +103,24 @@ async fn verify_blake3(path: &Path, expected_hex: &str) -> std::io::Result<bool>
     Ok(hash_string == expected_lower)
 }
 
+/// Вычисляет SHA-256 хэш файла и возвращает hex-строку в нижнем регистре.
+/// Используется античитом для сверки ресурспаков с подписанным вайтлистом.
+/// Computes the SHA-256 hash of a file and returns a lowercase hex string.
+/// Used by the anti-cheat to match resourcepacks against the signed whitelist.
+pub async fn compute_sha256(path: &Path) -> std::io::Result<String> {
+    let mut file = File::open(path).await?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 256 * 1024];
+
+    loop {
+        let n = file.read(&mut buffer).await?;
+        if n == 0 { break; }
+        hasher.update(&buffer[..n]);
+    }
+
+    Ok(hex::encode(hasher.finalize()))
+}
+
 /// Вычисляет BLAKE3 хэш файла и возвращает строку с префиксом "b3:".
 /// (Используется для генерации manifest-файлов и скриптов администрирования)
 /// Computes the BLAKE3 hash of a file and returns a string with "b3:" prefix.

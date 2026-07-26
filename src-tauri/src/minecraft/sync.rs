@@ -55,6 +55,23 @@ pub struct IndexV3 {
     pub managed_dirs: Vec<String>,
     #[serde(default)]
     pub managed_files: Vec<String>,
+    /// Файлы пользовательских настроек внутри управляемых папок.
+    /// Сервер раздаёт их как начальные значения, но НИКОГДА не перезаписывает
+    /// и не удаляет их после первой установки: это клавиши, выбор шейдера,
+    /// графика и прочие личные настройки игрока.
+    /// Поддерживаются точные пути ("config/iris.properties") и префиксы
+    /// каталогов ("config/xaero/"), что позволяет менять классификацию
+    /// на сервере без выпуска новой версии лаунчера.
+    ///
+    /// User-preference files living inside server-managed directories.
+    /// The server ships them as initial values but NEVER overwrites or deletes
+    /// them after first install: keybinds, shader selection, graphics and other
+    /// personal player settings.
+    /// Both exact paths ("config/iris.properties") and directory prefixes
+    /// ("config/xaero/") are supported, so the classification can change
+    /// server-side without shipping a new launcher build.
+    #[serde(default)]
+    pub user_owned: Vec<String>,
     /// Дерево файлов: относительный путь -> SHA-256 + размер
     /// File tree: relative path -> SHA-256 + size
     #[serde(default)]
@@ -131,6 +148,82 @@ pub fn is_protected(rel: &str) -> bool {
     let norm = rel.replace('\\', "/");
     let first = norm.split('/').next().unwrap_or("");
     PROTECTED_PATHS.contains(&first) || PROTECTED_PATHS.contains(&norm.as_str())
+}
+
+/// Файлы, которые лаунчер обязан сохранять всегда, даже если сервер
+/// забыл добавить их в user_owned. Страховка на случай пустого индекса.
+///
+/// Здесь перечислены ТОЛЬКО клиентские файлы предпочтений: микрофон и громкость
+/// голосового чата, набор эмодзи, выбор шейдера, настройки графики, раскладка
+/// интерфейса. Сервер не имеет причин навязывать эти значения игроку, а их
+/// перезапись как раз и выглядит для него как «сбросились настройки».
+///
+/// Сюда НЕЛЬЗЯ добавлять игровые/балансные конфиги модов: они управляются
+/// сервером, и их обновление — штатный сценарий. Разделение именно
+/// пофайловое, а не по каталогу `config/`: например у голосового чата рядом
+/// лежат и клиентский, и серверный файлы.
+///
+/// Files the launcher must always preserve, even if the server forgot to list
+/// them in user_owned. A safety net for an empty/stale index.
+///
+/// This lists ONLY client-side preference files: voice chat microphone and
+/// volume, emoji set, shader selection, graphics settings, interface layout.
+/// The server has no reason to force these values onto a player, and
+/// overwriting them is precisely what looks to them like "settings reset".
+///
+/// Gameplay/balance mod configs must NOT be added here: those are server-managed
+/// and updating them is the intended scenario. The split is deliberately
+/// per-file rather than by the `config/` directory — voice chat, for example,
+/// keeps a client file and a server file side by side.
+pub const USER_OWNED_FALLBACK: &[&str] = &[
+    // Ванильные настройки: клавиши, графика, звук, список серверов
+    // Vanilla settings: keybinds, graphics, sound, server list
+    "options.txt",
+    "optionsof.txt",
+    "servers.dat",
+    // Голосовой чат (Simple Voice Chat): микрофон, громкость, режим передачи
+    // Voice chat (Simple Voice Chat): microphone, volume, transmission mode
+    "config/voicechat/voicechat-client.properties",
+    // Эмодзи / Emoji
+    "config/emojiful-client.toml",
+    // Выбор шейдера и его настройки / Shader selection and its settings
+    "config/iris.properties",
+    "config/oculus.properties",
+    // Настройки рендера / Renderer settings
+    "config/sodium-options.json",
+    "config/embeddium-options.json",
+    "config/rubidium-options.json",
+    // Раскладка и предпочтения интерфейса / Interface layout and preferences
+    "config/jei/jei-client.ini",
+];
+
+/// Проверка принадлежности пути к пользовательским настройкам.
+/// Поддерживает точные совпадения и префиксы каталогов (запись с "/" на конце).
+///
+/// Checks whether a path belongs to user preferences.
+/// Supports exact matches and directory prefixes (entries ending with "/").
+pub fn is_user_owned(rel: &str, user_owned: &[String]) -> bool {
+    let norm = normalize_path(rel).to_lowercase();
+
+    if USER_OWNED_FALLBACK
+        .iter()
+        .any(|f| norm == f.to_lowercase())
+    {
+        return true;
+    }
+
+    user_owned.iter().any(|entry| {
+        let e = normalize_path(entry).to_lowercase();
+        if e.is_empty() {
+            false
+        } else if let Some(prefix) = e.strip_suffix('/') {
+            // Префикс каталога: покрывает всё поддерево
+            // Directory prefix: covers the whole subtree
+            norm == prefix || norm.starts_with(&format!("{}/", prefix))
+        } else {
+            norm == e
+        }
+    })
 }
 
 pub async fn fetch_index_v3() -> Result<IndexV3, String> {
@@ -483,11 +576,36 @@ pub fn extract_zip(archive_path: &Path, dest_dir: &Path) -> Result<(), String> {
 
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| format!("Запись #{}: {}", i, e))?;
-        let rel = normalize_path(entry.name());
-        if rel.contains("..") {
+
+        // Zip-slip защита: enclosed_name() отбрасывает абсолютные пути, `..` и
+        // корневые/UNC префиксы. Простая проверка на ".." недостаточна —
+        // PathBuf::join отбрасывает базовый путь, если аргумент абсолютный.
+        // Zip-slip protection: enclosed_name() rejects absolute paths, `..` and
+        // root/UNC prefixes. A plain ".." check is not enough — PathBuf::join
+        // discards the base path entirely when the argument is absolute.
+        let safe_rel = match entry.enclosed_name() {
+            Some(p) => p,
+            None => {
+                tracing::warn!(
+                    "[Sync] Небезопасная запись в архиве {} пропущена: {:?}",
+                    archive_path.display(),
+                    entry.name()
+                );
+                continue;
+            }
+        };
+
+        let out = dest_dir.join(&safe_rel);
+
+        // Defense-in-depth: результат обязан остаться внутри dest_dir.
+        // Defense-in-depth: the resolved path must stay inside dest_dir.
+        if !out.starts_with(dest_dir) {
+            tracing::warn!(
+                "[Sync] Запись выходит за пределы каталога назначения, пропущена: {:?}",
+                entry.name()
+            );
             continue;
         }
-        let out = dest_dir.join(&rel);
         if entry.is_dir() {
             std::fs::create_dir_all(&out).map_err(|e| format!("mkdir {}: {}", out.display(), e))?;
         } else {
@@ -547,10 +665,15 @@ pub async fn build_sync_plan(
     // 1. Файлы: сравнение SHA-256 / Files: SHA-256 comparison
     for (rel, meta) in &index.files {
         let rel_norm = normalize_path(rel);
-        // options.txt: скачиваем только если отсутствует, никогда не перезаписываем
-        // options.txt: download only when missing, never overwrite
-        if rel_norm == "options.txt" {
-            if !game_dir.join("options.txt").exists() {
+        // Пользовательские настройки (options.txt, выбор шейдера, графика, клавиши модов):
+        // скачиваем только если файл отсутствует, никогда не перезаписываем поверх.
+        // Именно это не давало сохраняться настройкам между запусками.
+        //
+        // User preferences (options.txt, shader selection, graphics, mod keybinds):
+        // download only when the file is missing, never overwrite on top.
+        // This is exactly what prevented settings from persisting between launches.
+        if is_user_owned(&rel_norm, &index.user_owned) {
+            if !game_dir.join(&rel_norm).exists() {
                 plan.to_download.push(rel.clone());
                 plan.download_bytes += meta.size;
             }
@@ -591,6 +714,13 @@ pub async fn build_sync_plan(
                         if rel.ends_with(".tmp") {
                             plan.to_delete.push(p);
                         }
+                        continue;
+                    }
+                    // Пользовательские настройки не считаются "устаревшими" никогда:
+                    // игрок мог создать собственный профиль/конфиг, которого нет на сервере.
+                    // User preferences are never treated as "stale": the player may have
+                    // created their own profile/config that does not exist on the server.
+                    if is_user_owned(&rel, &index.user_owned) {
                         continue;
                     }
                     if !expected.contains(&rel) {

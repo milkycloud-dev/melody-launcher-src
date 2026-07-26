@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::RwLock;
 use std::time::Duration;
-use sysinfo::System;
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 use tauri::{AppHandle, Emitter};
 
 use crate::minecraft::sync::IndexV3;
+use crate::minecraft::whitelist;
 use crate::utils::crash_log_handler::report_security_event;
 
 pub static KILLED_BY_ANTICHEAT: AtomicBool = AtomicBool::new(false);
@@ -84,6 +85,42 @@ pub fn register_allowed_ram_file(rel_path: &str) {
     }
 }
 
+/// Разрешён ли файл: сперва RAM индекс (O(1)), затем подписанный вайтлист по SHA-256.
+/// Хэш считается только для файлов, не найденных в индексе, — на горячем пути
+/// (каждые 5 секунд) лишнего чтения с диска не возникает.
+///
+/// Whether a file is allowed: RAM index first (O(1)), then the signed whitelist
+/// by SHA-256. The hash is computed only for files missing from the index, so the
+/// hot path (every 5 seconds) performs no extra disk reads.
+async fn is_allowed_with_whitelist(rel_path: &str, file_name: &str, full_path: &Path) -> bool {
+    if is_allowed_in_ram(rel_path, file_name) {
+        return true;
+    }
+    if full_path.is_dir() {
+        return false;
+    }
+    match crate::utils::hash::compute_sha256(full_path).await {
+        Ok(digest) => {
+            let allowed = whitelist::is_pack_hash_allowed(&digest);
+            if allowed {
+                let pack_name =
+                    whitelist::allowed_pack_name(&digest).unwrap_or_else(|| "?".to_string());
+                tracing::info!(
+                    "[AntiCheat] Файл разрешён подписанным вайтлистом: {} = '{}' ({}...)",
+                    file_name,
+                    pack_name,
+                    &digest[..16.min(digest.len())]
+                );
+            }
+            allowed
+        }
+        Err(e) => {
+            tracing::warn!("[AntiCheat] Не удалось вычислить SHA-256 для {}: {}", file_name, e);
+            false
+        }
+    }
+}
+
 /// Быстрая сверка файла с RAM индексом (Zero-Network, O(1) время)
 pub fn is_allowed_in_ram(rel_path: &str, file_name: &str) -> bool {
     let norm_rel = normalize_ram_path(rel_path);
@@ -114,12 +151,22 @@ fn is_excluded_from_runtime_check(rel_path: &str) -> bool {
 }
 
 /// Автономный 5-секундный мониторинг в RAM (Zero-Network, Без PING сервера)
-pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(app: AppHandle<R>, game_dir: PathBuf) {
+pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    game_dir: PathBuf,
+    username: String,
+) {
     if GUARD_RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
 
     tauri::async_runtime::spawn(async move {
+        // Экземпляр переиспользуется между тиками: пересоздание на каждой
+        // итерации заново аллоцировало таблицу всех процессов системы.
+        // Reused across ticks: rebuilding it every iteration re-allocated the
+        // table of every process on the system.
+        let mut system = System::new();
+
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
             let active_pid = crate::ACTIVE_MINECRAFT_PID.load(Ordering::SeqCst);
@@ -127,10 +174,20 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(app: AppHandle<R>, game_d
                 continue;
             }
 
-            let username = "Player";
-            
+            // Ник берётся из конфига, а не подставляется заглушкой: иначе все
+            // отчёты безопасности из фонового монитора уходили под именем "Player".
+            // The nickname comes from the config instead of a stub: otherwise every
+            // security report from the background guard was sent as "Player".
+            let username = username.as_str();
+
+            // Ники из подписанного вайтлиста полностью освобождены от проверок
+            // Nicknames from the signed whitelist are fully exempt from checks
+            if whitelist::is_nickname_exempt(username) {
+                continue;
+            }
+
             // 1. Быстрое сканирование процессов на наличие инжекторов
-            if let Some(bad_proc) = scan_cheat_processes() {
+            if let Some(bad_proc) = scan_cheat_processes_in(&mut system) {
                 tracing::error!("[AntiCheat] Обнаружен чит-процесс во время игры: {}", bad_proc);
                 trigger_anticheat_ban(&app, active_pid, username, &bad_proc, "Запущен запрещенный процесс/инжектор во время игры").await;
                 continue;
@@ -161,8 +218,9 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(app: AppHandle<R>, game_d
                             continue;
                         }
 
-                        // Сверка с RAM индексом без обращения к сети
-                        if !is_allowed_in_ram(&rel_path, file_name) {
+                        // Сверка с RAM индексом, затем с подписанным вайтлистом по SHA-256
+                        // RAM index check, then signed-whitelist check by SHA-256
+                        if !is_allowed_with_whitelist(&rel_path, file_name, &path).await {
                             tracing::error!("[AntiCheat] Вредоносный файл в {}: {}", dir_name, file_name);
                             let remove_res = if path.is_dir() {
                                 std::fs::remove_dir_all(&path)
@@ -186,12 +244,37 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(app: AppHandle<R>, game_d
     });
 }
 
-/// Сканирование активных процессов ПК на наличие чит-клиентов
-pub fn scan_cheat_processes() -> Option<String> {
-    let mut sys = System::new_all();
-    sys.refresh_all();
+/// Сканирование активных процессов ПК на наличие чит-клиентов.
+///
+/// Раньше здесь на каждом тике создавался `System::new_all()` с последующим
+/// `refresh_all()`. Это читало для КАЖДОГО процесса в системе командную строку,
+/// окружение, диск и память — то есть лаунчер каждые 5 секунд открывал хэндлы к
+/// чужим процессам. Для эвристик антивирусов это неотличимо от разведки
+/// вредоносного ПО и было одной из причин ложных срабатываний.
+///
+/// Теперь запрашиваются ТОЛЬКО имена процессов (`ProcessRefreshKind::nothing()`),
+/// а экземпляр `System` переиспользуется между тиками. Набор детектируемых
+/// процессов не изменился — поведение античита прежнее.
+///
+/// Scans running processes for cheat clients.
+///
+/// This used to build a `System::new_all()` and `refresh_all()` on every tick,
+/// reading the command line, environment, disk and memory of EVERY process on
+/// the machine — meaning the launcher opened handles into unrelated processes
+/// every 5 seconds. To antivirus heuristics that is indistinguishable from
+/// malware reconnaissance, and it was one cause of the false positives.
+///
+/// Only process NAMES are requested now (`ProcessRefreshKind::nothing()`), and
+/// the `System` instance is reused across ticks. The detected process set is
+/// unchanged — anti-cheat behaviour is identical.
+pub fn scan_cheat_processes_in(system: &mut System) -> Option<String> {
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing(),
+    );
 
-    for process in sys.processes().values() {
+    for process in system.processes().values() {
         let proc_name = process.name().to_string_lossy().to_lowercase();
         for &bad in PROHIBITED_PROCESSES {
             if proc_name.contains(bad) {
@@ -200,6 +283,13 @@ pub fn scan_cheat_processes() -> Option<String> {
         }
     }
     None
+}
+
+/// Разовое сканирование со своим экземпляром `System` (для старта игры).
+/// One-shot scan with its own `System` instance (for game start).
+pub fn scan_cheat_processes() -> Option<String> {
+    let mut system = System::new();
+    scan_cheat_processes_in(&mut system)
 }
 
 /// Стартовая проверка целостности сборки и инициализация RAM индекса
@@ -212,6 +302,21 @@ pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
 ) -> bool {
     // 1. Инициализация In-Memory RAM индекса разрешенных файлов
     update_allowed_ram_index(index);
+
+    // 1.5. Подписанный вайтлист: ники администраторов/тестеров полностью
+    // освобождаются от проверок. Подпись Ed25519 проверяется вшитым публичным
+    // ключом, поэтому подменить список локально (hosts/прокси) невозможно.
+    //
+    // Signed whitelist: admin/tester nicknames are fully exempt from checks.
+    // The Ed25519 signature is verified with an embedded public key, so the list
+    // cannot be spoofed locally (hosts/proxy).
+    if whitelist::is_nickname_exempt(username) {
+        tracing::info!(
+            "[AntiCheat] Ник '{}' в подписанном вайтлисте — проверки пропущены",
+            username
+        );
+        return true;
+    }
 
     // 2. Сканирование процессов при запуске
     if let Some(bad_proc) = scan_cheat_processes() {
@@ -233,7 +338,7 @@ pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
                         continue;
                     }
                     let rel_path = format!("{}/{}", rp_name, name);
-                    if !is_allowed_in_ram(&rel_path, name) {
+                    if !is_allowed_with_whitelist(&rel_path, name, &path).await {
                         let _ = if path.is_dir() {
                             std::fs::remove_dir_all(&path)
                         } else {

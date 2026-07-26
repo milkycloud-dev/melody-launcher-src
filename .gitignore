@@ -91,3 +91,11 @@ news.json
 changelog*
 *.log
 
+
+# Server credentials — NEVER commit
+creds/
+*.creds
+creds.txt
+
+# CLI-конфиг с реквизитами сервера / CLI server credentials config
+windows-runs/server.local.json

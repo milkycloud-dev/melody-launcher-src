@@ -17,7 +17,7 @@ import { IoExitOutline, IoPlayOutline } from "react-icons/io5";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { exit } from "@tauri-apps/plugin-process";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openExternalSafely } from "../../utils/safeOpen";
 import SettingsModal from "../settings/SettingsModal";
 import Modal from "../modal/Modal";
 import SidebarProgress from "../progress/SidebarProgress";
@@ -262,14 +262,7 @@ const Sidebar = () => {
   };
 
   // Открыть ссылку в системном браузере / Open link in system browser
-  const openLink = async (url: string) => {
-    if (!url) return;
-    try {
-      await openUrl(url);
-    } catch {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
-  };
+  const openLink = (url: string) => openExternalSafely(url);
 
   const isLoading = status === "loading";
   const isLaunched = status === "launched";
