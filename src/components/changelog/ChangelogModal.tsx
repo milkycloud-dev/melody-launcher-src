@@ -220,12 +220,6 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
               })}
           </div>
 
-          {/* Подвал / Footer */}
-          <div className="px-5 py-3 border-t border-white/5 shrink-0">
-            <p className="text-[10px] text-gray-400/90 text-center tracking-wide">
-              Сборка и разработка — MilkyDev
-            </p>
-          </div>
         </div>
       </div>
     </Portal>
