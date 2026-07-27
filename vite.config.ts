@@ -2,8 +2,39 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
+import { readFileSync } from "node:fs";
+
+// package.json читается через fs, а не через import с атрибутом type: "json".
+// Импорт JSON потребовал бы resolveJsonModule в tsconfig.node.json и поддержки
+// import attributes и сборщиком, и Node — лишние точки отказа в CI.
+//
+// package.json is read via fs rather than an import with a type: "json"
+// attribute. A JSON import would require resolveJsonModule in tsconfig.node.json
+// plus import-attribute support in both the bundler and Node — extra CI failure
+// points for no benefit.
+const pkg = JSON.parse(
+  readFileSync(new URL("./package.json", import.meta.url), "utf-8"),
+) as { version: string };
+
 // Конфигурация Vite для фронтенда / Vite configuration for frontend
 export default defineConfig({
+  // Версия и дата сборки подставляются на этапе компиляции из package.json.
+  // Раньше версия была захардкожена в Sidebar.tsx и молча устаревала при каждом
+  // релизе: интерфейс показывал игроку версию, которой он уже не пользуется.
+  //
+  // The version and build date are injected at compile time from package.json.
+  // The version used to be hardcoded in Sidebar.tsx and silently went stale on
+  // every release: the UI showed the player a version they were no longer running.
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+    __BUILD_DATE__: JSON.stringify(
+      new Date().toLocaleDateString("ru-RU", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+      }),
+    ),
+  },
   // Плагины React и TailwindCSS / React and TailwindCSS plugins
   plugins: [react(), tailwindcss()],
   // Предотвращаем очистку консоли Rust / Prevent clearing Rust console

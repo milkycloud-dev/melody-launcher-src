@@ -1,13 +1,22 @@
 @echo off
 chcp 65001 >nul
 :: =============================================================================
-:: Запуск NoteBuns Launcher v4.4.0 (релизная portable-сборка)
-:: Launch NoteBuns Launcher v4.4.0 (release portable build)
+:: Запуск NoteBuns Launcher (релизная portable-сборка)
+:: Launch NoteBuns Launcher (release portable build)
+::
+:: Версия задаётся ОДНОЙ переменной ниже. Раньше она была продублирована в
+:: четырёх местах, включая имя exe, и при выпуске новой версии скрипт молча
+:: продолжал искать старый файл.
+::
+:: The version is set by the SINGLE variable below. It used to be duplicated in
+:: four places, including the exe name, so on a new release this script silently
+:: kept looking for the old file.
 :: =============================================================================
 
-set "LAUNCHER=releases\NoteBuns-Portable-V4.4.0.exe"
+set "VERSION=5.0.0"
+set "LAUNCHER=releases\NoteBuns-Portable-V%VERSION%.exe"
 
-echo [INFO] NoteBuns Launcher v4.4.0 · milkycloud
+echo [INFO] NoteBuns Launcher v%VERSION% · milkycloud
 
 
 echo [INFO] Путь / Path: %~dp0%LAUNCHER%

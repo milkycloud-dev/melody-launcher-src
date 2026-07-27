@@ -415,8 +415,8 @@ const Sidebar = () => {
             className="text-[10px] text-gray-700/60 font-medium tracking-widest cursor-default select-none"
           >
             {showMilky
-              ? "MilkyCloud © 2026 All Rights Reserved (Сборка 25.07.2026)"
-              : "v4.4.0"}
+              ? `MilkyCloud © 2026 All Rights Reserved (Сборка ${__BUILD_DATE__})`
+              : `v${__APP_VERSION__}`}
           </span>
         </div>
       </div>
