@@ -665,6 +665,63 @@ fn await_predecessor_exit() {
     );
 }
 
+/// Создаёт ярлык лаунчера на рабочем столе, если его там ещё нет.
+///
+/// Ярлык создаётся ОДИН раз: если файл уже существует, функция ничего не делает.
+/// Пересоздавать его при каждом запуске нельзя — игрок, удаливший ярлык
+/// намеренно, получал бы его обратно после каждого старта.
+///
+/// Формат `.url` выбран сознательно вместо `.lnk`. Полноценный ярлык Windows
+/// требует COM-интерфейса IShellLink, то есть блоков `unsafe`, либо вызова
+/// PowerShell. Запуск интерпретатора ради создания файла на рабочем столе — как
+/// раз тот приём, по которому эвристики антивирусов опознают нежелательное ПО,
+/// и мы его специально убрали из процедуры обновления. `.url` — это обычный
+/// текстовый файл в формате INI, он не требует ни того, ни другого.
+///
+/// Creates a desktop shortcut for the launcher when one is not there yet.
+///
+/// The shortcut is created ONCE: if the file already exists the function does
+/// nothing. Recreating it on every start is not acceptable — a player who
+/// deliberately deleted the shortcut would get it back after each launch.
+///
+/// The `.url` format is a deliberate choice over `.lnk`. A full Windows shortcut
+/// requires the IShellLink COM interface, meaning `unsafe` blocks, or a call to
+/// PowerShell. Spawning an interpreter just to create a file on the desktop is
+/// precisely the pattern antivirus heuristics use to identify unwanted software,
+/// and we removed it from the update procedure on purpose. A `.url` is a plain
+/// INI text file and needs neither.
+#[cfg(target_os = "windows")]
+fn ensure_desktop_shortcut() {
+    let Some(desktop) = dirs::desktop_dir() else {
+        return;
+    };
+    let shortcut = desktop.join("NoteBuns.url");
+    if shortcut.exists() {
+        return;
+    }
+
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let exe_path = exe.to_string_lossy().replace('\\', "/");
+
+    let content = format!(
+        "[InternetShortcut]\r\nURL=file:///{}\r\nIconFile={}\r\nIconIndex=0\r\n",
+        exe_path,
+        exe.to_string_lossy()
+    );
+
+    // Неудача не критична: отсутствие ярлыка не мешает пользоваться лаунчером.
+    // A failure is not critical: a missing shortcut does not prevent using the launcher.
+    match std::fs::write(&shortcut, content) {
+        Ok(()) => tracing::info!("[Shortcut] Ярлык создан: {:?}", shortcut),
+        Err(e) => tracing::debug!("[Shortcut] Не удалось создать ярлык: {}", e),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn ensure_desktop_shortcut() {}
+
 /// Удаляет файлы, оставшиеся от предыдущего обновления.
 ///
 /// Старый лаунчер нельзя удалить, пока он выполняется, поэтому обновление
@@ -1467,6 +1524,10 @@ fn main() {
             // 0. Уборка файлов, оставшихся от предыдущего обновления.
             // Cleanup of files left over from a previous update.
             cleanup_update_leftovers();
+
+            // 0.5. Ярлык на рабочем столе — создаётся один раз, если его нет.
+            // Desktop shortcut — created once, when absent.
+            ensure_desktop_shortcut();
 
             // Инициализация конфигурации пользователя
             let config = launcher::config::get_config(app.handle().clone());

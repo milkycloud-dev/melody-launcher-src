@@ -53,6 +53,7 @@ export default function PlaySplashOverlay() {
     if (!ctx) return;
 
     let animId: number;
+    let running = false;
     let particles: Minecraft3DParticle[] = [];
 
     const triggerExplosion = () => {
@@ -89,13 +90,39 @@ export default function PlaySplashOverlay() {
           colorType: types[Math.floor(Math.random() * types.length)],
         });
       }
+
+      // Цикл мог остановиться после прошлого залпа — поднимаем его снова.
+      // The loop may have stopped after the previous burst — start it again.
+      if (!running) {
+        running = true;
+        animId = requestAnimationFrame(render);
+      }
     };
 
     // Слушаем эвент клика по кнопке Играть
     window.addEventListener("play-started", triggerExplosion);
 
     const render = () => {
-      if (particles.length > 0) {
+      // Цикл живёт только пока есть что рисовать.
+      //
+      // Раньше requestAnimationFrame планировался безусловно и крутился всё
+      // время работы лаунчера, вызывая clearRect по 60 раз в секунду при пустом
+      // экране. Теперь после последней частицы цикл останавливается и
+      // запускается заново только по нажатию «Играть».
+      //
+      // The loop only lives while there is something to draw.
+      //
+      // requestAnimationFrame used to be scheduled unconditionally and ran for
+      // the entire launcher lifetime, calling clearRect 60 times a second on an
+      // empty screen. It now stops after the last particle and restarts only
+      // when "Play" is pressed.
+      if (particles.length === 0) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        running = false;
+        return;
+      }
+
+      {
         if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
           canvas.width = window.innerWidth;
           canvas.height = window.innerHeight;
@@ -142,37 +169,42 @@ export default function PlaySplashOverlay() {
             continue;
           }
 
+          const img = texturesRef.current[p.colorType];
+
+          // Без загруженной текстуры блок не рисуется вовсе.
+          //
+          // Раньше здесь была запасная заливка сплошным цветом — те самые
+          // «слаймы», которые появлялись, пока текстуры ещё не подгрузились.
+          // Пропустить кадр незаметно, а цветной квадрат вместо блока заметен
+          // сразу.
+          //
+          // Without a loaded texture the block is not drawn at all.
+          //
+          // This used to fall back to a solid colour fill — the "slime" squares
+          // that appeared while the textures were still loading. Skipping a frame
+          // goes unnoticed; a coloured square instead of a block does not.
+          if (!img || !img.complete || img.naturalWidth === 0) {
+            continue;
+          }
+
           ctx.save();
           ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
           ctx.translate(screenX, screenY);
           ctx.rotate(p.rotation);
 
-          const img = texturesRef.current[p.colorType];
-          if (img && img.complete && img.naturalWidth > 0) {
-            ctx.imageSmoothingEnabled = false; // 100% пиксельная четкость
-            ctx.shadowColor = `rgba(0, 0, 0, ${Math.min(0.8, scale * 0.25)})`;
-            ctx.shadowBlur = 10 * scale;
-            ctx.drawImage(img, -renderSize / 2, -renderSize / 2, renderSize, renderSize);
-          } else {
-            ctx.fillStyle = "#38bdf8";
-            ctx.fillRect(-renderSize / 2, -renderSize / 2, renderSize, renderSize);
-          }
+          ctx.imageSmoothingEnabled = false; // 100% пиксельная четкость
+          ctx.drawImage(img, -renderSize / 2, -renderSize / 2, renderSize, renderSize);
 
-          ctx.shadowColor = "transparent";
           ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
           ctx.lineWidth = Math.max(1, 1.5 * Math.min(3, scale));
           ctx.strokeRect(-renderSize / 2, -renderSize / 2, renderSize, renderSize);
 
           ctx.restore();
         }
-      } else {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
       }
 
       animId = requestAnimationFrame(render);
     };
-
-    render();
 
     return () => {
       window.removeEventListener("play-started", triggerExplosion);
