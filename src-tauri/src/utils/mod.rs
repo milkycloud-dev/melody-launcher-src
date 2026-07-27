@@ -9,3 +9,4 @@
 pub mod fetchmanifest;
 pub mod hash;
 pub mod crash_log_handler;
+pub mod mirrors;

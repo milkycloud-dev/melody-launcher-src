@@ -1257,11 +1257,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 /// Fetch news from /cloud/news/news_v3.json.
 /// Empty list or an error => the frontend activates the two default cards.
 #[tauri::command]
-async fn fetch_news() -> Result<Vec<NewsItem>, String> {
-    let url = format!(
-        "https://download.inflexus.world/cloud/news/news_v3.json?t={}",
-        cache_bust_ts()
-    );
+async fn fetch_news(app: AppHandle) -> Result<Vec<NewsItem>, String> {
     let client = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(5))
         .timeout(std::time::Duration::from_secs(15))
@@ -1269,17 +1265,25 @@ async fn fetch_news() -> Result<Vec<NewsItem>, String> {
         .build()
         .map_err(|e| format!("HTTP client error: {}", e))?;
 
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("Новости недоступны: {}", e))?;
-    if !resp.status().is_success() {
-        return Err(format!("Новости недоступны: HTTP {}", resp.status()));
-    }
-    resp.json::<Vec<NewsItem>>()
-        .await
-        .map_err(|e| format!("Ошибка парсинга новостей: {}", e))
+    // Порядок зеркал берётся из настроек, встроенные адреса дописываются в хвост.
+    // Раньше адрес был один: падение домена означало отсутствие новостей.
+    // The mirror order comes from the settings, the built-ins are appended.
+    // The address used to be single: losing that domain meant no news at all.
+    let cached = launcher::config::get_remote_config(app);
+    let mirrors = utils::mirrors::resolve_mirrors(
+        &cached.news_mirrors,
+        utils::mirrors::NEWS_MIRRORS,
+    );
+
+    let (source, body) =
+        utils::mirrors::fetch_first_available(&client, &mirrors, utils::mirrors::cache_buster())
+            .await
+            .ok_or_else(|| "Новости недоступны: ни одно зеркало не ответило".to_string())?;
+
+    tracing::info!("[News] Новости загружены с {}", source);
+
+    serde_json::from_str::<Vec<NewsItem>>(&body)
+        .map_err(|e| format!("Ошибка парсинга новостей с {}: {}", source, e))
 }
 
 // =============================================================================

@@ -266,6 +266,28 @@ pub struct RemoteConfig {
     /// Additional global JVM arguments that will be added to all clients
     #[serde(default)]
     pub java_args: String,
+
+    // =========================================================================
+    // Зеркала источников / Source mirrors
+    // =========================================================================
+    // Порядок задаётся здесь, поэтому переезд на другой домен не требует
+    // выпуска новой версии лаунчера. Встроенные адреса всегда дописываются в
+    // конец списка как страховка, см. utils::mirrors::resolve_mirrors.
+    //
+    // The order is set here, so moving to a different domain does not require
+    // shipping a new launcher build. The built-in addresses are always appended
+    // as a safety net, see utils::mirrors::resolve_mirrors.
+    /// Зеркала настроек / Settings mirrors
+    #[serde(default)]
+    pub settings_mirrors: Vec<String>,
+
+    /// Зеркала новостей / News mirrors
+    #[serde(default)]
+    pub news_mirrors: Vec<String>,
+
+    /// Зеркала индекса сборки / Modpack index mirrors
+    #[serde(default)]
+    pub index_mirrors: Vec<String>,
 }
 
 /// Функции для предоставления значений по умолчанию (для serde deserialization)
@@ -287,6 +309,11 @@ impl Default for RemoteConfig {
             launcher_bg: "".to_string(),
             launcher_logo: "".to_string(),
             java_args: "".to_string(),
+            // Пустые списки: встроенные зеркала подставит resolve_mirrors.
+            // Empty lists: resolve_mirrors supplies the built-in mirrors.
+            settings_mirrors: Vec::new(),
+            news_mirrors: Vec::new(),
+            index_mirrors: Vec::new(),
         }
     }
 }
@@ -513,36 +540,32 @@ pub async fn fetch_remote_settings(app: AppHandle) -> Result<RemoteConfig, Strin
         .build()
         .map_err(|e| format!("HTTP client error: {}", e))?;
 
-    // Метка времени для обхода кэша GitHub (CDN кэширует raw-файлы ~5 минут).
-    // Timestamp to bypass GitHub cache (the CDN caches raw files for ~5 minutes).
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let ts = crate::utils::mirrors::cache_buster();
 
-    // Попытка 1: GitHub (основной источник) / Attempt 1: GitHub (primary)
+    // Зеркала берутся из уже сохранённых настроек: если сервер в прошлый раз
+    // сообщил новый адрес, он будет опрошен и в этот раз — даже когда GitHub
+    // недоступен. Встроенные адреса всегда дописываются в хвост.
+    //
+    // The mirror list comes from the settings already on disk: if the server
+    // announced a new address last time, it is queried this time too — even when
+    // GitHub is unreachable. The built-ins are always appended.
+    let cached = get_remote_config(app.clone());
+    let mirrors = crate::utils::mirrors::resolve_mirrors(
+        &cached.settings_mirrors,
+        crate::utils::mirrors::SETTINGS_MIRRORS,
+    );
+
     let mut remote: Option<RemoteConfig> = None;
-
-    let primary_url = format!("{}?t={}", REMOTE_SETTINGS_PRIMARY, ts);
-    if let Ok(resp) = client.get(&primary_url).send().await {
-        if resp.status().is_success() {
-            if let Ok(config) = resp.json::<RemoteConfig>().await {
+    if let Some((source, body)) =
+        crate::utils::mirrors::fetch_first_available(&client, &mirrors, ts).await
+    {
+        match serde_json::from_str::<RemoteConfig>(&body) {
+            Ok(config) => {
+                tracing::info!("Remote settings загружены с {}", source);
                 remote = Some(config);
-                tracing::info!("Remote settings загружены с GitHub / Remote settings loaded from GitHub");
             }
-        }
-    }
-
-    // Попытка 2: Сервер (резервный) / Attempt 2: Server (fallback)
-    if remote.is_none() {
-        tracing::warn!("GitHub недоступен для settings, пробуем сервер... / GitHub unavailable for settings, trying server...");
-        let fallback_url = format!("{}?t={}", REMOTE_SETTINGS_FALLBACK, ts);
-        if let Ok(resp) = client.get(&fallback_url).send().await {
-            if resp.status().is_success() {
-                if let Ok(config) = resp.json::<RemoteConfig>().await {
-                    remote = Some(config);
-                    tracing::info!("Remote settings загружены с резервного сервера / Remote settings loaded from fallback server");
-                }
+            Err(e) => {
+                tracing::warn!("Некорректный settings.json с {}: {}", source, e);
             }
         }
     }

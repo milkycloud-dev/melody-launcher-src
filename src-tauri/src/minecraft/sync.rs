@@ -226,24 +226,40 @@ pub fn is_user_owned(rel: &str, user_owned: &[String]) -> bool {
     })
 }
 
-pub async fn fetch_index_v3() -> Result<IndexV3, String> {
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let url = format!("{}?t={}", INDEX_V3_URL, ts);
+/// Загружает индекс сборки, опрашивая все зеркала одновременно.
+///
+/// Раньше адрес был один и жёстко зашитый: недоступность домена означала, что
+/// игрок не может запустить игру вообще, и починить это можно было только
+/// выпуском новой версии лаунчера. Порядок зеркал задаётся в settings.json.
+///
+/// Loads the modpack index, querying every mirror in parallel.
+///
+/// The address used to be single and hardcoded: losing that domain meant players
+/// could not launch the game at all, fixable only by shipping a new build. The
+/// mirror order is configured in settings.json.
+pub async fn fetch_index_v3_from(mirrors: &[String]) -> Result<IndexV3, String> {
     let client = crate::utils::fetchmanifest::build_client()?;
-    let resp = client
-        .get(&url)
-        .send()
+    let ts = crate::utils::mirrors::cache_buster();
+
+    let list = crate::utils::mirrors::resolve_mirrors(mirrors, crate::utils::mirrors::INDEX_MIRRORS);
+
+    let (source, body) = crate::utils::mirrors::fetch_first_available(&client, &list, ts)
         .await
-        .map_err(|e| format!("Ошибка соединения (index_v3): {}", e))?;
-    if !resp.status().is_success() {
-        return Err(format!("Сервер вернул ошибку для index_v3: {}", resp.status()));
-    }
-    resp.json::<IndexV3>()
-        .await
-        .map_err(|e| format!("Ошибка парсинга index_v3.json: {}", e))
+        .ok_or_else(|| {
+            "Ни одно зеркало индекса сборки не ответило. Проверьте подключение к интернету."
+                .to_string()
+        })?;
+
+    tracing::info!("[Sync] Индекс сборки загружен с {}", source);
+
+    serde_json::from_str::<IndexV3>(&body)
+        .map_err(|e| format!("Ошибка парсинга index_v3.json с {}: {}", source, e))
+}
+
+/// Совместимость с вызовами без списка зеркал — используются встроенные.
+/// Compatibility for callers without a mirror list — the built-ins are used.
+pub async fn fetch_index_v3() -> Result<IndexV3, String> {
+    fetch_index_v3_from(&[]).await
 }
 
 // =============================================================================
