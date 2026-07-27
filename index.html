@@ -210,6 +210,18 @@
           }
 
           function drawMinecraftBlock(ctx, p) {
+            const img = textures[p.type];
+
+            // Пока текстура не загружена, блок не рисуется вовсе.
+            // Здесь стояла запасная заливка сплошным цветом — те самые квадраты,
+            // которые мелькали на стартовом экране до подгрузки текстур.
+            // Until the texture is loaded the block is not drawn at all.
+            // This used to fall back to a solid colour fill — the squares that
+            // flashed on the splash screen before the textures arrived.
+            if (!img || !img.complete || img.naturalWidth === 0) {
+              return;
+            }
+
             ctx.save();
             ctx.translate(p.x, p.y);
             ctx.rotate(p.rotation);
@@ -218,21 +230,10 @@
             const s = p.size;
             const hs = s / 2;
 
-            // Тень блока
-            ctx.shadowColor = 'rgba(0,0,0,0.6)';
-            ctx.shadowBlur = 12;
-
-            const img = textures[p.type];
-            if (img && img.complete && img.naturalWidth > 0) {
-              ctx.imageSmoothingEnabled = false; // Отключаем размытие для реального пиксель-арта
-              ctx.drawImage(img, -hs, -hs, s, s);
-            } else {
-              ctx.fillStyle = '#38bdf8';
-              ctx.fillRect(-hs, -hs, s, s);
-            }
+            ctx.imageSmoothingEnabled = false; // Отключаем размытие для реального пиксель-арта
+            ctx.drawImage(img, -hs, -hs, s, s);
 
             // Четкая обводка пиксельного блока
-            ctx.shadowColor = 'transparent';
             ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
             ctx.lineWidth = 1.5;
             ctx.strokeRect(-hs, -hs, s, s);
