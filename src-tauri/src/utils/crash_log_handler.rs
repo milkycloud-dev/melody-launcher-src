@@ -135,14 +135,6 @@ pub(crate) const LAUNCHER_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION")
 /// Default nickname when the player has not set one yet
 const DEFAULT_USERNAME: &str = "Player";
 
-/// Сервисы определения внешнего IP (по порядку, с откатом)
-/// External IP lookup services (in order, with fallback)
-const IP_LOOKUP_SERVICES: [&str; 3] = [
-    "https://api.ipify.org",
-    "https://icanhazip.com",
-    "https://ifconfig.me/ip",
-];
-
 const UNKNOWN_IP: &str = "0.0.0.0";
 const UNKNOWN_CPU: &str = "Unknown CPU";
 const TIME_FORMAT: &str = "%H:%M:%S";
@@ -404,7 +396,7 @@ pub fn init_crash_reporter(username: String, _memory_mb: u32, send_crash_logs: b
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
 
         let hwid = generate_hwid();
-        let ip = resolve_external_ip().await.unwrap_or_else(|| UNKNOWN_IP.to_string());
+        let ip = resolve_client_ip().unwrap_or_else(|| UNKNOWN_IP.to_string());
         let (moscow_time, local_time) = format_timestamps();
 
         let mut system = System::new_all();
@@ -458,7 +450,7 @@ pub fn init_crash_reporter(username: String, _memory_mb: u32, send_crash_logs: b
 /// e2 — старт игровой сессии / game session start
 pub async fn on_session_start(username: &str) {
     let hwid = generate_hwid();
-    let ip = resolve_external_ip().await.unwrap_or_else(|| UNKNOWN_IP.to_string());
+    let ip = resolve_client_ip().unwrap_or_else(|| UNKNOWN_IP.to_string());
     let (moscow_time, local_time) = format_timestamps();
 
     let message = format!(
@@ -471,7 +463,7 @@ pub async fn on_session_start(username: &str) {
 /// e3 — конец игровой сессии / game session end
 pub async fn on_session_end(username: &str, exit_code: Option<i32>) {
     let hwid = generate_hwid();
-    let ip = resolve_external_ip().await.unwrap_or_else(|| UNKNOWN_IP.to_string());
+    let ip = resolve_client_ip().unwrap_or_else(|| UNKNOWN_IP.to_string());
     let (moscow_time, local_time) = format_timestamps();
     let code = exit_code.map(|c| c.to_string()).unwrap_or_else(|| "0".to_string());
 
@@ -485,7 +477,7 @@ pub async fn on_session_end(username: &str, exit_code: Option<i32>) {
 /// e4 — выход из лаунчера / launcher exit
 pub async fn on_app_exit(username: &str) {
     let hwid = generate_hwid();
-    let ip = resolve_external_ip().await.unwrap_or_else(|| UNKNOWN_IP.to_string());
+    let ip = resolve_client_ip().unwrap_or_else(|| UNKNOWN_IP.to_string());
     let (moscow_time, local_time) = format_timestamps();
 
     let message = format!(
@@ -499,7 +491,7 @@ pub async fn on_app_exit(username: &str) {
 /// e5 — security event (anti-cheat trigger).
 pub async fn report_security_event(username: &str, file_or_process: &str, reason: &str) {
     let hwid = generate_hwid();
-    let ip = resolve_external_ip().await.unwrap_or_else(|| UNKNOWN_IP.to_string());
+    let ip = resolve_client_ip().unwrap_or_else(|| UNKNOWN_IP.to_string());
     let (moscow_time, local_time) = format_timestamps();
 
     let message = format!(
@@ -547,7 +539,7 @@ pub async fn dispatch_crash_report(
     let (moscow_time, local_time) = format_timestamps();
     let code = exit_code.map(|c| c.to_string()).unwrap_or_else(|| "0".to_string());
     let hwid = generate_hwid();
-    let ip = resolve_external_ip().await.unwrap_or_else(|| UNKNOWN_IP.to_string());
+    let ip = resolve_client_ip().unwrap_or_else(|| UNKNOWN_IP.to_string());
     let file_b64 =
         base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &attachment);
 
@@ -620,22 +612,55 @@ pub fn find_latest_crash_log(game_dir: &Path) -> Option<PathBuf> {
 // Внешний IP / External IP
 // =============================================================================
 
-/// Определяет внешний IP через несколько сервисов с откатом.
-/// Resolves the external IP via several services with fallback.
-async fn resolve_external_ip() -> Option<String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-        .ok()?;
-
-    for url in IP_LOOKUP_SERVICES {
-        if let Ok(response) = client.get(url).send().await {
-            if let Ok(text) = response.text().await {
-                let cleaned = text.trim().to_string();
-                // Верхняя граница — длина максимального IPv6 с зоной
-                // Upper bound is the length of a maximal IPv6 with a zone
-                if !cleaned.is_empty() && cleaned.len() <= 45 {
-                    return Some(cleaned);
+/// Определяет IP исходящего сетевого интерфейса машины — нативно, без сети.
+///
+/// Раньше здесь опрашивались три ЧУЖИХ сервиса (api.ipify.org, icanhazip.com,
+/// ifconfig.me). Для поведенческих эвристик антивирусов запросы к сторонним
+/// сервисам определения IP — характерный признак инфостилера, который выясняет,
+/// где он оказался. Плюс это три исходящих соединения к доменам, не имеющим
+/// отношения к проекту.
+///
+/// Теперь адрес берётся у самой ОС. `connect` на UDP-сокете НЕ отправляет ни
+/// одного пакета: он лишь заставляет ядро выбрать маршрут и назначить сокету
+/// локальный адрес того интерфейса, через который пошёл бы трафик. Читаем этот
+/// адрес — и всё, сетевой активности ноль.
+///
+/// ВАЖНО: это адрес интерфейса, а не публичный IP. За NAT они различаются, и
+/// узнать публичный адрес «нативно» в принципе невозможно — его знает только
+/// удалённая сторона. Публичный IP берётся НА СЕРВЕРЕ из源 соединения: он и так
+/// присутствует в каждом POST телеметрии, дублировать его с клиента незачем.
+///
+/// Resolves the machine's outbound interface IP — natively, with no network.
+///
+/// This used to query three THIRD-PARTY services (api.ipify.org, icanhazip.com,
+/// ifconfig.me). For behavioural antivirus heuristics, requests to external
+/// IP-lookup services are a hallmark of an infostealer working out where it has
+/// landed. They are also three outbound connections to domains unrelated to the
+/// project.
+///
+/// The address now comes from the OS itself. `connect` on a UDP socket sends NO
+/// packets: it only makes the kernel pick a route and assign the socket the
+/// local address of the interface the traffic would leave through. Reading that
+/// address costs zero network activity.
+///
+/// IMPORTANT: this is the interface address, not the public IP. Behind NAT they
+/// differ, and obtaining the public address "natively" is fundamentally
+/// impossible — only the remote peer knows it. The public IP is taken ON THE
+/// SERVER from the connection source: it is already present on every telemetry
+/// POST, so there is no reason to duplicate it from the client.
+fn resolve_client_ip() -> Option<String> {
+    // Адрес назначения нужен только для выбора маршрута, соединение не
+    // устанавливается и трафик не идёт.
+    // The destination is only used to select a route; no connection is
+    // established and no traffic flows.
+    for probe in ["1.1.1.1:80", "8.8.8.8:80"] {
+        if let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") {
+            if socket.connect(probe).is_ok() {
+                if let Ok(addr) = socket.local_addr() {
+                    let ip = addr.ip();
+                    if !ip.is_unspecified() && !ip.is_loopback() {
+                        return Some(ip.to_string());
+                    }
                 }
             }
         }

@@ -1,7 +1,7 @@
 [package]
 # Метаданные пакета / Package metadata
 name = "NoteBuns"
-version = "5.0.1"
+version = "5.0.2"
 
 
 description = "Melody Launcher for NoteBuns"
@@ -91,13 +91,23 @@ opt-level = 3 # Максимальная оптимизация по скоро�
 codegen-units = 1 # Улучшает оптимизацию за счет времени компиляции / Improves optimization at cost of compile time
 panic = "abort" # Немедленное завершение при панике / Immediate abort on panic
 
-# Раньше здесь стоял `strip = true`, который срезает И отладочную информацию,
-# И таблицу символов. Бинарник без символов неотличим от распакованного в
-# память пейлоада, и это прямой вклад в ложные срабатывания. `"debuginfo"`
-# убирает вес отладочных данных, но оставляет таблицу символов читаемой.
+# Раньше здесь стоял `strip = true`, срезающий и отладочную информацию, и
+# таблицу символов. `"debuginfo"` сохраняет debug-directory и ссылку на PDB.
 #
-# This used to be `strip = true`, which removes BOTH the debug info AND the
-# symbol table. A symbol-less binary is indistinguishable from a payload
-# unpacked into memory, and that directly feeds false positives. `"debuginfo"`
-# drops the weight of the debug data but leaves the symbol table readable.
+# Замер на реальной сборке Windows (MSVC): в exe 1002 пути к исходникам и 72
+# имени модулей — бинарник читаемый, на упакованный не похож. При этом важно
+# не переоценивать этот флаг: на MSVC символы Rust живут в отдельном .pdb и в
+# exe их нет в любом случае, поэтому на Windows strip влияет заметно слабее,
+# чем на ELF. Основная причина антивирусных детектов — ОТСУТСТВИЕ ПОДПИСИ,
+# а не этот параметр.
+#
+# This used to be `strip = true`, cutting both the debug info and the symbol
+# table. `"debuginfo"` keeps the debug directory and the PDB reference.
+#
+# Measured on a real Windows (MSVC) build: the exe holds 1002 source paths and
+# 72 module names — it is readable and does not resemble a packed binary. Do not
+# overestimate this flag though: on MSVC the Rust symbols live in a separate
+# .pdb and are absent from the exe either way, so strip matters far less on
+# Windows than on ELF. The dominant cause of antivirus detections is the MISSING
+# CODE SIGNATURE, not this setting.
 strip = "debuginfo"

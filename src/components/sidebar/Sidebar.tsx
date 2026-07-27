@@ -19,6 +19,7 @@ import { listen } from "@tauri-apps/api/event";
 import { exit } from "@tauri-apps/plugin-process";
 import { openExternalSafely } from "../../utils/safeOpen";
 import SettingsModal from "../settings/SettingsModal";
+import ChangelogModal from "../changelog/ChangelogModal";
 import Modal from "../modal/Modal";
 import SidebarProgress from "../progress/SidebarProgress";
 import { FaShop, FaDiscord, FaCopy } from "react-icons/fa6";
@@ -143,6 +144,8 @@ const Sidebar = () => {
   const [crashModal, setCrashModal] = useState(false);
   const [diagCopied, setDiagCopied] = useState(false);
   const [showMilky, setShowMilky] = useState(false);
+  // Окно со списком изменений / Changelog window
+  const [changelogOpen, setChangelogOpen] = useState(false);
 
   // Пользовательский конфиг — локально; серверный — из общего контекста
   // (обновляется на лету, когда провайдер подтянет свежие настройки).
@@ -409,7 +412,10 @@ const Sidebar = () => {
           <IoExitOutline className="text-lg shrink-0" />
           <span>Выход</span>
         </button>
-        <div className="flex items-center justify-center gap-1.5 mt-2 select-none">
+        {/* Версия сверху, список изменений снизу — тем же цветом,
+            подчёркивание появляется только при наведении.
+            Version on top, changelog below — same colour, underline only on hover. */}
+        <div className="flex flex-col items-center gap-0.5 mt-2 select-none">
           <span
             onClick={() => setShowMilky((prev) => !prev)}
             className="text-[10px] text-gray-500/85 font-medium tracking-widest cursor-default select-none"
@@ -418,10 +424,22 @@ const Sidebar = () => {
               ? `MilkyCloud © 2026 All Rights Reserved (Сборка ${__BUILD_DATE__})`
               : `v${__APP_VERSION__}`}
           </span>
+          <button
+            onClick={() => setChangelogOpen(true)}
+            className="text-[10px] text-gray-500/85 font-medium tracking-widest cursor-pointer bg-transparent border-0 p-0 no-underline hover:underline underline-offset-2 transition-colors hover:text-gray-400"
+          >
+            Список изменений
+          </button>
         </div>
       </div>
 
       {/* Модальные окна / Modals */}
+      <ChangelogModal
+        open={changelogOpen}
+        onClose={() => setChangelogOpen(false)}
+        currentVersion={__APP_VERSION__}
+      />
+
       <SettingsModal
         open={settingsOpen}
         onClose={() => {

@@ -91,6 +91,17 @@ news.json
 changelog*
 *.log
 
+# Список изменений лаунчера и его окно — правило changelog* выше пришло из
+# чистки newsmaker и случайно перекрывало их. Лаунчер тянет changelog.json
+# с GitHub в рантайме, поэтому файл ОБЯЗАН быть в репозитории.
+#
+# The launcher changelog and its window — the changelog* rule above came from
+# the newsmaker purge and accidentally covered them. The launcher fetches
+# changelog.json from GitHub at runtime, so the file MUST be in the repository.
+!changelog.json
+!src/components/changelog/
+!src/components/changelog/**
+
 
 # Server credentials — NEVER commit
 creds/

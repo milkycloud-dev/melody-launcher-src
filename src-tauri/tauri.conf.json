@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "NoteBuns",
-  "version": "5.0.1",
+  "version": "5.0.2",
 
 
   "identifier": "com.inflexus.notebuns",
@@ -38,7 +38,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "app", "dmg", "appimage"],
+    "targets": ["app", "dmg", "appimage"],
     "publisher": "MilkyCloud",
     "copyright": "Copyright (c) 2026 MilkyCloud",
     "category": "Game",

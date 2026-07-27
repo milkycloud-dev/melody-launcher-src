@@ -1,0 +1,212 @@
+// =============================================================================
+// Список изменений / Changelog modal
+// =============================================================================
+//
+// Список версий подтягивается с GitHub на лету, поэтому его можно править без
+// выпуска новой сборки лаунчера: достаточно обновить changelog.json в
+// репозитории. При недоступности сети показывается понятная ошибка, а не
+// пустое окно.
+//
+// The version list is fetched from GitHub at runtime, so it can be edited
+// without shipping a new launcher build: updating changelog.json in the
+// repository is enough. When the network is unavailable a clear error is shown
+// instead of an empty window.
+// =============================================================================
+
+import { useEffect, useState } from "react";
+import { IoClose } from "react-icons/io5";
+import { CgSpinner } from "react-icons/cg";
+import { Portal } from "../Portal";
+
+/** Одна версия в списке изменений / A single version entry */
+type ChangelogVersion = {
+  version: string;
+  date: string;
+  author: string;
+  changes: string[];
+};
+
+type ChangelogFile = {
+  maintainer?: string;
+  versions: ChangelogVersion[];
+};
+
+/**
+ * Адрес файла со списком изменений. Кэш обходится параметром `?t=`, иначе
+ * GitHub отдаёт устаревшую копию из CDN и игрок не увидит свежие записи.
+ *
+ * Changelog file URL. The cache is bypassed via `?t=`, otherwise GitHub serves
+ * a stale CDN copy and the player never sees fresh entries.
+ */
+const CHANGELOG_URL =
+  "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-src/main/changelog.json";
+
+type Props = {
+  open: boolean;
+  onClose: () => void;
+  /** Версия текущей сборки — подсвечивается в списке / Current build version, highlighted in the list */
+  currentVersion: string;
+};
+
+const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
+  const [versions, setVersions] = useState<ChangelogVersion[] | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+
+    // Флаг защищает от установки состояния после закрытия окна.
+    // The flag guards against setting state after the window is closed.
+    let active = true;
+    setLoading(true);
+    setError("");
+
+    fetch(`${CHANGELOG_URL}?t=${Date.now()}`)
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json() as Promise<ChangelogFile>;
+      })
+      .then((data) => {
+        if (!active) return;
+        setVersions(Array.isArray(data.versions) ? data.versions : []);
+      })
+      .catch(() => {
+        if (!active) return;
+        setError("Не удалось загрузить список изменений. Проверьте подключение.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  // Escape закрывает окно / Escape closes the window
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <Portal>
+      <div
+        className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+        onClick={onClose}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Список изменений"
+          className="w-[34rem] max-w-full max-h-[80vh] flex flex-col rounded-2xl bg-[#1B1B1F] border border-sky-500/25 shadow-[0_0_50px_rgba(14,165,233,0.18)] overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Заголовок / Header */}
+          <div className="flex items-center justify-between px-5 py-4 border-b border-white/5 shrink-0">
+            <div className="flex flex-col">
+              <span className="text-sm font-bold text-white tracking-wide">
+                Список изменений
+              </span>
+              <span className="text-[10px] text-gray-500 tracking-wider mt-0.5">
+                NoteBuns Launcher
+              </span>
+            </div>
+            <button
+              onClick={onClose}
+              aria-label="Закрыть"
+              className="text-gray-500 hover:text-white transition-colors cursor-pointer p-1 rounded-lg hover:bg-white/5"
+            >
+              <IoClose className="text-xl" />
+            </button>
+          </div>
+
+          {/* Содержимое / Body */}
+          <div className="overflow-y-auto px-5 py-4 flex-1">
+            {loading && (
+              <div className="flex items-center justify-center gap-2 py-10 text-gray-500">
+                <CgSpinner className="animate-spin text-lg" />
+                <span className="text-xs">Загрузка…</span>
+              </div>
+            )}
+
+            {!loading && error && (
+              <p className="text-xs text-red-300/90 text-center py-10 leading-relaxed">
+                {error}
+              </p>
+            )}
+
+            {!loading && !error && versions && versions.length === 0 && (
+              <p className="text-xs text-gray-500 text-center py-10">
+                Записей пока нет.
+              </p>
+            )}
+
+            {!loading &&
+              !error &&
+              versions?.map((entry) => {
+                const isCurrent = entry.version === currentVersion;
+                return (
+                  <div key={entry.version} className="mb-5 last:mb-1">
+                    {/* Строка версии / Version row */}
+                    <div className="flex items-baseline gap-2 flex-wrap mb-2">
+                      <span
+                        className={`text-xs font-bold tracking-wide ${
+                          isCurrent ? "text-sky-400" : "text-gray-300"
+                        }`}
+                      >
+                        v{entry.version}
+                      </span>
+                      {isCurrent && (
+                        <span className="text-[9px] font-semibold uppercase tracking-wider text-sky-300 bg-sky-500/15 border border-sky-500/30 px-1.5 py-[1px] rounded-full">
+                          установлена
+                        </span>
+                      )}
+                      <span className="text-[10px] text-gray-600 ml-auto">
+                        {entry.date}
+                      </span>
+                    </div>
+
+                    {/* Пункты / Entries */}
+                    <ul className="flex flex-col gap-1.5">
+                      {entry.changes.map((change, i) => (
+                        <li
+                          key={i}
+                          className="flex gap-2 text-[11px] leading-relaxed text-gray-400"
+                        >
+                          <span className="text-sky-500/70 shrink-0 mt-[1px]">•</span>
+                          <span>{change}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    {entry.author && (
+                      <p className="text-[10px] text-gray-600 mt-2">
+                        Автор: {entry.author}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+
+          {/* Подвал / Footer */}
+          <div className="px-5 py-3 border-t border-white/5 shrink-0">
+            <p className="text-[10px] text-gray-600 text-center tracking-wide">
+              Сборка и разработка — milkycloud-dev
+            </p>
+          </div>
+        </div>
+      </div>
+    </Portal>
+  );
+};
+
+export default ChangelogModal;
