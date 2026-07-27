@@ -191,7 +191,7 @@ function NewsCarousel({
               }}
               className={`h-1.5 rounded-full transition-all duration-300 ${
                 i === activeIndex
-                  ? "w-4 bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]"
+                  ? "w-4 bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)]"
                   : "w-1.5 bg-white/40 hover:bg-white/80"
               }`}
               title={`Слайд ${i + 1}`}
@@ -267,7 +267,7 @@ export default function NewsGrid() {
       <div className="flex items-center justify-between mb-2 px-1">
         <div>
           {isLoading && (
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping inline-block" />
+            <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-ping inline-block" />
           )}
         </div>
         {isFallback && (

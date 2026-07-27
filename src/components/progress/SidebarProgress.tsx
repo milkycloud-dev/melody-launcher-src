@@ -71,26 +71,26 @@ export default function SidebarProgress({ event }: Props) {
         </p>
         <div className="flex items-center gap-2 shrink-0">
           {speedStr && (
-            <span className="text-[10px] text-emerald-400 font-mono font-medium bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-500/30">
+            <span className="text-[10px] text-sky-400 font-mono font-medium bg-sky-950/60 px-1.5 py-0.5 rounded border border-sky-500/30">
               🚀 {speedStr}
             </span>
           )}
-          <span className="text-xs text-emerald-400 font-mono font-bold drop-shadow-[0_0_6px_rgba(52,211,153,0.5)]">
+          <span className="text-xs text-sky-400 font-mono font-bold drop-shadow-[0_0_6px_rgba(56,189,248,0.5)]">
             {pct}%
           </span>
         </div>
       </div>
 
       {/* Основной прогресс-бар */}
-      <div className="relative h-2.5 w-full rounded-full bg-black/80 border border-emerald-500/40 p-[2px] shadow-[0_0_15px_rgba(16,185,129,0.25)] overflow-hidden">
+      <div className="relative h-2.5 w-full rounded-full bg-black/80 border border-sky-500/40 p-[2px] shadow-[0_0_15px_rgba(14,165,233,0.25)] overflow-hidden">
         <div
-          className="h-full rounded-full bg-gradient-to-r from-emerald-600 via-emerald-400 to-green-300 transition-all duration-300 ease-out relative shadow-[0_0_12px_rgba(52,211,153,0.8)]"
+          className="h-full rounded-full bg-gradient-to-r from-sky-600 via-sky-400 to-sky-300 transition-all duration-300 ease-out relative shadow-[0_0_12px_rgba(56,189,248,0.8)]"
           style={{ width: `${pct}%` }}
         >
           {/* Блик переливания */}
           <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/50 to-transparent opacity-60 animate-shimmer" />
           {/* Светящаяся точка на переднем фронте */}
-          <div className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-2 h-2 rounded-full bg-white shadow-[0_0_8px_#ffffff,0_0_14px_#4ade80]" />
+          <div className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-2 h-2 rounded-full bg-white shadow-[0_0_8px_#ffffff,0_0_14px_#38bdf8]" />
         </div>
       </div>
 

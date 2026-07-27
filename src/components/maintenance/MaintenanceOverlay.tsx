@@ -121,16 +121,16 @@ export default function MaintenanceOverlay({ mode, onClose }: Props) {
   return (
     <Portal>
       <div className="fixed inset-0 z-[3000] w-screen h-screen flex flex-col items-center justify-center bg-black/90 backdrop-blur-2xl p-8 animate-fade-in select-none">
-        <div className="w-[36rem] max-w-full rounded-3xl bg-[#141417] border border-emerald-500/30 p-8 shadow-[0_0_60px_rgba(16,185,129,0.25)] text-center flex flex-col items-center">
+        <div className="w-[36rem] max-w-full rounded-3xl bg-[#141417] border border-sky-500/30 p-8 shadow-[0_0_60px_rgba(14,165,233,0.25)] text-center flex flex-col items-center">
           
           {/* Динамический светящийся индикатор */}
-          <div className="w-20 h-20 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center mb-6 shadow-[0_0_30px_rgba(16,185,129,0.3)] relative overflow-hidden">
+          <div className="w-20 h-20 rounded-2xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center mb-6 shadow-[0_0_30px_rgba(14,165,233,0.3)] relative overflow-hidden">
             {running ? (
-              <CgSpinner className="text-4xl text-emerald-400 animate-spin" />
+              <CgSpinner className="text-4xl text-sky-400 animate-spin" />
             ) : isError ? (
               <FaExclamationTriangle className="text-4xl text-red-400" />
             ) : (
-              <FaCheckCircle className="text-4xl text-emerald-400 animate-bounce" />
+              <FaCheckCircle className="text-4xl text-sky-400 animate-bounce" />
             )}
           </div>
 
@@ -151,10 +151,10 @@ export default function MaintenanceOverlay({ mode, onClose }: Props) {
             {running ? (
               <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-emerald-300 tracking-wide">
+                  <span className="text-xs font-semibold text-sky-300 tracking-wide">
                     {statusText}
                   </span>
-                  <span className="text-xs font-mono font-bold text-white bg-emerald-500/20 px-2 py-0.5 rounded-full border border-emerald-500/30">
+                  <span className="text-xs font-mono font-bold text-white bg-sky-500/20 px-2 py-0.5 rounded-full border border-sky-500/30">
                     {currentPct}%
                   </span>
                 </div>
@@ -162,7 +162,7 @@ export default function MaintenanceOverlay({ mode, onClose }: Props) {
                 {/* Анимированный стабильный прогресс-бар */}
                 <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden relative p-0.5">
                   <div
-                    className="h-full bg-gradient-to-r from-emerald-500 via-green-400 to-emerald-300 rounded-full transition-all duration-300 shadow-[0_0_10px_rgba(16,185,129,0.5)]"
+                    className="h-full bg-gradient-to-r from-sky-500 via-sky-400 to-sky-300 rounded-full transition-all duration-300 shadow-[0_0_10px_rgba(14,165,233,0.5)]"
                     style={{ width: `${Math.min(100, Math.max(2, currentPct))}%` }}
                   />
                 </div>
@@ -188,7 +188,7 @@ export default function MaintenanceOverlay({ mode, onClose }: Props) {
               </div>
             ) : (
               <div className="flex flex-col items-center gap-2">
-                <p className={`text-xs font-medium leading-relaxed ${isError ? "text-red-300" : "text-emerald-300"}`}>
+                <p className={`text-xs font-medium leading-relaxed ${isError ? "text-red-300" : "text-sky-300"}`}>
                   {resultMsg}
                 </p>
               </div>
@@ -199,7 +199,7 @@ export default function MaintenanceOverlay({ mode, onClose }: Props) {
           {!running && (
             <button
               onClick={onClose}
-              className="w-full py-3.5 rounded-xl text-xs font-extrabold bg-emerald-500 hover:bg-emerald-400 text-black shadow-[0_0_20px_rgba(16,185,129,0.4)] transition-all cursor-pointer uppercase tracking-wider"
+              className="w-full py-3.5 rounded-xl text-xs font-extrabold bg-sky-500 hover:bg-sky-400 text-black shadow-[0_0_20px_rgba(14,165,233,0.4)] transition-all cursor-pointer uppercase tracking-wider"
             >
               Понятно
             </button>

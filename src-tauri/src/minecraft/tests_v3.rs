@@ -777,6 +777,96 @@ fn user_owned_fallback_covers_client_mod_preferences() {
     assert!(!is_user_owned("mods/voicechat.jar", &empty));
 }
 
+/// Лаунчер не должен «обновляться» на версию старее локальной.
+///
+/// The launcher must not "update" to a version older than the local one.
+#[test]
+fn update_is_offered_only_for_strictly_newer_versions() {
+    use crate::is_newer_version;
+
+    // Нормальное обновление / A normal update
+    assert!(is_newer_version("5.0.1", "5.0.0"));
+    assert!(is_newer_version("5.1.0", "5.0.9"));
+    assert!(is_newer_version("6.0.0", "5.9.9"));
+    assert!(is_newer_version("v5.0.1", "5.0.0"), "префикс v должен игнорироваться");
+
+    // Та же версия — обновления нет / Same version — no update
+    assert!(!is_newer_version("5.0.0", "5.0.0"));
+
+    // ГЛАВНОЕ: откат запрещён. Раньше сравнение шло через `current != remote`,
+    // и лаунчер новее релиза откатывал сам себя на старую версию.
+    // KEY: downgrade is forbidden. The comparison used to be `current != remote`,
+    // so a launcher newer than the release downgraded itself.
+    assert!(!is_newer_version("5.0.0", "5.0.1"));
+    assert!(!is_newer_version("4.4.0", "5.0.0"));
+    assert!(!is_newer_version("5.0.9", "5.1.0"));
+
+    // Числовое сравнение, а не лексикографическое: "5.0.10" > "5.0.9"
+    // Numeric comparison, not lexicographic: "5.0.10" > "5.0.9"
+    assert!(is_newer_version("5.0.10", "5.0.9"));
+    assert!(!is_newer_version("5.0.9", "5.0.10"));
+}
+
+/// Подмена содержимого разрешённого файла должна детектироваться во время игры.
+///
+/// A content swap of an allowed file must be detected during a game session.
+#[tokio::test]
+async fn anticheat_detects_content_swap_of_allowed_file() {
+    use crate::minecraft::anticheat::{
+        update_allowed_ram_index, verify_known_content, ContentVerdict,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let game = tmp.path();
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+
+    let genuine = b"genuine mod bytes";
+    let mod_path = game.join("mods/journeymap.jar");
+    std::fs::write(&mod_path, genuine).unwrap();
+
+    // Серверный индекс объявляет ожидаемые размер и хэш
+    // The server index declares the expected size and hash
+    let index = make_index(
+        "https://example.invalid/",
+        &[("mods/journeymap.jar", genuine)],
+        &[],
+    );
+    update_allowed_ram_index(&index);
+
+    // Нетронутый файл проходит / An untouched file passes
+    assert_eq!(
+        verify_known_content("mods/journeymap.jar", &mod_path).await,
+        ContentVerdict::Match
+    );
+
+    // Подмена с ДРУГИМ размером ловится по метаданным, без чтения файла
+    // A swap with a DIFFERENT size is caught on metadata alone
+    std::fs::write(&mod_path, b"cheat payload that is clearly longer").unwrap();
+    assert_eq!(
+        verify_known_content("mods/journeymap.jar", &mod_path).await,
+        ContentVerdict::Mismatch
+    );
+
+    // Подмена с ТЕМ ЖЕ размером ловится только по хэшу — главный случай,
+    // который раньше проходил незамеченным.
+    // A swap with the SAME size is caught by the hash only — the main case that
+    // previously went unnoticed.
+    let same_len: Vec<u8> = b"GENUINE MOD BYTES".to_vec();
+    assert_eq!(same_len.len(), genuine.len(), "тест требует равной длины");
+    std::fs::write(&mod_path, &same_len).unwrap();
+    assert_eq!(
+        verify_known_content("mods/journeymap.jar", &mod_path).await,
+        ContentVerdict::Mismatch
+    );
+
+    // Путь, которого нет в индексе, сверить нечем
+    // A path absent from the index cannot be verified
+    assert_eq!(
+        verify_known_content("mods/unknown.jar", &mod_path).await,
+        ContentVerdict::Unknown
+    );
+}
+
 /// Исключения рантайм-проверки не должны обходиться подбором имени файла.
 ///
 /// Runtime-check exclusions must not be bypassable by picking a file name.

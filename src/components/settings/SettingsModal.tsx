@@ -336,13 +336,13 @@ export default function SettingsModal({ open, onClose }: Props) {
                     <p className="text-xs text-gray-400 line-clamp-1 pr-2">
                       {relocating.detail || "Перенос файлов..."}
                     </p>
-                    <span className="text-xs text-[#4ade80] font-mono shrink-0">
+                    <span className="text-xs text-[#38bdf8] font-mono shrink-0">
                       {relocating.progress}%
                     </span>
                   </div>
                   <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden relative">
                     <div
-                      className="absolute inset-y-0 left-0 bg-gradient-to-r from-green-500/80 to-emerald-400 rounded-full transition-all duration-200 ease-out"
+                      className="absolute inset-y-0 left-0 bg-gradient-to-r from-sky-500/80 to-sky-400 rounded-full transition-all duration-200 ease-out"
                       style={{ width: `${relocating.progress}%` }}
                     />
                   </div>
@@ -396,12 +396,12 @@ export default function SettingsModal({ open, onClose }: Props) {
                 [&::-webkit-slider-thumb]:border-black ${
                   isCriticalRAM
                     ? "[&::-webkit-slider-thumb]:bg-red-500 [&::-webkit-slider-thumb]:shadow-[0_0_10px_#ef4444]"
-                    : "[&::-webkit-slider-thumb]:bg-[#4ade80]"
+                    : "[&::-webkit-slider-thumb]:bg-[#38bdf8]"
                 }`}
                 style={{
                   background: isCriticalRAM
                     ? `linear-gradient(to right, #ef4444 ${ramPercent}%, #2a2a2a ${ramPercent}%)`
-                    : `linear-gradient(to right, #4ade80 ${ramPercent}%, #2a2a2a ${ramPercent}%)`,
+                    : `linear-gradient(to right, #38bdf8 ${ramPercent}%, #2a2a2a ${ramPercent}%)`,
                 }}
               />
 
@@ -431,7 +431,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                         isSelected
                           ? isLow
                             ? "text-red-400 font-bold scale-110"
-                            : "text-[#4ade80] font-bold scale-110"
+                            : "text-[#38bdf8] font-bold scale-110"
                           : isLow
                             ? "text-red-400/60 hover:text-red-400"
                             : "text-gray-600 hover:text-gray-400"
@@ -477,7 +477,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                     }}
                     className={`px-3 py-1 rounded-lg text-xs transition-colors border ${
                       cfg.width === p.w && cfg.height === p.h
-                        ? "bg-[#4ade80]/10 border-[#4ade80]/50 text-[#4ade80]"
+                        ? "bg-[#38bdf8]/10 border-[#38bdf8]/50 text-[#38bdf8]"
                         : "border-white/10 text-gray-400 hover:border-white/20 hover:text-white"
                     }`}
                   >
@@ -534,7 +534,7 @@ export default function SettingsModal({ open, onClose }: Props) {
               <div className="flex flex-col gap-3">
                 <label className="flex items-center justify-between cursor-pointer">
                   <span className="text-sm text-gray-300">Полноэкранный режим</span>
-                  <div className={`w-10 h-5 rounded-full p-0.5 transition-colors ${cfg.fullscreen ? "bg-[#4ade80]" : "bg-white/10"}`}>
+                  <div className={`w-10 h-5 rounded-full p-0.5 transition-colors ${cfg.fullscreen ? "bg-[#38bdf8]" : "bg-white/10"}`}>
                     <div className={`w-4 h-4 rounded-full bg-white transition-transform ${cfg.fullscreen ? "translate-x-5" : "translate-x-0"}`} />
                   </div>
                   <input
@@ -547,7 +547,7 @@ export default function SettingsModal({ open, onClose }: Props) {
 
                 <label className="flex items-center justify-between cursor-pointer">
                   <span className="text-sm text-gray-300">Отправка отчётов о крашах</span>
-                  <div className={`w-10 h-5 rounded-full p-0.5 transition-colors ${cfg.send_crash_reports !== false ? "bg-[#4ade80]" : "bg-white/10"}`}>
+                  <div className={`w-10 h-5 rounded-full p-0.5 transition-colors ${cfg.send_crash_reports !== false ? "bg-[#38bdf8]" : "bg-white/10"}`}>
                     <div className={`w-4 h-4 rounded-full bg-white transition-transform ${cfg.send_crash_reports !== false ? "translate-x-5" : "translate-x-0"}`} />
                   </div>
                   <input
@@ -570,7 +570,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                   <button
                     type="button"
                     onClick={() => setMaintenanceMode("verify")}
-                    className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 text-emerald-300 text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-2"
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-sky-500/10 border border-sky-500/30 hover:bg-sky-500/20 text-sky-300 text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-2"
                   >
                     <span>Проверить целостность</span>
                   </button>
@@ -608,8 +608,8 @@ export default function SettingsModal({ open, onClose }: Props) {
               className={`flex-1 py-2.5 rounded-xl text-sm font-medium transition-all
               ${
                 saved
-                  ? "bg-[#4ade80]/20 text-[#4ade80] border border-[#4ade80]/30"
-                  : "bg-[#4ade80] text-black hover:bg-[#22c55e] disabled:opacity-40 disabled:cursor-not-allowed"
+                  ? "bg-[#38bdf8]/20 text-[#38bdf8] border border-[#38bdf8]/30"
+                  : "bg-[#38bdf8] text-black hover:bg-[#0ea5e9] disabled:opacity-40 disabled:cursor-not-allowed"
               }`}
             >
               {saved ? "Сохранено ✓" : "Сохранить"}

@@ -18,9 +18,43 @@ use crate::utils::crash_log_handler::report_security_event;
 pub static KILLED_BY_ANTICHEAT: AtomicBool = AtomicBool::new(false);
 static GUARD_RUNNING: AtomicBool = AtomicBool::new(false);
 
+/// Ожидаемые характеристики файла из серверного индекса.
+/// Expected characteristics of a file from the server index.
+#[derive(Debug, Clone)]
+pub struct ExpectedFile {
+    pub sha256: String,
+    pub size: u64,
+}
+
+/// Индекс разрешённого в ОЗУ клиента.
+///
+/// Раньше это было просто множество строк — имена и пути. Проверялось только
+/// НАЗВАНИЕ файла, но не его содержимое, поэтому во время игры можно было
+/// подменить содержимое любого разрешённого мода, сохранив имя, и античит
+/// этого не замечал до следующей синхронизации.
+///
+/// The index of what is allowed, in client RAM.
+///
+/// This used to be a plain set of strings — names and paths. Only the file NAME
+/// was checked, never its content, so during a game session the content of any
+/// allowed mod could be swapped while keeping the name, and the anti-cheat did
+/// not notice until the next sync.
+#[derive(Debug, Default)]
+pub struct AllowedIndex {
+    /// Нормализованный путь -> ожидаемые размер и SHA-256 (для сверки содержимого)
+    /// Normalized path -> expected size and SHA-256 (for content verification)
+    pub by_path: std::collections::HashMap<String, ExpectedFile>,
+    /// Пути без известного хэша (managed_files, локально одобренные ресурспаки)
+    /// Paths with no known hash (managed_files, locally approved resourcepacks)
+    pub paths: HashSet<String>,
+    /// Разрешённые имена файлов без привязки к каталогу
+    /// Allowed file names, not bound to a directory
+    pub names: HashSet<String>,
+}
+
 /// Глобальный индекс разрешенных файлов в ОЗУ клиента (In-Memory RAM Index)
 /// Global allowed file index in Client RAM (Zero-Network Runtime Lookup)
-pub static ALLOWED_RAM_INDEX: RwLock<Option<HashSet<String>>> = RwLock::new(None);
+pub static ALLOWED_RAM_INDEX: RwLock<Option<AllowedIndex>> = RwLock::new(None);
 
 /// Известные имена процессов чит-клиентов и инжекторов
 const PROHIBITED_PROCESSES: &[&str] = &[
@@ -49,39 +83,110 @@ pub fn normalize_ram_path(path_str: &str) -> String {
 
 /// Загрузка/обновление манифеста разрешенных файлов в RAM клиента при старте лаунчера
 pub fn update_allowed_ram_index(index: &IndexV3) {
-    let mut allowed = HashSet::new();
+    let mut allowed = AllowedIndex::default();
 
-    // 1. Добавляем все явные файлы из серверного индекса (mods/, options.txt и т.д.)
-    for rel_path in index.files.keys() {
-        allowed.insert(normalize_ram_path(rel_path));
+    // 1. Файлы из серверного индекса — вместе с ожидаемым размером и SHA-256,
+    // чтобы во время игры можно было ловить подмену содержимого.
+    // 1. Files from the server index — together with the expected size and
+    // SHA-256, so a content swap can be caught during a game session.
+    for (rel_path, meta) in &index.files {
+        let norm = normalize_ram_path(rel_path);
+        allowed.by_path.insert(
+            norm,
+            ExpectedFile {
+                sha256: meta.sha256.to_lowercase(),
+                size: meta.size,
+            },
+        );
         if let Some(file_name) = Path::new(rel_path).file_name().and_then(|n| n.to_str()) {
-            allowed.insert(file_name.to_lowercase());
+            allowed.names.insert(file_name.to_lowercase());
         }
     }
 
-    // 2. Добавляем управляемые файлы
+    // 2. Управляемые файлы: хэш сервер не сообщает, поэтому только путь.
+    // 2. Managed files: the server publishes no hash, so path only.
     for rel_path in &index.managed_files {
-        allowed.insert(normalize_ram_path(rel_path));
+        allowed.paths.insert(normalize_ram_path(rel_path));
         if let Some(file_name) = Path::new(rel_path).file_name().and_then(|n| n.to_str()) {
-            allowed.insert(file_name.to_lowercase());
+            allowed.names.insert(file_name.to_lowercase());
         }
     }
 
+    let with_hash = allowed.by_path.len();
     if let Ok(mut lock) = ALLOWED_RAM_INDEX.write() {
         *lock = Some(allowed);
     }
-    tracing::info!("[AntiCheat] In-Memory RAM Index обновлен в ОЗУ клиента");
+    tracing::info!(
+        "[AntiCheat] In-Memory RAM Index обновлён: {} файлов со сверкой содержимого",
+        with_hash
+    );
 }
 
 /// Добавление разрешенного локального файла в RAM индекс (например, ресурспак/шейдер при старте)
 pub fn register_allowed_ram_file(rel_path: &str) {
     if let Ok(mut lock) = ALLOWED_RAM_INDEX.write() {
-        if let Some(ref mut set) = *lock {
-            set.insert(normalize_ram_path(rel_path));
+        if let Some(ref mut index) = *lock {
+            index.paths.insert(normalize_ram_path(rel_path));
             if let Some(file_name) = Path::new(rel_path).file_name().and_then(|n| n.to_str()) {
-                set.insert(file_name.to_lowercase());
+                index.names.insert(file_name.to_lowercase());
             }
         }
+    }
+}
+
+/// Ожидаемые размер и хэш для пути, если сервер их публикует.
+/// Expected size and hash for a path, when the server publishes them.
+pub fn expected_file(rel_path: &str) -> Option<ExpectedFile> {
+    let norm = normalize_ram_path(rel_path);
+    ALLOWED_RAM_INDEX
+        .read()
+        .ok()
+        .and_then(|lock| lock.as_ref().and_then(|i| i.by_path.get(&norm).cloned()))
+}
+
+/// Итог сверки содержимого известного файла.
+/// Outcome of verifying the content of a known file.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ContentVerdict {
+    /// Содержимое совпадает с серверным / Content matches the server
+    Match,
+    /// Сервер не публикует хэш для этого пути / The server publishes no hash for this path
+    Unknown,
+    /// Содержимое подменено / Content has been swapped
+    Mismatch,
+}
+
+/// Сверяет содержимое файла с серверным индексом.
+///
+/// Сначала сравнивается размер — это дешёвая проверка по метаданным, которая
+/// ловит большинство подмен без чтения файла. Хэш считается только когда размер
+/// совпал: полное хэширование всех модов каждые 5 секунд было бы слишком
+/// дорогим для горячего пути.
+///
+/// Verifies a file's content against the server index.
+///
+/// The size is compared first — a cheap metadata-only check that catches most
+/// swaps without reading the file. The hash is computed only when the size
+/// matches: fully hashing every mod every 5 seconds would be far too expensive
+/// for the hot path.
+pub async fn verify_known_content(rel_path: &str, full_path: &Path) -> ContentVerdict {
+    let Some(expected) = expected_file(rel_path) else {
+        return ContentVerdict::Unknown;
+    };
+    if expected.sha256.len() != 64 {
+        return ContentVerdict::Unknown;
+    }
+
+    match std::fs::metadata(full_path) {
+        Ok(meta) if meta.len() != expected.size => return ContentVerdict::Mismatch,
+        Ok(_) => {}
+        Err(_) => return ContentVerdict::Unknown,
+    }
+
+    match crate::utils::hash::compute_sha256(full_path).await {
+        Ok(digest) if digest.to_lowercase() == expected.sha256 => ContentVerdict::Match,
+        Ok(_) => ContentVerdict::Mismatch,
+        Err(_) => ContentVerdict::Unknown,
     }
 }
 
@@ -127,8 +232,10 @@ pub fn is_allowed_in_ram(rel_path: &str, file_name: &str) -> bool {
     let norm_name = file_name.to_lowercase();
 
     if let Ok(lock) = ALLOWED_RAM_INDEX.read() {
-        if let Some(ref set) = *lock {
-            return set.contains(&norm_rel) || set.contains(&norm_name);
+        if let Some(ref index) = *lock {
+            return index.by_path.contains_key(&norm_rel)
+                || index.paths.contains(&norm_rel)
+                || index.names.contains(&norm_name);
         }
     }
     // Если RAM индекс еще не инициализирован, разрешаем запуск
@@ -178,6 +285,13 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
         // Reused across ticks: rebuilding it every iteration re-allocated the
         // table of every process on the system.
         let mut system = System::new();
+
+        // Время модификации файлов, содержимое которых уже сверено. Позволяет
+        // не пересчитывать SHA-256 для нетронутых файлов на каждом тике.
+        // Modification times of files whose content is already verified. Avoids
+        // recomputing SHA-256 for untouched files on every tick.
+        let mut verified_mtimes: std::collections::HashMap<String, std::time::SystemTime> =
+            std::collections::HashMap::new();
 
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
@@ -230,18 +344,57 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
                             continue;
                         }
 
-                        // Сверка с RAM индексом, затем с подписанным вайтлистом по SHA-256
-                        // RAM index check, then signed-whitelist check by SHA-256
-                        if !is_allowed_with_whitelist(&rel_path, file_name, &path).await {
-                            tracing::error!("[AntiCheat] Вредоносный файл в {}: {}", dir_name, file_name);
+                        // 1. Разрешён ли файл вообще (RAM индекс, затем вайтлист по SHA-256)
+                        // 1. Is the file allowed at all (RAM index, then whitelist by SHA-256)
+                        let allowed = is_allowed_with_whitelist(&rel_path, file_name, &path).await;
+
+                        // 2. Если разрешён — не подменили ли содержимое.
+                        //
+                        // Хэшируем только когда изменилось время модификации: без
+                        // этого пришлось бы пересчитывать SHA-256 для всех модов
+                        // каждые 5 секунд. Файл, который никто не трогал с прошлой
+                        // проверки, пропускаем по метаданным.
+                        //
+                        // 2. If allowed — check the content was not swapped.
+                        //
+                        // Hash only when the modification time changed: otherwise
+                        // SHA-256 would be recomputed for every mod every 5
+                        // seconds. A file untouched since the last check is
+                        // skipped on metadata alone.
+                        let mut tampered = false;
+                        if allowed {
+                            let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+                            let key = normalize_ram_path(&rel_path);
+                            if verified_mtimes.get(&key) != mtime.as_ref() {
+                                match verify_known_content(&rel_path, &path).await {
+                                    ContentVerdict::Mismatch => tampered = true,
+                                    ContentVerdict::Match | ContentVerdict::Unknown => {
+                                        if let Some(m) = mtime {
+                                            verified_mtimes.insert(key, m);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if !allowed || tampered {
+                            tracing::error!(
+                                "[AntiCheat] {} в {}: {}",
+                                if tampered { "Подмена содержимого" } else { "Вредоносный файл" },
+                                dir_name,
+                                file_name
+                            );
                             let remove_res = if path.is_dir() {
                                 std::fs::remove_dir_all(&path)
                             } else {
                                 std::fs::remove_file(&path)
                             };
+                            verified_mtimes.remove(&normalize_ram_path(&rel_path));
 
                             let reason = if path.exists() || remove_res.is_err() {
                                 "Сторонний файл заблокирован системой и не может быть удален"
+                            } else if tampered {
+                                "Содержимое файла сборки подменено во время игры"
                             } else {
                                 "Обнаружен сторонний модификатор/ресурспак во время игры"
                             };

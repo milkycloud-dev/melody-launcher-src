@@ -85,7 +85,7 @@ function getAvatarLetter(name: string) {
 /// Placeholder avatar color based on first character
 function getAvatarColor(name: string) {
   const colors = [
-    "bg-green-500/30 text-green-400",
+    "bg-sky-500/30 text-sky-400",
     "bg-blue-500/30 text-blue-400",
     "bg-purple-500/30 text-purple-400",
     "bg-orange-500/30 text-orange-400",
@@ -336,7 +336,7 @@ const Sidebar = () => {
               className={`w-full pl-11 pr-3 py-2 rounded-xl bg-black/30 text-white text-sm outline-none border transition-colors placeholder:text-gray-600 disabled:opacity-50 disabled:cursor-not-allowed ${nickError
                   ? "border-red-500/50 focus:border-red-500/80"
                   : nickValid
-                    ? "border-green-500/30 focus:border-green-500/60"
+                    ? "border-sky-500/30 focus:border-sky-500/60"
                     : "border-white/10 focus:border-white/25"
                 }`}
             />
@@ -345,7 +345,7 @@ const Sidebar = () => {
             className={`text-xs px-1 transition-colors ${nickError
                 ? "text-red-400"
                 : nickValid
-                  ? "text-green-400"
+                  ? "text-sky-400"
                   : "text-gray-600"
               }`}
           >
@@ -359,11 +359,11 @@ const Sidebar = () => {
           onClick={handlePlay}
           disabled={!canPlay}
           className={`w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-sm font-semibold transition-all duration-[2800ms] ease-[cubic-bezier(0.22,1,0.36,1)] mt-1 select-none ${isLaunched
-              ? "bg-green-500/20 text-green-400 border border-green-500/30 cursor-default"
+              ? "bg-sky-500/20 text-sky-400 border border-sky-500/30 cursor-default"
               : isLoading
                 ? "bg-white/5 text-gray-500 cursor-not-allowed border border-white/5"
                 : canPlay
-                  ? "bg-green-500/20 hover:bg-green-500/30 active:scale-[0.98] text-green-400 border border-green-500/30 cursor-pointer"
+                  ? "bg-sky-500/20 hover:bg-sky-500/30 active:scale-[0.98] text-sky-400 border border-sky-500/30 cursor-pointer"
                   : "bg-blue-500/20 text-blue-400 border border-blue-500/30 opacity-70 cursor-not-allowed"
             }`}
         >
@@ -412,7 +412,7 @@ const Sidebar = () => {
         <div className="flex items-center justify-center gap-1.5 mt-2 select-none">
           <span
             onClick={() => setShowMilky((prev) => !prev)}
-            className="text-[10px] text-gray-700/60 font-medium tracking-widest cursor-default select-none"
+            className="text-[10px] text-gray-500/85 font-medium tracking-widest cursor-default select-none"
           >
             {showMilky
               ? `MilkyCloud © 2026 All Rights Reserved (Сборка ${__BUILD_DATE__})`
@@ -487,7 +487,7 @@ const Sidebar = () => {
                       }
                     }}
                     className={`flex-1 py-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2 ${diagCopied
-                        ? "bg-green-600/30 text-green-300 border border-green-500/40"
+                        ? "bg-sky-600/30 text-sky-300 border border-sky-500/40"
                         : "bg-red-900/40 hover:bg-red-900/60 text-red-200 border border-red-500/40"
                       }`}
                   >

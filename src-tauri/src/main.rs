@@ -330,11 +330,54 @@ async fn check_launcher_update(app: AppHandle) -> Result<Option<String>, String>
 
     let current = app.package_info().version.to_string();
     let remote = release.tag_name.trim_start_matches(|c| c == 'v' || c == 'V').trim().to_string();
-    if !remote.is_empty() && current != remote {
+
+    // Обновляемся ТОЛЬКО когда серверная версия строго новее локальной.
+    //
+    // Раньше здесь стояло `current != remote`, то есть обновлением считалось
+    // любое расхождение. Если на машине уже стоит сборка новее той, что лежит
+    // в релизе на GitHub (у тестировщика, или после отката релиза), лаунчер
+    // предлагал «обновиться» на старую версию и откатывал сам себя.
+    //
+    // Update ONLY when the server version is strictly newer than the local one.
+    //
+    // This used to be `current != remote`, treating any difference as an update.
+    // If the machine already runs a build newer than the GitHub release (a
+    // tester, or after a release rollback), the launcher offered an "update" to
+    // the older version and downgraded itself.
+    if !remote.is_empty() && is_newer_version(&remote, &current) {
         Ok(Some(remote))
     } else {
         Ok(None)
     }
+}
+
+/// Разбирает версию вида "5.0.1" в сравнимый кортеж. Нечисловые хвосты
+/// (например "-beta") отбрасываются: сравниваются только числовые компоненты.
+/// Parses a version like "5.0.1" into a comparable tuple. Non-numeric suffixes
+/// (e.g. "-beta") are dropped: only the numeric components are compared.
+fn parse_version(value: &str) -> (u32, u32, u32) {
+    let mut parts = value
+        .trim()
+        .trim_start_matches(|c| c == 'v' || c == 'V')
+        .split('.')
+        .map(|part| {
+            part.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse::<u32>()
+                .unwrap_or(0)
+        });
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+/// Строго ли `candidate` новее `current`.
+/// Whether `candidate` is strictly newer than `current`.
+pub(crate) fn is_newer_version(candidate: &str, current: &str) -> bool {
+    parse_version(candidate) > parse_version(current)
 }
 
 /// Скачать и установить обновление лаунчера (Windows/Linux).

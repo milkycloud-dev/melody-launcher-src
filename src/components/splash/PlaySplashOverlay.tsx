@@ -154,7 +154,7 @@ export default function PlaySplashOverlay() {
             ctx.shadowBlur = 10 * scale;
             ctx.drawImage(img, -renderSize / 2, -renderSize / 2, renderSize, renderSize);
           } else {
-            ctx.fillStyle = "#4ade80";
+            ctx.fillStyle = "#38bdf8";
             ctx.fillRect(-renderSize / 2, -renderSize / 2, renderSize, renderSize);
           }
 

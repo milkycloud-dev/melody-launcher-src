@@ -20,7 +20,7 @@ html, body, #root {
   }
 }
 
-/* Кастомный красивый скроллбар в стиле Emerald Dark Theme */
+/* Кастомный красивый скроллбар в стиле Sky Dark Theme */
 .custom-scrollbar::-webkit-scrollbar,
 ::-webkit-scrollbar {
   width: 6px;
@@ -35,16 +35,16 @@ html, body, #root {
 
 .custom-scrollbar::-webkit-scrollbar-thumb,
 ::-webkit-scrollbar-thumb {
-  background: rgba(16, 185, 129, 0.5) !important;
+  background: rgba(14,165,233, 0.5) !important;
   border-radius: 9999px;
-  border: 1px solid rgba(52, 211, 153, 0.3);
+  border: 1px solid rgba(56,189,248, 0.3);
   transition: background 0.2s ease-in-out;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover,
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(16, 185, 129, 0.9) !important;
-  box-shadow: 0 0 10px rgba(16, 185, 129, 0.6);
+  background: rgba(14,165,233, 0.9) !important;
+  box-shadow: 0 0 10px rgba(14,165,233, 0.6);
 }
 
 .custom-scrollbar::-webkit-scrollbar-corner,

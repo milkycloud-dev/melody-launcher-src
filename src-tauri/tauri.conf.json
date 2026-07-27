@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "NoteBuns",
-  "version": "5.0.0",
+  "version": "5.0.1",
 
 
   "identifier": "com.inflexus.notebuns",
@@ -39,6 +39,12 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "app", "dmg", "appimage"],
+    "publisher": "MilkyCloud",
+    "copyright": "Copyright (c) 2026 MilkyCloud",
+    "category": "Game",
+    "shortDescription": "NoteBuns Minecraft Launcher",
+    "longDescription": "Official launcher for the NoteBuns Minecraft server: modpack synchronisation, Java runtime management and client integrity checks.",
+    "homepage": "https://inflexus.world",
     "macOS": {
       "minimumSystemVersion": "10.15"
     },

@@ -67,8 +67,8 @@
         inset: -8px;
         border-radius: 50%;
         border: 2px solid transparent;
-        border-top-color: #4ade80;
-        border-right-color: #10b981;
+        border-top-color: #38bdf8;
+        border-right-color: #0ea5e9;
         border-bottom-color: rgba(74, 222, 128, 0.2);
         animation: spinRing 2s linear infinite;
         filter: drop-shadow(0 0 10px rgba(74, 222, 128, 0.6));
@@ -88,7 +88,7 @@
         font-size: 26px;
         font-weight: 800;
         letter-spacing: -0.5px;
-        background: linear-gradient(135deg, #ffffff 0%, #a7f3d0 50%, #4ade80 100%);
+        background: linear-gradient(135deg, #ffffff 0%, #a7f3d0 50%, #38bdf8 100%);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         text-shadow: 0 0 30px rgba(74, 222, 128, 0.3);
@@ -110,9 +110,9 @@
         left: 0;
         bottom: 0;
         width: 50%;
-        background: linear-gradient(90deg, #10b981, #4ade80, #6ee7b7);
+        background: linear-gradient(90deg, #0ea5e9, #38bdf8, #7dd3fc);
         border-radius: 99px;
-        box-shadow: 0 0 10px #4ade80;
+        box-shadow: 0 0 10px #38bdf8;
         animation: loaderAnim 1.4s ease-in-out infinite alternate;
       }
 
@@ -203,7 +203,7 @@
               x: Math.random() * width,
               y: Math.random() * height,
               r: 1 + Math.random() * 2,
-              color: ['#4ade80', '#10b981', '#6ee7b7', '#fef08a'][Math.floor(Math.random() * 4)],
+              color: ['#38bdf8', '#0ea5e9', '#7dd3fc', '#fef08a'][Math.floor(Math.random() * 4)],
               vy: -0.2 - Math.random() * 0.4,
               alpha: Math.random()
             });
@@ -227,7 +227,7 @@
               ctx.imageSmoothingEnabled = false; // Отключаем размытие для реального пиксель-арта
               ctx.drawImage(img, -hs, -hs, s, s);
             } else {
-              ctx.fillStyle = '#4ade80';
+              ctx.fillStyle = '#38bdf8';
               ctx.fillRect(-hs, -hs, s, s);
             }
 
