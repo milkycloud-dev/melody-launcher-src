@@ -470,10 +470,33 @@ async fn perform_launcher_update(
 
     emit_launch(app, "Применение обновления...", 14);
 
+    // На macOS ассет релиза — это .zip с бандлом NoteBuns.app, а current_exe()
+    // указывает внутрь бандла (NoteBuns.app/Contents/MacOS/NoteBuns).
+    // Переименовать ZIP-архив поверх исполняемого файла — значит уничтожить
+    // установку: бандл останется на месте, но внутри будет лежать архив.
+    // Подмена бандла целиком требует отдельной логики (распаковка, замена
+    // директории, снятие карантина), которой здесь нет.
+    //
+    // On macOS the release asset is a .zip containing the NoteBuns.app bundle,
+    // while current_exe() points inside the bundle
+    // (NoteBuns.app/Contents/MacOS/NoteBuns). Renaming a ZIP archive over the
+    // executable would destroy the installation: the bundle would remain in
+    // place with an archive inside it. Replacing the whole bundle needs separate
+    // logic (unpack, swap the directory, clear quarantine) which does not exist
+    // here.
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::fs::remove_file(&update_path);
+        return Err(
+            "Автообновление на macOS пока не поддерживается — скачайте новую версию вручную со страницы релизов"
+                .to_string(),
+        );
+    }
+
     // Исполняемый бит нужен до подмены, иначе новый лаунчер не запустится.
     // The executable bit must be set before the swap, otherwise the new launcher
     // will not start.
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&update_path, std::fs::Permissions::from_mode(0o755))
@@ -515,17 +538,88 @@ async fn perform_launcher_update(
         return Err(format!("Не удалось установить обновление: {}", e));
     }
 
-    // Новый процесс наследует рабочую директорию, но не дескрипторы: старый
-    // лаунчер завершится сразу после запуска нового.
-    // The new process inherits the working directory but no handles: the old
-    // launcher exits immediately after spawning the new one.
+    // Новому процессу передаётся PID текущего, чтобы он дождался его смерти.
+    //
+    // Без этого срабатывает плагин single-instance: новый лаунчер стартует,
+    // видит ещё живой старый процесс, передаёт ему аргументы и немедленно
+    // завершается. Следом старый делает app.exit(0) — и у игрока не остаётся
+    // ни одного запущенного лаунчера. Обновление на диске при этом применено,
+    // поэтому баг выглядит как «кнопка обновления просто закрывает программу».
+    // В прежнем .bat ту же роль играл `timeout /t 2`.
+    //
+    // The new process receives the current PID so it can wait for it to die.
+    //
+    // Without this the single-instance plugin kicks in: the new launcher starts,
+    // sees the still-running old process, forwards its arguments to it and exits
+    // immediately. The old one then calls app.exit(0) — leaving the player with
+    // no running launcher at all. The update is applied on disk, so the bug
+    // looks like "the update button just closes the program". The old .bat used
+    // `timeout /t 2` for the same purpose.
     std::process::Command::new(&current_exe)
         .current_dir(&install_dir)
+        .arg(format!("{}{}", UPDATED_FROM_ARG, std::process::id()))
         .spawn()
         .map_err(|e| format!("Не удалось запустить обновлённый лаунчер: {}", e))?;
 
     app.exit(0);
     Ok(())
+}
+
+/// Префикс аргумента, которым обновлённый лаунчер получает PID предшественника.
+/// Argument prefix carrying the predecessor PID to the updated launcher.
+const UPDATED_FROM_ARG: &str = "--updated-from=";
+
+/// Максимальное ожидание завершения старого лаунчера после обновления.
+/// Maximum wait for the old launcher to exit after an update.
+const UPDATE_HANDOVER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Ждёт завершения процесса-предшественника после самообновления.
+///
+/// Вызывается ДО сборки Tauri, то есть до инициализации плагина single-instance:
+/// к моменту его проверки старый процесс уже мёртв и конфликта экземпляров нет.
+/// Таймаут страхует от зависшего предшественника — лучше показать второе окно,
+/// чем не запуститься вовсе.
+///
+/// Waits for the predecessor process to exit after a self-update.
+///
+/// Called BEFORE building Tauri, i.e. before the single-instance plugin
+/// initialises: by the time it runs its check the old process is already gone
+/// and there is no instance conflict. The timeout guards against a hung
+/// predecessor — showing a second window beats failing to start at all.
+fn await_predecessor_exit() {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+    let Some(pid) = std::env::args().find_map(|arg| {
+        arg.strip_prefix(UPDATED_FROM_ARG)
+            .and_then(|raw| raw.parse::<u32>().ok())
+    }) else {
+        return;
+    };
+
+    tracing::info!("[Update] Ожидание завершения предыдущего лаунчера (PID {})", pid);
+
+    let target = Pid::from_u32(pid);
+    let deadline = std::time::Instant::now() + UPDATE_HANDOVER_TIMEOUT;
+    let mut system = System::new();
+
+    while std::time::Instant::now() < deadline {
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[target]),
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        if system.process(target).is_none() {
+            tracing::info!("[Update] Предыдущий лаунчер завершился, продолжаем запуск");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+
+    tracing::warn!(
+        "[Update] Предыдущий лаунчер (PID {}) не завершился за {} с — запускаемся всё равно",
+        pid,
+        UPDATE_HANDOVER_TIMEOUT.as_secs()
+    );
 }
 
 /// Удаляет файлы, оставшиеся от предыдущего обновления.
@@ -1293,6 +1387,12 @@ fn main() {
     tracing::info!("NoteBuns Launcher started");
 
     // Сборка Tauri-приложения с регистрацией всех плагинов и команд
+    // Если процесс запущен обновлённым лаунчером — дожидаемся смерти предка
+    // ДО инициализации плагина single-instance, иначе он нас немедленно закроет.
+    // When started by the updated launcher, wait for the predecessor to die
+    // BEFORE the single-instance plugin initialises, or it will close us at once.
+    await_predecessor_exit();
+
     // Build the Tauri application with all plugins and commands registered
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

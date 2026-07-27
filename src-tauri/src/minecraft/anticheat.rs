@@ -136,7 +136,7 @@ pub fn is_allowed_in_ram(rel_path: &str, file_name: &str) -> bool {
 }
 
 /// Исключение защищенных конфигурационных папок (config/, options.txt, shaderpacks/) из проверок
-fn is_excluded_from_runtime_check(rel_path: &str) -> bool {
+pub(crate) fn is_excluded_from_runtime_check(rel_path: &str) -> bool {
     let norm = normalize_ram_path(rel_path);
     norm.starts_with("config/")
         || norm.starts_with("options")
@@ -145,7 +145,19 @@ fn is_excluded_from_runtime_check(rel_path: &str) -> bool {
         || norm.starts_with("screenshots/")
         || norm.starts_with("crash-reports/")
         || norm.starts_with("shaderpacks/")
-        || norm.contains("alltheleaks")
+        // Раньше здесь стояло `norm.contains("alltheleaks")` — подстрока в ЛЮБОМ
+        // месте пути. Достаточно было назвать чит `alltheleaks_bypass.jar`,
+        // чтобы он полностью выпал из проверок античита. Теперь совпадение
+        // только по имени файла целиком.
+        //
+        // This used to be `norm.contains("alltheleaks")` — a substring match
+        // ANYWHERE in the path. Naming a cheat `alltheleaks_bypass.jar` was
+        // enough to drop it out of the anti-cheat checks entirely. The match is
+        // now against the complete file name.
+        || norm
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name == "alltheleaks.jar" || name == "alltheleaks")
         || norm.ends_with(".tmp")
         || norm.starts_with(".")
 }

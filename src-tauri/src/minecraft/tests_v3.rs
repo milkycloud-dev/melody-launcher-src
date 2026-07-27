@@ -777,6 +777,38 @@ fn user_owned_fallback_covers_client_mod_preferences() {
     assert!(!is_user_owned("mods/voicechat.jar", &empty));
 }
 
+/// Исключения рантайм-проверки не должны обходиться подбором имени файла.
+///
+/// Runtime-check exclusions must not be bypassable by picking a file name.
+#[test]
+fn runtime_check_exclusions_cannot_be_bypassed_by_name() {
+    use crate::minecraft::anticheat::is_excluded_from_runtime_check;
+
+    // Пользовательские данные и конфиги действительно исключены
+    // User data and configs are genuinely excluded
+    assert!(is_excluded_from_runtime_check("config/iris.properties"));
+    assert!(is_excluded_from_runtime_check("shaderpacks/BSL.zip"));
+    assert!(is_excluded_from_runtime_check("saves/world/level.dat"));
+    assert!(is_excluded_from_runtime_check("options.txt"));
+
+    // Легитимный служебный мод исключён по полному имени
+    // The legitimate helper mod is excluded by its complete name
+    assert!(is_excluded_from_runtime_check("mods/alltheleaks.jar"));
+
+    // ГЛАВНОЕ: раньше `contains("alltheleaks")` пропускал любой файл, в имени
+    // которого встречалась эта подстрока — готовый обход античита.
+    // KEY: `contains("alltheleaks")` used to let through any file whose name
+    // merely contained that substring — a ready-made anti-cheat bypass.
+    assert!(!is_excluded_from_runtime_check("mods/alltheleaks_bypass.jar"));
+    assert!(!is_excluded_from_runtime_check("mods/xray-alltheleaks.jar"));
+    assert!(!is_excluded_from_runtime_check("resourcepacks/alltheleaks-xray.zip"));
+
+    // Обычный чит по-прежнему проверяется
+    // An ordinary cheat is still checked
+    assert!(!is_excluded_from_runtime_check("mods/wurst.jar"));
+    assert!(!is_excluded_from_runtime_check("resourcepacks/xray.zip"));
+}
+
 /// Настройки должны переживать обрыв записи. Раньше `fs::write` обрезал файл
 /// до нуля перед записью, и краш в этот момент оставлял пустой config.json.
 ///
