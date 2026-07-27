@@ -695,7 +695,7 @@ fn ensure_desktop_shortcut() {
     let Some(desktop) = dirs::desktop_dir() else {
         return;
     };
-    let shortcut = desktop.join("NoteBuns.url");
+    let shortcut = desktop.join("Minecraft NoteBuns.url");
     if shortcut.exists() {
         return;
     }

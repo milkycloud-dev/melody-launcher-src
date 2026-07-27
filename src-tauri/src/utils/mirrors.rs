@@ -41,13 +41,13 @@ pub const SETTINGS_MIRRORS: &[&str] = &[
 ];
 
 /// Зеркала новостей. Новости живут на сайте и должны раздаваться оттуда;
-/// GitHub — первый резерв, milkycloud — последний.
+/// milkycloud — первый резерв, GitHub — аварийный последний.
 /// News mirrors. News lives on the site and should be served from there;
-/// GitHub is the first fallback, milkycloud the last.
+/// milkycloud is the first fallback, GitHub the last-resort one.
 pub const NEWS_MIRRORS: &[&str] = &[
     "https://download.inflexus.world/cloud/news/news_v3.json",
-    "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/cloud/news/news_v3.json",
     "https://download.milkycloud.online:2556/cloud/news/news_v3.json",
+    "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/cloud/news/news_v3.json",
 ];
 
 /// Зеркала индекса сборки. Основной сайт первым: индекс большой, меняется часто
