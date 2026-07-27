@@ -806,7 +806,22 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     // --- Шаг 3: Проверка обновлений лаунчера / Step 3: Check launcher updates ---
     if let Some(release) = release_result {
         let remote_version = release.tag_name.trim_start_matches(|c| c == 'v' || c == 'V').trim().to_string();
-        if !remote_version.is_empty() && app_version.as_str() != remote_version {
+        // Как и в check_launcher_update — обновляемся ТОЛЬКО вверх.
+        //
+        // Здесь тоже стояло `app_version != remote_version`, и это второе,
+        // независимое место проверки: оно срабатывает при нажатии «Играть», а не
+        // из кнопки обновления в интерфейсе. Пока сравнение было на неравенство,
+        // сборка новее опубликованного релиза откатывала сама себя при каждом
+        // запуске игры.
+        //
+        // As in check_launcher_update — only ever update upwards.
+        //
+        // This was also `app_version != remote_version`, and it is a second,
+        // independent check site: it runs when "Play" is pressed rather than from
+        // the update button in the UI. While the comparison tested inequality, a
+        // build newer than the published release downgraded itself on every
+        // game launch.
+        if !remote_version.is_empty() && is_newer_version(&remote_version, &app_version) {
             emit_launch(app, "Загрузка обновления лаунчера...", 7);
             if let Err(e) = perform_launcher_update(app, &release).await {
                 eprintln!("Обновление лаунчера не удалось: {}", e);

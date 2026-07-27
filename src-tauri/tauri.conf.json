@@ -38,7 +38,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg", "appimage"],
+    "targets": ["nsis", "app", "dmg", "appimage"],
     "publisher": "MilkyCloud",
     "copyright": "Copyright (c) 2026 MilkyCloud",
     "category": "Game",

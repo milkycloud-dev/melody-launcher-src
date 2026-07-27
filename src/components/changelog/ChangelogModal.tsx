@@ -23,6 +23,10 @@ type ChangelogVersion = {
   version: string;
   date: string;
   author: string;
+  /** Короткий заголовок версии / Short version headline */
+  title?: string;
+  /** Крупный релиз — отмечается в списке / Major release, marked in the list */
+  highlight?: boolean;
   changes: string[];
 };
 
@@ -39,7 +43,7 @@ type ChangelogFile = {
  * a stale CDN copy and the player never sees fresh entries.
  */
 const CHANGELOG_URL =
-  "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-src/main/changelog.json";
+  "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/changelog.json";
 
 type Props = {
   open: boolean;
@@ -154,9 +158,16 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
               versions?.map((entry) => {
                 const isCurrent = entry.version === currentVersion;
                 return (
-                  <div key={entry.version} className="mb-5 last:mb-1">
+                  <div
+                    key={entry.version}
+                    className={`mb-4 last:mb-1 rounded-xl border p-3.5 transition-colors ${
+                      isCurrent
+                        ? "bg-sky-500/[0.07] border-sky-500/25"
+                        : "bg-white/[0.02] border-white/5"
+                    }`}
+                  >
                     {/* Строка версии / Version row */}
-                    <div className="flex items-baseline gap-2 flex-wrap mb-2">
+                    <div className="flex items-baseline gap-2 flex-wrap">
                       <span
                         className={`text-xs font-bold tracking-wide ${
                           isCurrent ? "text-sky-400" : "text-gray-300"
@@ -169,13 +180,25 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
                           установлена
                         </span>
                       )}
-                      <span className="text-[10px] text-gray-600 ml-auto">
+                      {entry.highlight && !isCurrent && (
+                        <span className="text-[9px] font-semibold uppercase tracking-wider text-gray-400 bg-white/5 border border-white/10 px-1.5 py-[1px] rounded-full">
+                          крупное
+                        </span>
+                      )}
+                      <span className="text-[10px] text-gray-600 ml-auto tabular-nums">
                         {entry.date}
                       </span>
                     </div>
 
+                    {/* Заголовок версии / Version headline */}
+                    {entry.title && (
+                      <p className="text-[11px] text-gray-300 font-medium mt-1.5 mb-2.5">
+                        {entry.title}
+                      </p>
+                    )}
+
                     {/* Пункты / Entries */}
-                    <ul className="flex flex-col gap-1.5">
+                    <ul className={`flex flex-col gap-1.5 ${entry.title ? "" : "mt-2.5"}`}>
                       {entry.changes.map((change, i) => (
                         <li
                           key={i}
@@ -188,7 +211,7 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
                     </ul>
 
                     {entry.author && (
-                      <p className="text-[10px] text-gray-600 mt-2">
+                      <p className="text-[10px] text-gray-400/90 mt-2.5 pt-2 border-t border-white/5">
                         Автор: {entry.author}
                       </p>
                     )}
@@ -199,8 +222,8 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
 
           {/* Подвал / Footer */}
           <div className="px-5 py-3 border-t border-white/5 shrink-0">
-            <p className="text-[10px] text-gray-600 text-center tracking-wide">
-              Сборка и разработка — milkycloud-dev
+            <p className="text-[10px] text-gray-400/90 text-center tracking-wide">
+              Сборка и разработка — MilkyDev
             </p>
           </div>
         </div>

@@ -152,6 +152,19 @@ jobs:
           gh release upload ${{ github.ref_name }} "$EXE_NAME.sha256" --clobber
           echo "Published checksum: $(cat "$EXE_NAME.sha256")"
 
+          # ВНИМАНИЕ: `nsis` обязан оставаться в bundle.targets (tauri.conf.json).
+          # Это единственная цель сборки для Windows: `app`/`dmg` — macOS,
+          # `appimage` — Linux. Без неё tauri-action падает с
+          # "No artifacts were found" ещё до шагов ниже. Установщик собирается,
+          # но НЕ доходит до игроков — он удаляется из релиза прямо здесь,
+          # публикуется только портативный exe.
+          #
+          # NOTE: `nsis` must stay in bundle.targets (tauri.conf.json). It is the
+          # only bundle target for Windows: `app`/`dmg` are macOS, `appimage` is
+          # Linux. Without it tauri-action fails with "No artifacts were found"
+          # before any of the steps below run. The installer is built but never
+          # reaches players — it is deleted from the release right here, and only
+          # the portable exe is published.
           # Remove setup installers uploaded by tauri-action to keep portable release only
           ASSETS=$(gh release view ${{ github.ref_name }} --json assets -q '.assets[].name' | grep -iE 'setup|msi' || true)
           for ASSET in $ASSETS; do

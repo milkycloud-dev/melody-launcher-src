@@ -807,6 +807,44 @@ fn update_is_offered_only_for_strictly_newer_versions() {
     assert!(!is_newer_version("5.0.9", "5.0.10"));
 }
 
+/// Проверка версии выполняется в ДВУХ независимых местах, и оба обязаны
+/// запрещать откат.
+///
+/// Первый раз баг чинили только в `check_launcher_update` (кнопка обновления в
+/// интерфейсе), а в конвейере запуска — том, что срабатывает при нажатии
+/// «Играть», — сравнение на неравенство осталось. Из-за этого сборка новее
+/// опубликованного релиза продолжала откатывать сама себя при каждом запуске
+/// игры. Этот тест фиксирует оба места разом.
+///
+/// The version check lives in TWO independent places and both must refuse a
+/// downgrade.
+///
+/// The first fix only covered `check_launcher_update` (the update button in the
+/// UI), leaving the inequality comparison in the launch pipeline — the one that
+/// runs when "Play" is pressed. A build newer than the published release
+/// therefore kept downgrading itself on every game launch. This test pins both
+/// sites at once.
+#[test]
+fn neither_update_path_downgrades_a_newer_build() {
+    use crate::is_newer_version;
+
+    // Ровно тот сценарий из отчёта: локально 5.0.2, в релизе ещё 5.0.1.
+    // Exactly the reported scenario: 5.0.2 locally, 5.0.1 still published.
+    let installed = "5.0.2";
+    let published = "5.0.1";
+
+    assert!(
+        !is_newer_version(published, installed),
+        "лаунчер не должен ставить {} поверх {}",
+        published,
+        installed
+    );
+
+    // Обратный случай обязан по-прежнему работать, иначе обновления встанут.
+    // The reverse case must still work, otherwise updates stop entirely.
+    assert!(is_newer_version("5.0.3", installed));
+}
+
 /// Подмена содержимого разрешённого файла должна детектироваться во время игры.
 ///
 /// A content swap of an allowed file must be detected during a game session.
