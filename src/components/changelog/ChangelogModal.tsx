@@ -16,7 +16,9 @@
 import { useEffect, useState } from "react";
 import { IoClose } from "react-icons/io5";
 import { CgSpinner } from "react-icons/cg";
+import { FaTelegram } from "react-icons/fa6";
 import { Portal } from "../Portal";
+import { openExternalSafely } from "../../utils/safeOpen";
 
 /** Одна версия в списке изменений / A single version entry */
 type ChangelogVersion = {
@@ -32,6 +34,9 @@ type ChangelogVersion = {
 
 type ChangelogFile = {
   maintainer?: string;
+  /** Ссылка на Telegram автора — редактируется в changelog.json без пересборки
+   *  Author's Telegram link — edited in changelog.json without a rebuild */
+  telegram?: string;
   versions: ChangelogVersion[];
 };
 
@@ -54,6 +59,7 @@ type Props = {
 
 const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
   const [versions, setVersions] = useState<ChangelogVersion[] | null>(null);
+  const [telegram, setTelegram] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -74,6 +80,7 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
       .then((data) => {
         if (!active) return;
         setVersions(Array.isArray(data.versions) ? data.versions : []);
+        setTelegram(typeof data.telegram === "string" ? data.telegram : "");
       })
       .catch(() => {
         if (!active) return;
@@ -211,9 +218,19 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
                     </ul>
 
                     {entry.author && (
-                      <p className="text-[10px] text-gray-400/90 mt-2.5 pt-2 border-t border-white/5">
-                        Автор: {entry.author}
-                      </p>
+                      <div className="flex items-center gap-1.5 text-[10px] text-gray-400/90 mt-2.5 pt-2 border-t border-white/5">
+                        <span>Автор: {entry.author}</span>
+                        {telegram && (
+                          <button
+                            onClick={() => openExternalSafely(telegram)}
+                            title="Telegram автора"
+                            aria-label="Telegram автора"
+                            className="text-sky-400/70 hover:text-sky-400 transition-colors cursor-pointer bg-transparent border-0 p-0 leading-none"
+                          >
+                            <FaTelegram className="text-[11px]" />
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 );
