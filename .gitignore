@@ -110,3 +110,6 @@ creds.txt
 
 # CLI-конфиг с реквизитами сервера / CLI server credentials config
 windows-runs/server.local.json
+
+# Реквизиты доступа к игровому серверу для раздела Gate в админке
+windows-runs/gate.local.json

@@ -245,8 +245,29 @@ def show(data):
 MENU = """  [1] Добавить ник (отключить античит)      [4] Удалить ресурспак
   [2] Удалить ник (включить античит)        [5] Продлить срок подписи
   [3] Добавить ресурспак (SHA-256)          [6] Обновить / Refresh
-  [f] Посчитать SHA-256 локального файла    [q] Выход
+  [f] Посчитать SHA-256 локального файла    [g] Раздел NoteBuns Gate
+  [q] Выход
 """
+
+# Подключение к игровому серверу открывается лениво, при первом входе в раздел:
+# панель античита работает с другой машиной, и требовать оба пароля на старте
+# ради раздела, куда могут ни разу не зайти, незачем.
+_gate_client = None
+
+
+def open_gate_section():
+    """Раздел управления Gate. Соединение переиспользуется в рамках сеанса."""
+    global _gate_client
+    try:
+        import gate_admin
+    except ImportError as exc:
+        print(C.err(f"  Модуль gate_admin недоступен: {exc}"))
+        return
+    if _gate_client is None:
+        _gate_client = gate_admin.connect(C)
+        if _gate_client is None:
+            return
+    gate_admin.section(_gate_client, C)
 
 
 def prompt_action(client, data):
@@ -326,6 +347,9 @@ def prompt_action(client, data):
     elif choice == "6":
         pass
 
+    elif choice == "g":
+        open_gate_section()
+
     elif choice in ("q", "quit", "exit", "выход"):
         return False
 
@@ -358,6 +382,8 @@ def main():
         return 0
     finally:
         client.close()
+        if _gate_client is not None:
+            _gate_client.close()
 
 
 if __name__ == "__main__":

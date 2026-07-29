@@ -16,19 +16,46 @@
 // third-party client.
 // =============================================================================
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+use crate::minecraft::session_probe::SessionState;
 
 /// Точка выдачи разрешения. Домен, а не IP: адрес сервера может смениться,
 /// и зашитый в бинарник IP сломал бы вход у всех разом.
 /// Permit endpoint. A domain rather than an IP: the server address can change,
 /// and a hardcoded IP would break entry for everyone at once.
 const GATE_SESSION_URL: &str = "https://auth.inflexus.world/api/v1/session";
+const GATE_REVOKE_URL: &str = "https://auth.inflexus.world/api/v1/session/revoke";
 
 #[derive(Serialize)]
 struct SessionRequest<'a> {
     nick: &'a str,
     hwid: &'a str,
     version: &'a str,
+
+    /// Состояние игровой сессии. Отсутствует в первом запросе — игра тогда ещё
+    /// не запущена, и проверять нечего.
+    /// Game session state. Absent on the first request — the game is not running
+    /// yet and there is nothing to check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session: Option<SessionState>,
+}
+
+/// Ответ сервера авторизации.
+///
+/// Адрес игрового сервера приходит отсюда, а не зашит в лаунчер: за каким
+/// узлом наблюдать, решает сервер, и сменить его можно без новой сборки.
+///
+/// Reply from the auth server.
+///
+/// The game server address comes from here rather than being hardcoded: the
+/// server decides which endpoint to watch, and it can change without a new build.
+#[derive(Deserialize, Debug, Clone, Default)]
+pub struct SessionReply {
+    #[serde(default)]
+    pub watch_host: String,
+    #[serde(default)]
+    pub watch_port: u16,
 }
 
 /// Запрашивает разрешение на вход.
@@ -42,7 +69,21 @@ struct SessionRequest<'a> {
 /// Returns `Ok(())` once the server has issued the permit. Any network error or
 /// server refusal comes back as `Err` carrying player-readable text — the
 /// caller decides whether to abort the launch or continue.
-pub async fn request_entry_permit(nick: &str, hwid: &str) -> Result<(), String> {
+pub async fn request_entry_permit(nick: &str, hwid: &str) -> Result<SessionReply, String> {
+    request_entry_permit_with(nick, hwid, None).await
+}
+
+/// То же, но с состоянием игровой сессии: подключена ли наша игра к серверу и
+/// нет ли рядом чужих соединений к нему. Используется продлением во время игры.
+///
+/// The same, carrying the game session state: whether our game is connected to
+/// the server and whether foreign connections to it sit alongside. Used by the
+/// in-game renewal.
+pub async fn request_entry_permit_with(
+    nick: &str,
+    hwid: &str,
+    session: Option<SessionState>,
+) -> Result<SessionReply, String> {
     if nick.trim().is_empty() {
         return Err("Не указан игровой ник".to_string());
     }
@@ -52,6 +93,7 @@ pub async fn request_entry_permit(nick: &str, hwid: &str) -> Result<(), String> 
         nick: nick.trim(),
         hwid,
         version: env!("CARGO_PKG_VERSION"),
+        session,
     };
 
     // Обрыв сети повторяем, отказ сервера — нет.
@@ -112,7 +154,12 @@ pub async fn request_entry_permit(nick: &str, hwid: &str) -> Result<(), String> 
     let status = response.status();
     if status.is_success() {
         tracing::info!("[Gate] Разрешение на вход получено для {}", nick);
-        return Ok(());
+        // Разбор ответа не обязан удаться: старый сервер адреса наблюдения не
+        // присылает, и это не причина считать разрешение неполученным.
+        // Parsing the reply may fail: an older server sends no watch address,
+        // and that is no reason to treat the permit as not issued.
+        let reply = response.json::<SessionReply>().await.unwrap_or_default();
+        return Ok(reply);
     }
 
     // Разбираем ответ, чтобы показать игроку причину, а не голый код HTTP.
@@ -132,4 +179,43 @@ pub async fn request_entry_permit(nick: &str, hwid: &str) -> Result<(), String> 
 
     tracing::warn!("[Gate] Отказ: HTTP {} {}", status, text);
     Err(reason.to_string())
+}
+
+/// Отзывает разрешение: игра закрыта, сессия окончена.
+///
+/// Без отзыва после выхода из игры разрешение остаётся действительным до конца
+/// своего срока, хотя сессии уже нет.
+///
+/// Ошибку не считаем важной: если отзыв не дошёл, разрешение всё равно истечёт
+/// само, а подтверждения уже прекратились.
+///
+/// Revokes the permit: the game is closed, the session is over.
+///
+/// Without it, closing the game leaves the permit valid for the rest of its
+/// lifetime even though the session is over.
+///
+/// A failure here is not important: an un-revoked permit still expires on its
+/// own, and renewals have already stopped.
+pub async fn revoke_entry_permit(nick: &str, hwid: &str) -> Result<(), String> {
+    let client = crate::utils::fetchmanifest::build_client()?;
+    let body = SessionRequest {
+        nick: nick.trim(),
+        hwid,
+        version: env!("CARGO_PKG_VERSION"),
+        session: None,
+    };
+
+    let response = client
+        .post(GATE_REVOKE_URL)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("сеть: {}", e))?;
+
+    if response.status().is_success() {
+        tracing::info!("[Gate] Разрешение отозвано для {}", nick);
+        Ok(())
+    } else {
+        Err(format!("HTTP {}", response.status()))
+    }
 }

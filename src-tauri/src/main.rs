@@ -1204,11 +1204,29 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     // we do not fetch gigabytes only to be refused at the door. But syncing takes
     // minutes, and by launch time that permit has expired. From here on the
     // heartbeat below keeps it alive.
+    // Адрес, за которым лаунчер следит во время игры, называет сам сервер:
+    // зашивать его в сборку значило бы менять адрес только новым релизом.
+    // The address the launcher watches during play is named by the server:
+    // hardcoding it would mean a new release for every address change.
+    let mut watch_ips: Vec<std::net::Ipv4Addr> = Vec::new();
+    let mut watch_port: u16 = 0;
     {
         let nick = config.username.clone();
         let hwid = utils::crash_log_handler::generate_hwid();
-        if let Err(reason) = minecraft::gate::request_entry_permit(&nick, &hwid).await {
-            tracing::warn!("[Gate] Разрешение перед стартом не обновлено: {}", reason);
+        match minecraft::gate::request_entry_permit(&nick, &hwid).await {
+            Ok(reply) => {
+                if !reply.watch_host.is_empty() && reply.watch_port != 0 {
+                    watch_ips = minecraft::session_probe::resolve(&reply.watch_host, reply.watch_port);
+                    watch_port = reply.watch_port;
+                    tracing::info!(
+                        "[Gate] Наблюдаем за {}:{} ({} адресов)",
+                        reply.watch_host, reply.watch_port, watch_ips.len()
+                    );
+                }
+            }
+            Err(reason) => {
+                tracing::warn!("[Gate] Разрешение перед стартом не обновлено: {}", reason);
+            }
         }
     }
 
@@ -1280,8 +1298,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     // Это и есть то, что отличает фирменный лаунчер от чужого
                     // клиента. Длинный срок разрешения не годится: он давал бы
                     // любому клиенту с этим ником свободный проход до самого
-                    // истечения — именно так старая версия однажды прошла по
-                    // разрешению, выданному новой.
+                    // истечения.
                     //
                     // Запас намеренно щедрый. Срок разрешения на сервере — 300
                     // секунд, продление идёт каждые 45: чтобы игрок хоть что-то
@@ -1299,8 +1316,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     // This is what separates the official launcher from a
                     // foreign client. A long permit lifetime will not do: it
                     // would grant any client using that nickname free passage
-                    // until expiry — which is exactly how an old build once rode
-                    // in on a permit issued by the new one.
+                    // until expiry.
                     //
                     // The slack is deliberately generous. The server-side permit
                     // lifetime is 300 seconds and renewal runs every 45: for the
@@ -1317,10 +1333,33 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     // 30 ticks of 1.5 seconds = 45 seconds.
                     if checks % 30 == 0 {
                         let nick = username_clone.clone();
+                        let ips = watch_ips.clone();
+                        let port = watch_port;
                         tauri::async_runtime::spawn(async move {
+                            // Смотрим не «жив ли процесс», а «подключён ли он к
+                            // серверу и нет ли рядом чужого клиента».
+                            //
+                            // Живого процесса мало: он ничего не говорит о том,
+                            // идёт ли на самом деле игра на сервере.
+                            //
+                            // We look not at "is the process alive" but at "is it
+                            // connected to the server".
+                            //
+                            // A live process says nothing about whether play is
+                            // actually happening on the server.
+                            let session = crate::minecraft::session_probe::probe(
+                                child_pid, &ips, port);
+                            if let Some(st) = session {
+                                if st.foreign_connections > 0 {
+                                    tracing::warn!(
+                                        "[Gate] К серверу подключены посторонние процессы: {}",
+                                        st.foreign_connections
+                                    );
+                                }
+                            }
                             let hwid = crate::utils::crash_log_handler::generate_hwid();
-                            if let Err(e) =
-                                crate::minecraft::gate::request_entry_permit(&nick, &hwid).await
+                            if let Err(e) = crate::minecraft::gate::request_entry_permit_with(
+                                &nick, &hwid, session).await
                             {
                                 tracing::warn!("[Gate] Продление разрешения не удалось: {}", e);
                             }
@@ -1356,6 +1395,28 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     );
                     break;
                 }
+            }
+        }
+
+        // Отзыв разрешения — ЗА циклом, а не в одной из его веток.
+        //
+        // Выходов из цикла четыре: обычное завершение игры, убийство игры
+        // античитом, провал проверки целостности и ошибка ожидания процесса.
+        // Через отзыв должен проходить каждый из них, иначе разрешение
+        // переживает сессию.
+        //
+        // The permit is revoked AFTER the loop rather than inside one of its
+        // branches.
+        //
+        // The loop has four exits: normal game end, the game being killed by the
+        // anti-cheat, an integrity failure, and a process-wait error. Every one of
+        // them must pass through the revoke, otherwise the permit outlives the
+        // session.
+        {
+            let nick = username_clone.clone();
+            let hwid = crate::utils::crash_log_handler::generate_hwid();
+            if let Err(e) = crate::minecraft::gate::revoke_entry_permit(&nick, &hwid).await {
+                tracing::warn!("[Gate] Отзыв разрешения не удался: {}", e);
             }
         }
     });
@@ -1676,9 +1737,49 @@ fn main() {
                 window.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api: _, .. } = event {
                         let u_exit_inner = u_exit.clone();
+
+                        // Закрытие лаунчера — такое же событие сессии, как выход
+                        // из игры, и Gate обязан его получить: иначе разрешение
+                        // переживает сессию.
+                        //
+                        // Отправку ДОЖИДАЕМСЯ, а не просто планируем: сразу за
+                        // этим блоком процесс завершается, и запланированная
+                        // задача не успела бы уйти. По этой же причине раньше
+                        // терялась и телеметрия выхода.
+                        //
+                        // Closing the launcher is the same kind of session event
+                        // as leaving the game, and Gate must receive it: otherwise
+                        // the permit outlives the session.
+                        //
+                        // The send is AWAITED rather than merely scheduled: the
+                        // process exits right after this block and a scheduled
+                        // task would never get out. Exit telemetry used to be
+                        // lost for the same reason.
+                        let had_game = ACTIVE_MINECRAFT_PID.load(Ordering::SeqCst) > 0;
+                        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+
                         tauri::async_runtime::spawn(async move {
                             let _ = utils::crash_log_handler::on_app_exit(&u_exit_inner).await;
+                            if had_game {
+                                let hwid = utils::crash_log_handler::generate_hwid();
+                                if let Err(e) =
+                                    minecraft::gate::revoke_entry_permit(&u_exit_inner, &hwid).await
+                                {
+                                    tracing::warn!("[Gate] Отзыв при закрытии не удался: {}", e);
+                                }
+                            }
+                            let _ = done_tx.send(());
                         });
+
+                        // Предел ожидания обязателен: сеть может не ответить, а
+                        // лаунчер, который не закрывается, хуже неотозванного
+                        // разрешения — его всё равно добьёт срок.
+                        //
+                        // The wait must be bounded: the network may not answer,
+                        // and a launcher that refuses to close is worse than an
+                        // un-revoked permit, which expires on its own anyway.
+                        let _ = done_rx.recv_timeout(std::time::Duration::from_secs(4));
+
                         kill_active_game();
                         std::process::exit(0);
                     }

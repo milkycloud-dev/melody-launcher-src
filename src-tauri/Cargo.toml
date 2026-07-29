@@ -1,7 +1,7 @@
 [package]
 # Метаданные пакета / Package metadata
 name = "NoteBuns"
-version = "5.1.0"
+version = "5.1.1"
 
 
 description = "Melody Launcher for NoteBuns"
@@ -59,7 +59,14 @@ tracing-appender = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # Специфичные для Windows библиотеки / Windows-specific libraries
-windows = { version = "0.62.2", features = ["Win32_System_Threading"] }
+# Win32_NetworkManagement_IpHelper — чтение таблицы TCP-соединений: лаунчер
+# проверяет, что игра действительно подключена к серверу, а рядом нет чужого
+# клиента. Через netstat это был бы лишний порождённый процесс.
+windows = { version = "0.62.2", features = [
+    "Win32_System_Threading",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # Плагин для предотвращения запуска двух копий лаунчера (не для мобилок)
