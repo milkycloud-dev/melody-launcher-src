@@ -5,6 +5,7 @@
 // launch.rs — launching, sync.rs — V3 delta-sync, migrate.rs — v2 -> v3
 // migration, relocate.rs — game folder relocation.
 pub mod anticheat;
+pub mod gate;
 pub mod launch;
 pub mod migrate;
 pub mod relocate;

@@ -13,7 +13,12 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { IoMdSettings } from "react-icons/io";
-import { IoExitOutline, IoPlayOutline } from "react-icons/io5";
+import {
+  IoExitOutline,
+  IoPlayOutline,
+  IoDocumentTextOutline,
+  IoSparklesOutline,
+} from "react-icons/io5";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { exit } from "@tauri-apps/plugin-process";
@@ -393,6 +398,20 @@ const Sidebar = () => {
           label="Сообщить о баге"
           onClick={() => openLink("https://discord.gg/ATrVAemPtA")}
         />
+        <NavItem
+          icon={<IoSparklesOutline />}
+          label="Список изменений"
+          onClick={() => setChangelogOpen(true)}
+        />
+        {/* Правила и условия обработки данных. Окно живёт в App, поэтому
+            открывается событием, а не пробросом колбэка через компоненты.
+            Rules and data terms. The window lives in App, so it is opened with
+            an event rather than threading a callback through components. */}
+        <NavItem
+          icon={<IoDocumentTextOutline />}
+          label="Условия использования"
+          onClick={() => window.dispatchEvent(new Event("open-terms"))}
+        />
       </div>
 
       {/* Нижняя панель: Настройки и Выход / Bottom panel: Settings and Exit */}
@@ -412,9 +431,10 @@ const Sidebar = () => {
           <IoExitOutline className="text-lg shrink-0" />
           <span>Выход</span>
         </button>
-        {/* Версия сверху, список изменений снизу — тем же цветом,
-            подчёркивание появляется только при наведении.
-            Version on top, changelog below — same colour, underline only on hover. */}
+        {/* Условия и список изменений переехали в навигацию полноценными
+            кнопками, здесь остаётся только версия сборки.
+            Terms and changelog moved into the navigation as full buttons; only
+            the build version stays here. */}
         <div className="flex flex-col items-center gap-0.5 mt-2 select-none">
           <span
             onClick={() => setShowMilky((prev) => !prev)}
@@ -424,12 +444,6 @@ const Sidebar = () => {
               ? `MilkyCloud © 2026 All Rights Reserved (Сборка ${__BUILD_DATE__})`
               : `v${__APP_VERSION__}`}
           </span>
-          <button
-            onClick={() => setChangelogOpen(true)}
-            className="text-[10px] text-gray-500/85 font-medium tracking-widest cursor-pointer bg-transparent border-0 p-0 no-underline hover:underline underline-offset-2 transition-colors hover:text-gray-400"
-          >
-            Список изменений
-          </button>
         </div>
       </div>
 

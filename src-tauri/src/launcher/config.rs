@@ -76,6 +76,20 @@ pub struct UserConfig {
     /// Allow automatic sending of crash reports
     #[serde(default = "default_true")]
     pub send_crash_reports: bool,
+
+    /// Игрок ознакомился с уведомлением об обработке данных.
+    ///
+    /// Окно показывается РОВНО ОДИН РАЗ за всё время и не привязано к номеру
+    /// версии: иначе каждое обновление снова показывало бы его тем, кто уже
+    /// прочитал.
+    ///
+    /// The player has acknowledged the data-processing notice.
+    ///
+    /// The window is shown EXACTLY ONCE ever and is not tied to a version
+    /// number: otherwise every update would show it again to people who had
+    /// already read it.
+    #[serde(default)]
+    pub security_notice_accepted: bool,
 }
 
 // =============================================================================
@@ -140,6 +154,7 @@ impl Default for UserConfig {
             game_dir: None,
             fullscreen: false,
             send_crash_reports: true,
+            security_notice_accepted: false,
         }
     }
 }

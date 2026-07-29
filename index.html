@@ -153,46 +153,66 @@
             height = canvas.height = window.innerHeight;
           });
 
-          // Мгновенные Base64 Data URIs официальных 16x16 PNG-текстур Майнкрафта (0мс подгрузка)
-          const textures = {
-            grass: new Image(),
-            dirt: new Image(),
-            stone: new Image(),
-            diamond: new Image(),
-            gold: new Image(),
-            emerald: new Image(),
-            tnt: new Image(),
-            log: new Image(),
-            obsidian: new Image()
-          };
-          textures.grass.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAMAAAAoLQ9TAAAAeFBMVEWcy2yXxmeTwmOSwWKQv2CNvF2KuVp/v1V+vlSDslOBsFF2tkx1tUt0tEpzs0lxsUdwsEa5hVxvr0VtrUNsrEJrq0FqqkBpqT9oqD5npz2Hh4dmpjxkpDpiojhhoTdgoDZfnzVXly2WbEpQkCZsbGx0WER5VTpZPSnN78OwAAAAnElEQVR42jWNCw7CMAxDw/8/CBuMbTBGGPb9b4hbQRtZT3Gfaodd0XXnoVrvrk3dv0vbV8vthrfHMJ0XfdVcbEG71zzxsJpN+HrSOJJHkgNLgoQFwhkQc0QQBkYISEADN1e2Ak+jyhKHlGDOsJS6FCNZhkg2oZMlLbIfdJfUwrKoZpRCjSnzBj8pKfgg1U6ZYYlAheP/ratuocjvvsNMH5BFYTKgAAAAAElFTkSuQmCC';
-          textures.dirt.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAFVBMVEW5hVyHh4eWbEpsbGx0WER5VTpZPSnqDkA3AAAAbklEQVR42hXLwQnDQAwEwOVA7uDyNgq6AtJD/mLD6m0Muv5LCJ7/YES6OhNsvjLGhpXJtA1vW+nMQJy31o+Ncu4uJUwzDSQE13I5giyGGuxqCQTTxnX4RPDkJ+5ChZskgPp6HemIqwp8+ojp8voDZ2EdYwBe7AYAAAAASUVORK5CYII=';
-          textures.stone.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAAAAAA6mKC9AAAAZElEQVR42jWNsQ0AMQjEGJcB3HsEr/xSkncBOgkfUyXIguoo4mEXGdkFFvBdlGmpwKCAWIWOeYFladCK4n2BXZZn6vR3dsXRfLnKWfFoXmtUrX81AiboaZ9u4I1G8KdqPICl6AdyLn2NfcJFIAAAAABJRU5ErkJggg==';
-          textures.diamond.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAHlBMVEXV//Z359GNrbGioqIe0NaPj49/f390dHQjlphnZ2fHnuD/AAAAiElEQVR42gVAMQrCMBR93sChg45WmgsI4lwQM4qShK5C3sdRoT9kLTi42SEtva3AR9GcogO1OC+LQpbzc84bwvlmHHyToMzFaCCi/Layyj3StbLGkujKvl5u8YCx9XmlDHiY6WWH+xGTXkrdzQlkdGH8eEg3hXVlA9zuq6e2IeTtfDRJQbIn6f6qxS+NaJn2aQAAAABJRU5ErkJggg==';
-          textures.gold.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAHlBMVEX//7X87kvrnQ6ioqKPj49/f3+ccCB0dHRoaGhcXFxcSQIKAAAAjklEQVR42hXLzQ2CMBgG4JcNjLpA0QTPIGEAWmWAfrZeS/g5C03hjlIWILqt+twfcO7s4IhAttKkFwXli3Ue1wpSLKa5mwZWr6zlYQqp2SYakh5Wxtvyv5zvDql7VChMXnJ6/jpLz+LzFpiSqx/r0wzyk3iFQQtVR7eO7TJcWJBbk/VQ8Z4o4UeQTJ0Uir7gZysnxZjc/QAAAABJRU5ErkJggg==';
-          textures.emerald.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAJFBMVEXZ/+tB84QX3WKPj48XxUR/f390dHRoaGgcmClSa1A3Wz4Aexi817XJAAAAjklEQVR42hXIoQrCUBQG4J9Vi1E0Ly3J4Q58AbG6w39ledwzZh0sWNW+MuHaF4yiyB5P9sUPIj7URoJRxcXOo0yMTTJPxkGy3BC4G1VyQnW7etR1hXBZTmMoBzTPze1lfYo+PYix+KH4CF1sHdqgp+O6M5B078Vd4S3677TvIGXiz9e8gg+Za50KSDEVzz+iVy0bT+zk1AAAAABJRU5ErkJggg==';
-          textures.tnt.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAHlBMVEX////d2dnOzs6+srPqQxjbLxqRLRGxFSc3NlYbGjwg8AI1AAAATUlEQVR42mNwCYdAhtAyCMTHYBJUEhRSFBRgYOyY2KQp0anAIKyp1KGh2CjIwCQh2NihNMmQgVFTsUlTaaICgzEUMJSnQSA+k8vLIBAAaGUqJHBby+wAAAAASUVORK5CYII=';
-          textures.log.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAElBMVEWYeEmRcUJ0WjZfSitMPSY4Kxj0FtFUAAAAaklEQVR42hXGQRHDMAwEQI1VBJINwLoTgLgEaiHohD+YOPtaoaXl3BBqas6C5DeVPBkgkOXSkVDQxKpT+8kqX2ZvbrvCYcJ/XHA3iV8sdLslJhI84UnLVvIJH5qxpJXRGSG2Y5D7TXXGxgPEiBE7ybf/RAAAAABJRU5ErkJggg==';
-          textures.obsidian.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAAAD1BMVEU7J1QnHj0QDBwGAwsAAAFbDTSxAAAAaUlEQVR42gVAARGAMAj8mUA3AzhYAOUJoED/TB68Ut/xNLiFb9wVhfPpaybePs3KHJ+squmRCVpCNBbG9+ekJvySq3hPVZI7qgl56aBihTmPph+Cyu4ng3kJ2vRSHMoQ+8FGHLU9o5FwkfyEoFb7iY82bAAAAAElFTkSuQmCC';
+          // Оригинальная 16x16 текстура предмета «алмаз»
+          // (assets/minecraft/textures/item/diamond.png, 1.21.8), вшита в Base64:
+          // сетевой запрос успел бы не всегда, а без текстуры алмаз не рисуется.
+          // The original 16x16 diamond item texture (assets/minecraft/textures/
+          // item/diamond.png, 1.21.8), inlined as Base64: a network request would
+          // not always make it, and without it nothing is drawn at all.
+          const diamondTex = new Image();
+          diamondTex.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAMAAAAoLQ9TAAAAIVBMVEUAAAD////V//ah++hK7dks4NggxbUaqqcckZoRcnoUXlN/hNeyAAAAAXRSTlMAQObYZgAAAFxJREFUeNqNjzkOxDAMAyORS1n8/4MXyGEnQIpMN1Po2L7S3f3wiMi+O4mUbw4kKK8QGUl6OQmUyldIAhgrhABw1BWSrKqSxjnELEmqucW/I2Ae4kEC8jbxzvubfzBNAqq5tnU2AAAAAElFTkSuQmCC';
 
-          // Летающие блоки Майнкрафта
-          const blocks = [];
-          const blockTypes = ['grass', 'dirt', 'stone', 'diamond', 'gold', 'emerald', 'tnt', 'log', 'obsidian'];
-          const numBlocks = 32;
+          // Алмазы: выброс вверх-в стороны, затем падение под гравитацией.
+          // Diamonds: an upward/outward burst, then a fall under gravity.
+          const GRAVITY = 0.05;
+          const diamonds = [];
+          const numDiamonds = 26;
 
-          for (let i = 0; i < numBlocks; i++) {
-            blocks.push({
-              x: Math.random() * width,
-              y: Math.random() * height,
-              size: 24 + Math.random() * 28,
-              type: blockTypes[Math.floor(Math.random() * blockTypes.length)],
-              vx: (Math.random() - 0.5) * 0.6,
-              vy: -0.4 - Math.random() * 0.8,
+          // seeded=true — первое заполнение: раскидываем по всей дуге и уже
+          // с набранной скоростью, иначе первые секунды экран был бы пустым.
+          // seeded=true is the initial fill: spread across the whole arc and
+          // already moving, otherwise the first seconds would look empty.
+          function spawnDiamond(seeded) {
+            // Горизонталь и вертикаль задаём порознь, а не углом с общей
+            // скоростью: при пологом угле алмаз улетал бы за край экрана
+            // раньше, чем успел бы подняться.
+            // Horizontal and vertical speed are set separately rather than from
+            // one angle: at a shallow angle a diamond would leave the screen
+            // sideways before it had time to rise.
+            const vx0 = (Math.random() - 0.5) * 3.4;
+
+            // Вертикальную скорость берём от высоты окна, а не константой:
+            // при фиксированной часть алмазов улетала за верхний край и
+            // возвращалась в кадр с задержкой, оставляя пустоту.
+            // Vertical speed is derived from the window height instead of being
+            // a constant: with a fixed value some diamonds shot past the top
+            // edge and returned late, leaving a gap.
+            const vMax = Math.sqrt(2 * GRAVITY * height * 0.92);
+            const vy0 = -vMax * (0.55 + Math.random() * 0.45);
+
+            // Полное время полёта до возврата на уровень старта, в кадрах.
+            // Full flight time back to the launch level, in frames.
+            const flight = (2 * -vy0) / GRAVITY;
+            const age = seeded ? Math.random() * flight : 0;
+
+            // Проматываем частицу на age кадров вперёд по той же физике, что
+            // и в цикле, — «старые» алмазы сразу стоят по всей дуге.
+            // Fast-forward the particle age frames with the same physics as the
+            // loop, so "old" diamonds already sit along the whole arc.
+            return {
+              x: width * (0.1 + Math.random() * 0.8) + vx0 * age,
+              y: height + 30 + vy0 * age + 0.5 * GRAVITY * age * age,
+              size: 20 + Math.random() * 18,
+              vx: vx0,
+              vy: vy0 + GRAVITY * age,
               rotation: Math.random() * Math.PI * 2,
-              vRot: (Math.random() - 0.5) * 0.02,
-              alpha: 0.35 + Math.random() * 0.5,
-              vAlpha: (Math.random() - 0.5) * 0.008
-            });
+              vRot: (Math.random() - 0.5) * 0.06,
+              alpha: 0.45 + Math.random() * 0.45
+            };
+          }
+
+          for (let i = 0; i < numDiamonds; i++) {
+            diamonds.push(spawnDiamond(true));
           }
 
           // Светящаяся пыльца на фоне
@@ -209,16 +229,14 @@
             });
           }
 
-          function drawMinecraftBlock(ctx, p) {
-            const img = textures[p.type];
-
+          function drawDiamond(ctx, p) {
             // Пока текстура не загружена, блок не рисуется вовсе.
             // Здесь стояла запасная заливка сплошным цветом — те самые квадраты,
             // которые мелькали на стартовом экране до подгрузки текстур.
             // Until the texture is loaded the block is not drawn at all.
             // This used to fall back to a solid colour fill — the squares that
             // flashed on the splash screen before the textures arrived.
-            if (!img || !img.complete || img.naturalWidth === 0) {
+            if (!diamondTex.complete || diamondTex.naturalWidth === 0) {
               return;
             }
 
@@ -231,12 +249,13 @@
             const hs = s / 2;
 
             ctx.imageSmoothingEnabled = false; // Отключаем размытие для реального пиксель-арта
-            ctx.drawImage(img, -hs, -hs, s, s);
+            ctx.drawImage(diamondTex, -hs, -hs, s, s);
 
-            // Четкая обводка пиксельного блока
-            ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect(-hs, -hs, s, s);
+            // Обводки нет намеренно: у блока она подчёркивала грань куба, а
+            // вокруг предмета с прозрачным фоном рисовала бы рамку по пустоте.
+            // No outline on purpose: on a block it emphasised the cube edge,
+            // but around an item with a transparent background it would draw
+            // a frame over empty space.
 
             ctx.restore();
           }
@@ -259,20 +278,27 @@
               ctx.restore();
             }
 
-            // Отрисовка парящих блоков
-            for (let i = 0; i < blocks.length; i++) {
-              const p = blocks[i];
+            // Полёт алмазов: разлёт гасится гравитацией, дальше падение
+            // Diamond flight: the burst is bent down by gravity, then it falls
+            for (let i = 0; i < diamonds.length; i++) {
+              const p = diamonds[i];
+              p.vy += GRAVITY;
               p.x += p.vx;
               p.y += p.vy;
               p.rotation += p.vRot;
-              p.alpha += p.vAlpha;
 
-              if (p.alpha <= 0.25 || p.alpha >= 0.85) p.vAlpha = -p.vAlpha;
-              if (p.y < -30) { p.y = height + 30; p.x = Math.random() * width; }
-              if (p.x < -30) p.x = width + 30;
-              if (p.x > width + 30) p.x = -30;
+              // Ушёл за нижний край или далеко вбок — новый выброс снизу.
+              // Past the bottom edge or far to the side — a fresh burst below.
+              // Стартуют ниже кадра, поэтому одного «y за нижним краем» мало:
+              // проверяем ещё и что алмаз уже идёт вниз, а не взлетает.
+              // They start below the frame, so "y past the bottom" alone is not
+              // enough: also require that the diamond is falling, not rising.
+              if ((p.vy > 0 && p.y - p.size > height) || p.x < -120 || p.x > width + 120) {
+                diamonds[i] = spawnDiamond(false);
+                continue;
+              }
 
-              drawMinecraftBlock(ctx, p);
+              drawDiamond(ctx, p);
             }
 
             requestAnimationFrame(anim);

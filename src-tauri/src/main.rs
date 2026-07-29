@@ -888,6 +888,46 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         }
     }
 
+    // --- Шаг 3.5: Разрешение на вход / Step 3.5: Server entry permit ---
+    //
+    // Запрашивается ДО подготовки Java и синхронизации: если сервер вход не
+    // разрешил, нет смысла качать гигабайты, чтобы упереться в кик на подходе.
+    //
+    // Requested BEFORE Java setup and sync: if the server refuses entry there is
+    // no point downloading gigabytes only to be kicked at the door.
+    emit_launch(app, "Авторизация на сервере...", 8);
+    {
+        let hwid = utils::crash_log_handler::generate_hwid();
+        if let Err(reason) = minecraft::gate::request_entry_permit(&config.username, &hwid).await {
+            // Недоступность сервера авторизации не должна запирать игру: сеть
+            // может моргнуть, а сервер — временно лежать. Плагин на игровом
+            // сервере всё равно вынесет окончательное решение при подключении.
+            //
+            // Но молча продолжать нельзя. Без разрешения сервер видит вход как
+            // сторонний клиент и выбрасывает с текстом «войдите через
+            // официальный лаунчер» — игроку, который именно через него и зашёл.
+            // Причина должна быть видна ДО того, как он упрётся в этот кик.
+            //
+            // An unreachable auth server must not lock the game out: the network
+            // can blip and the server can be briefly down. The plugin on the game
+            // server makes the final call at connection time anyway.
+            //
+            // Continuing silently is not acceptable though. Without a permit the
+            // server sees the join as a third-party client and kicks with "use
+            // the official launcher" — at a player who did exactly that. The
+            // reason must be visible BEFORE they hit that kick.
+            tracing::warn!("[Gate] Продолжаем запуск без разрешения: {}", reason);
+            emit_launch(
+                app,
+                &format!("Не удалось авторизоваться: {}. Вход на сервер может быть отклонён", reason),
+                8,
+            );
+            // Пауза, иначе следующий шаг перетрёт сообщение мгновенно.
+            // A pause, otherwise the next step overwrites the message instantly.
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        }
+    }
+
     // --- Шаг 4: Изолированный Portable JRE 21 / Step 4: Isolated portable JRE 21 ---
     // Temurin OpenJDK 21.0.11+10 распаковывается в {game_dir}/runtime/jre-21.
     // На каждом запуске выполняется `java -version` и сверка точных строк сборки;
@@ -1151,6 +1191,27 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     ACTIVE_MINECRAFT_PID.store(child_pid, Ordering::SeqCst);
     tracing::info!("Minecraft запущен (PID {}). Переход в фоновый режим ожидания...", child_pid);
 
+    // Разрешение на вход обновляем ПЕРЕД самим стартом игры.
+    //
+    // Первый запрос уходит на шаге 3.5, до скачивания и синхронизации, чтобы не
+    // качать гигабайты ради отказа на пороге. Но синхронизация занимает минуты,
+    // и к моменту запуска то разрешение уже просрочено. Дальше срок держит
+    // подтверждение жизни в цикле ниже.
+    //
+    // The entry permit is refreshed right BEFORE the game starts.
+    //
+    // The first request goes out at step 3.5, before downloading and syncing, so
+    // we do not fetch gigabytes only to be refused at the door. But syncing takes
+    // minutes, and by launch time that permit has expired. From here on the
+    // heartbeat below keeps it alive.
+    {
+        let nick = config.username.clone();
+        let hwid = utils::crash_log_handler::generate_hwid();
+        if let Err(reason) = minecraft::gate::request_entry_permit(&nick, &hwid).await {
+            tracing::warn!("[Gate] Разрешение перед стартом не обновлено: {}", reason);
+        }
+    }
+
     // 🎮 Отправка короткого уведомления: Игрок зашел в игру
     let username_for_telemetry = config.username.clone();
     tauri::async_runtime::spawn(async move {
@@ -1212,6 +1273,60 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                         hide_main_window(&app_handle);
                     }
                     checks += 1;
+
+                    // Подтверждение жизни лаунчера: раз в минуту продлеваем
+                    // разрешение на вход.
+                    //
+                    // Это и есть то, что отличает фирменный лаунчер от чужого
+                    // клиента. Длинный срок разрешения не годится: он давал бы
+                    // любому клиенту с этим ником свободный проход до самого
+                    // истечения — именно так старая версия однажды прошла по
+                    // разрешению, выданному новой.
+                    //
+                    // Запас намеренно щедрый. Срок разрешения на сервере — 300
+                    // секунд, продление идёт каждые 45: чтобы игрок хоть что-то
+                    // заметил, должны подряд не пройти ШЕСТЬ запросов, то есть
+                    // связи не быть пять минут. Плохой мобильный интернет
+                    // столько не «моргает», а вот чужому клиенту после закрытия
+                    // лаунчера остаётся не полсуток, а те же пять минут.
+                    //
+                    // Запускаем отдельной задачей: запрос уходит в сеть с
+                    // повторами, а цикл опроса процесса задерживать нельзя.
+                    //
+                    // Launcher liveness heartbeat: the entry permit is renewed
+                    // once a minute.
+                    //
+                    // This is what separates the official launcher from a
+                    // foreign client. A long permit lifetime will not do: it
+                    // would grant any client using that nickname free passage
+                    // until expiry — which is exactly how an old build once rode
+                    // in on a permit issued by the new one.
+                    //
+                    // The slack is deliberately generous. The server-side permit
+                    // lifetime is 300 seconds and renewal runs every 45: for the
+                    // player to notice anything, SIX consecutive requests must
+                    // fail — five minutes without connectivity. Poor mobile
+                    // internet does not blink that long, while a foreign client
+                    // is left with those same five minutes after the launcher
+                    // closes rather than half a day.
+                    //
+                    // Spawned as its own task: the request goes over the network
+                    // with retries, and the process-polling loop must not stall.
+                    //
+                    // 30 тиков по 1.5 секунды = 45 секунд.
+                    // 30 ticks of 1.5 seconds = 45 seconds.
+                    if checks % 30 == 0 {
+                        let nick = username_clone.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let hwid = crate::utils::crash_log_handler::generate_hwid();
+                            if let Err(e) =
+                                crate::minecraft::gate::request_entry_permit(&nick, &hwid).await
+                            {
+                                tracing::warn!("[Gate] Продление разрешения не удалось: {}", e);
+                            }
+                        });
+                    }
+
                     // Каждые 4.5 секунды (3 тика по 1.5 сек) — детальный мониторинг античита
                     if checks % 3 == 0 {
                         if let Some(idx) = index_clone.as_ref() {
@@ -1584,6 +1699,7 @@ fn main() {
             crate::launcher::config::fetch_remote_settings,
             crate::launcher::config::get_memory_info,
             fetch_news,
+            launcher::notice::fetch_security_notice,
             relocate_game_dir,
             get_crash_diagnostics,
             open_folder,

@@ -485,7 +485,9 @@ fn memory_clamps_to_new_limits() {
         height: 720,
         game_dir: None,
         fullscreen: false,
-        send_crash_reports: true,
+        // Остальные поля берём из Default: добавление нового поля в
+        // UserConfig не должно ломать тесты (уже случалось дважды).
+        ..Default::default()
     };
     c.normalize();
     assert_eq!(c.memory_mb, 12288, "максимум 12288 MB");
@@ -518,7 +520,9 @@ fn auto_path_never_assigns_below_5gb_including_stale_4gb_floor() {
         height: 720,
         game_dir: None,
         fullscreen: false,
-        send_crash_reports: true,
+        // Остальные поля берём из Default: добавление нового поля в
+        // UserConfig не должно ломать тесты (уже случалось дважды).
+        ..Default::default()
     };
     c.normalize();
     assert!(
@@ -544,7 +548,9 @@ fn manual_4gb_persists_when_user_explicitly_selected() {
         height: 720,
         game_dir: None,
         fullscreen: false,
-        send_crash_reports: true,
+        // Остальные поля берём из Default: добавление нового поля в
+        // UserConfig не должно ломать тесты (уже случалось дважды).
+        ..Default::default()
     };
     c.normalize();
     assert_eq!(c.memory_mb, 4096, "явный ручной выбор 4096 MB сохраняется");
@@ -561,7 +567,9 @@ fn manual_35gb_persists_when_user_explicitly_selected() {
         height: 720,
         game_dir: None,
         fullscreen: false,
-        send_crash_reports: true,
+        // Остальные поля берём из Default: добавление нового поля в
+        // UserConfig не должно ломать тесты (уже случалось дважды).
+        ..Default::default()
     };
     c.normalize();
     assert_eq!(c.memory_mb, 3584, "явный ручной выбор 3584 MB (3.5 ГБ) сохраняется");
@@ -578,7 +586,9 @@ fn legacy_pre_301_memory_values_bump_to_smart_default_not_bare_floor() {
         height: 720,
         game_dir: None,
         fullscreen: false,
-        send_crash_reports: true,
+        // Остальные поля берём из Default: добавление нового поля в
+        // UserConfig не должно ломать тесты (уже случалось дважды).
+        ..Default::default()
     };
     c.normalize();
     assert_eq!(
@@ -610,7 +620,9 @@ fn zero_memory_uses_auto_default_never_below_5gb() {
         height: 720,
         game_dir: None,
         fullscreen: false,
-        send_crash_reports: true,
+        // Остальные поля берём из Default: добавление нового поля в
+        // UserConfig не должно ломать тесты (уже случалось дважды).
+        ..Default::default()
     };
     c.normalize();
     assert!(c.memory_mb >= MEMORY_DEFAULT_MB, "авто-дефолт никогда меньше 5120 MB");
@@ -903,6 +915,56 @@ async fn anticheat_detects_content_swap_of_allowed_file() {
         verify_known_content("mods/unknown.jar", &mod_path).await,
         ContentVerdict::Unknown
     );
+}
+
+/// Уведомление об обработке данных должно показываться ровно один раз.
+///
+/// Проверяем обе стороны: у существующих игроков поля в config.json нет —
+/// оно обязано читаться как «не принято» и показать окно; после записи
+/// отметка обязана переживать перечитывание с диска, иначе окно всплывало бы
+/// при каждом запуске.
+///
+/// The data-processing notice must be shown exactly once.
+///
+/// Both directions are checked: existing players have no such field in
+/// config.json — it must read as "not accepted" and show the window; once
+/// written, the flag must survive a re-read from disk, otherwise the window
+/// would pop up on every start.
+#[test]
+fn security_notice_flag_defaults_to_unseen_and_persists() {
+    use crate::launcher::config::{read_json_or_default, write_json_atomic, UserConfig};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("config.json");
+
+    // Конфиг старого игрока: поля ещё не существует.
+    // An existing player's config: the field does not exist yet.
+    std::fs::write(
+        &path,
+        r#"{"username":"OldPlayer","memory_mb":6144,"width":1280,"height":720,
+            "game_dir":null,"fullscreen":false,"send_crash_reports":true}"#,
+    )
+    .unwrap();
+
+    let mut config: UserConfig = read_json_or_default(&path);
+    assert_eq!(config.username, "OldPlayer", "остальные настройки не потеряны");
+    assert!(
+        !config.security_notice_accepted,
+        "без поля уведомление считается непрочитанным — окно должно показаться"
+    );
+
+    // Игрок нажал «Принимаю».
+    // The player pressed "Принимаю".
+    config.security_notice_accepted = true;
+    write_json_atomic(&path, &config).unwrap();
+
+    let reloaded: UserConfig = read_json_or_default(&path);
+    assert!(
+        reloaded.security_notice_accepted,
+        "отметка обязана пережить перезапуск, иначе окно будет всплывать каждый раз"
+    );
+    assert_eq!(reloaded.username, "OldPlayer", "ник не затёрт при записи отметки");
+    assert_eq!(reloaded.memory_mb, 6144, "настройки памяти не затёрты");
 }
 
 /// Исключения рантайм-проверки не должны обходиться подбором имени файла.
