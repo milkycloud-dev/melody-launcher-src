@@ -90,6 +90,23 @@ pub struct UserConfig {
     /// already read it.
     #[serde(default)]
     pub security_notice_accepted: bool,
+
+    /// Ярлык на рабочем столе уже создавали.
+    ///
+    /// Отметка нужна именно в конфиге, а не по наличию файла. Проверка файла
+    /// означала, что удалённый игроком ярлык возвращается при каждом запуске —
+    /// на это и жаловались. Удаление ярлыка это решение игрока, и уважать его
+    /// можно только запомнив, что предложение уже было сделано.
+    ///
+    /// The desktop shortcut has already been created once.
+    ///
+    /// The flag belongs in the config rather than being inferred from the file
+    /// existing. Checking the file meant a shortcut the player deleted came back
+    /// on every start — which is what they complained about. Deleting it is the
+    /// player's decision, and respecting it is only possible by remembering that
+    /// the offer was already made.
+    #[serde(default)]
+    pub shortcut_created: bool,
 }
 
 // =============================================================================
@@ -155,6 +172,7 @@ impl Default for UserConfig {
             fullscreen: false,
             send_crash_reports: true,
             security_notice_accepted: false,
+            shortcut_created: false,
         }
     }
 }
@@ -292,6 +310,22 @@ pub struct RemoteConfig {
     // The order is set here, so moving to a different domain does not require
     // shipping a new launcher build. The built-in addresses are always appended
     // as a safety net, see utils::mirrors::resolve_mirrors.
+    /// Основание адреса службы разрешений, например `https://auth.example.com`.
+    ///
+    /// Пусто — берётся встроенный. Нужно на случай, когда домен сменился:
+    /// при включённом enforce недоступная служба означает, что на сервер не
+    /// попадёт никто, а починка приходит обновлением, которое тоже надо откуда-то
+    /// скачать.
+    ///
+    /// Base address of the permit service, e.g. `https://auth.example.com`.
+    ///
+    /// Empty means the built-in one is used. Needed when the domain changes: with
+    /// enforce on, an unreachable service means nobody gets onto the server at
+    /// all, while the fix arrives as an update that also has to be downloaded
+    /// from somewhere.
+    #[serde(default)]
+    pub gate_base: String,
+
     /// Зеркала настроек / Settings mirrors
     #[serde(default)]
     pub settings_mirrors: Vec<String>,
@@ -326,6 +360,7 @@ impl Default for RemoteConfig {
             java_args: "".to_string(),
             // Пустые списки: встроенные зеркала подставит resolve_mirrors.
             // Empty lists: resolve_mirrors supplies the built-in mirrors.
+            gate_base: String::new(),
             settings_mirrors: Vec::new(),
             news_mirrors: Vec::new(),
             index_mirrors: Vec::new(),
@@ -590,6 +625,19 @@ pub async fn fetch_remote_settings(app: AppHandle) -> Result<RemoteConfig, Strin
         // Пытаемся вернуть кэшированные / Try to return cached
         get_remote_config(app.clone())
     });
+
+    // Адрес службы разрешений применяем сразу, ещё до сохранения кэша.
+    //
+    // Он берётся и из кэша тоже: если сеть недоступна, а домен когда-то менялся,
+    // лаунчер должен пользоваться последним известным адресом, а не встроенным,
+    // который уже мог перестать существовать.
+    //
+    // The permit service address is applied at once, before the cache is saved.
+    //
+    // It also comes from the cache: if the network is down and the domain has
+    // changed at some point, the launcher must use the last known address rather
+    // than the built-in one, which may no longer exist.
+    crate::minecraft::gate::set_gate_base(&config.gate_base);
 
     // Сохраняем в remote_settings.json (кэш для оффлайн-режима)
     // Save to remote_settings.json (cache for offline mode)

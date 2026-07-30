@@ -20,6 +20,8 @@ import Sidebar from "./components/sidebar/Sidebar";
 import NewsGrid from "./components/news/NewsGrid";
 import PlaySplashOverlay from "./components/splash/PlaySplashOverlay";
 import AntiCheatBanModal from "./components/anticheat/AntiCheatBanModal";
+import HwidBanModal from "./components/ban/HwidBanModal";
+import KickNoticeModal from "./components/ban/KickNoticeModal";
 import SecurityNoticeModal, {
   type SecurityNotice,
 } from "./components/notice/SecurityNoticeModal";
@@ -129,6 +131,8 @@ function App() {
     >
       <PlaySplashOverlay />
       <AntiCheatBanModal />
+      <HwidBanModal />
+      <KickNoticeModal />
       <SecurityNoticeModal
         open={noticeOpen}
         notice={notice}

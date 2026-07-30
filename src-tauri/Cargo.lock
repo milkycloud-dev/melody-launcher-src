@@ -4,7 +4,7 @@ version = 3
 
 [[package]]
 name = "NoteBuns"
-version = "5.1.1"
+version = "5.1.2"
 dependencies = [
  "aes-gcm",
  "anyhow",

@@ -129,6 +129,9 @@ export default function SettingsModal({ open, onClose }: Props) {
   const [showRamConfirmModal, setShowRamConfirmModal] = useState(false);
   const [relocating, setRelocating] = useState<RelocateEvent | null>(null);
   const [showResetModal, setShowResetModal] = useState(false);
+  /** Результат создания ярлыка — показывается под кнопкой.
+   *  Result of creating the shortcut — shown under the button. */
+  const [shortcutDone, setShortcutDone] = useState("");
   const [maintenanceMode, setMaintenanceMode] = useState<"verify" | "reset" | null>(null);
   const [unlocked35GB, setUnlocked35GB] = useState(false);
   const clickCount4GB = useRef(0);
@@ -583,6 +586,33 @@ export default function SettingsModal({ open, onClose }: Props) {
                     <span>Сброс и переустановка</span>
                   </button>
                 </div>
+
+                {/* Ярлык создаётся автоматически ровно один раз, при первом
+                    запуске. Удаливший его игрок больше не получает ярлык
+                    обратно на каждом старте — на это жаловались. Кнопка
+                    возвращает его тем, кому он действительно нужен.
+
+                    The shortcut is created automatically exactly once, on first
+                    start. A player who deleted it no longer gets it back on
+                    every launch — that was the complaint. This button brings it
+                    back for those who actually want it. */}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await invoke<string>("create_desktop_shortcut");
+                      setShortcutDone("Ярлык создан на рабочем столе");
+                    } catch (e) {
+                      setShortcutDone(`Не удалось создать ярлык: ${e}`);
+                    }
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl bg-white/[0.04] border border-white/10 hover:bg-white/[0.08] text-gray-300 text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <span>Создать ярлык на рабочем столе</span>
+                </button>
+                {shortcutDone && (
+                  <p className="text-[11px] text-gray-400 text-center">{shortcutDone}</p>
+                )}
               </div>
             </section>
           </div>

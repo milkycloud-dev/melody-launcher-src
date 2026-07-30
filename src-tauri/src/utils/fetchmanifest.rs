@@ -91,21 +91,71 @@ pub fn build_download_client() -> Result<Client, String> {
 /// Используется для показа ченджлога (списка изменений) при обновлениях.
 /// Fetches the latest launcher release via GitHub API.
 /// Used to display the changelog during updates.
+/// Источники сведений о свежем выпуске, в порядке доверия.
+///
+/// GitHub первым: он не зависит от нашей инфраструктуры и переживёт потерю
+/// любого нашего сервера. Дальше — зеркала скачивания с файлом того же вида.
+///
+/// Несколько источников нужны не для скорости. Единственным был api.github.com,
+/// и у игроков, у которых он недоступен, обновление не приходило никогда: такой
+/// лаунчер оставался сломанным навсегда, потому что починка приходит
+/// обновлением.
+///
+/// Release information sources, in order of trust.
+///
+/// GitHub first: it does not depend on our infrastructure and survives the loss
+/// of any server of ours. Then the download mirrors carrying a file of the same
+/// shape.
+///
+/// Several sources are not about speed. There used to be one, api.github.com,
+/// and players for whom it is unreachable never received an update at all: such
+/// a launcher stayed broken forever, because the fix arrives as an update.
+const RELEASE_SOURCES: &[&str] = &[
+    "https://api.github.com/repos/milkycloud-dev/melody-launcher-minecraft/releases/latest",
+    "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/latest.json",
+    "https://download.inflexus.world/latest.json",
+    "https://download.milkycloud.online:2556/latest.json",
+];
+
 pub async fn fetch_github_release() -> Option<GithubRelease> {
+    // Отдельный клиент с коротким пределом: проверка обновления не должна
+    // задерживать запуск игры на минуты, если источник не отвечает.
+    //
+    // A separate client with a short limit: an update check must not delay the
+    // game launch by minutes when a source does not answer.
     let client = reqwest::Client::builder()
         .user_agent("NoteBuns Launcher")
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(20))
         .build()
         .ok()?;
-        
-    // Обращение к публичному GitHub API для проверки новых релизов
-    // Public GitHub API call for checking new releases
-    let url = "https://api.github.com/repos/milkycloud-dev/melody-launcher-minecraft/releases/latest";
-    let response = client.get(url).send().await.ok()?;
-    
-    if response.status().is_success() {
-        response.json::<GithubRelease>().await.ok()
-    } else {
-        None
+
+    for url in RELEASE_SOURCES {
+        // Метка времени обходит кэш CDN: без неё отдаётся старая копия, и
+        // свежий выпуск остаётся невидимым.
+        // A timestamp defeats CDN caching: without it a stale copy is served and
+        // the fresh release stays invisible.
+        let full = if url.contains("api.github.com") {
+            url.to_string()
+        } else {
+            format!("{}?t={}", url, crate::utils::mirrors::cache_buster())
+        };
+
+        match client.get(&full).send().await {
+            Ok(r) if r.status().is_success() => match r.json::<GithubRelease>().await {
+                Ok(rel) if !rel.tag_name.is_empty() => {
+                    tracing::info!("[Update] Сведения о выпуске получены с {}", url);
+                    return Some(rel);
+                }
+                Ok(_) => tracing::warn!("[Update] Пустой ответ с {}", url),
+                Err(e) => tracing::warn!("[Update] Неразбираемый ответ с {}: {}", url, e),
+            },
+            Ok(r) => tracing::warn!("[Update] {} ответил {}", url, r.status()),
+            Err(e) => tracing::warn!("[Update] {} недоступен: {}", url, e),
+        }
     }
+
+    tracing::error!("[Update] Ни один источник сведений о выпуске не ответил");
+    None
 }
 

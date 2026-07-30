@@ -91,9 +91,22 @@ fn default_decline() -> String {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SecurityNotice {
-    /// Выключатель: false — окно не показывается вовсе.
-    /// Kill switch: false means the window is not shown at all.
-    #[serde(default = "default_true")]
+    /// Показывать ли обязательное окно при запуске.
+    ///
+    /// По умолчанию выключено: окно поднимается, только если в GDPR.json явно
+    /// стоит `true`. Умолчание именно такое, потому что молчание источника —
+    /// недоступное зеркало, урезанный файл — не повод показывать окно, которое
+    /// решили не показывать; текст условий всё равно открывается из бокового
+    /// меню, где выключатель не проверяется.
+    ///
+    /// Whether to show the mandatory window on startup.
+    ///
+    /// Off by default: the window appears only if GDPR.json explicitly says
+    /// `true`. That default is deliberate — a silent source (an unreachable
+    /// mirror, a truncated file) is no reason to show a window that was turned
+    /// off; the terms text is still reachable from the sidebar, where this
+    /// switch is not consulted.
+    #[serde(default)]
     pub enabled: bool,
 
     #[serde(default)]
@@ -115,23 +128,23 @@ pub struct SecurityNotice {
     pub ui: NoticeUi,
 }
 
-fn default_true() -> bool {
-    true
-}
-
 impl Default for SecurityNotice {
     /// Встроенный текст на случай, когда ни одно зеркало не ответило.
     ///
-    /// Юридическое уведомление не должно пропадать из-за сетевого сбоя:
-    /// иначе игрок прошёл бы дальше, так его и не увидев.
+    /// Нужен для бокового меню: открывший «Условия использования» должен
+    /// увидеть текст, а не пустоту, даже без сети. Обязательное окно при этом
+    /// не поднимается — `enabled` здесь false, и включить его может только
+    /// явное `true` из GDPR.json.
     ///
     /// Built-in text for when no mirror answered.
     ///
-    /// A legal notice must not disappear because of a network failure:
-    /// otherwise the player would proceed without ever seeing it.
+    /// It exists for the sidebar: someone who opens "Terms of use" must see the
+    /// text rather than nothing, even with no network. The mandatory window is
+    /// not raised by it — `enabled` is false here, and only an explicit `true`
+    /// from GDPR.json can turn it on.
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             version: 2,
             title: "Уведомление и соглашения".to_string(),
             rules: NoticeRules {
@@ -199,7 +212,18 @@ pub async fn fetch_security_notice() -> SecurityNotice {
     match crate::utils::mirrors::fetch_first_available(&client, &mirrors, ts).await {
         Some((source, body)) => match serde_json::from_str::<SecurityNotice>(&body) {
             Ok(notice) => {
-                tracing::info!("[Notice] Текст уведомления загружен с {}", source);
+                // Состояние выключателя пишем в лог: по жалобе «окно снова
+                // выскакивает» иначе не отличить забытую настройку от отставшей
+                // копии на зеркале.
+                //
+                // The switch state goes to the log: on a "the window is back"
+                // report there is otherwise no way to tell a forgotten setting
+                // from a stale copy on a mirror.
+                tracing::info!(
+                    "[Notice] Текст уведомления загружен с {} · окно при запуске: {}",
+                    source,
+                    if notice.enabled { "показывается" } else { "выключено" }
+                );
                 notice
             }
             Err(e) => {

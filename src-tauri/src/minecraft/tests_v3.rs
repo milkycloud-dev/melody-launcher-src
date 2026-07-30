@@ -1252,6 +1252,118 @@ fn telemetry_username_normalization_is_consistent_across_events() {
     assert_eq!(normalize_username("Steve123"), "Steve123");
 }
 
+// =============================================================================
+// Выключатель обязательного окна с условиями
+// The kill switch of the mandatory terms window
+// =============================================================================
+//
+// Окно решили не показывать. Проверяем не только текущее значение в GDPR.json —
+// его правят на сервере, — а само правило: окно поднимается, только когда так
+// сказано прямо. Молчание источника показом не считается.
+//
+// The window is not to be shown. What is checked is not just the current value
+// in GDPR.json — that is edited server-side — but the rule itself: the window is
+// raised only when explicitly told so. Silence from the source is not consent.
+
+#[test]
+fn terms_window_stays_hidden_unless_explicitly_enabled() {
+    use crate::launcher::notice::SecurityNotice;
+
+    // Файл без поля — окна нет / a file without the field means no window
+    let no_field: SecurityNotice =
+        serde_json::from_str(r#"{"version": 2, "title": "Условия"}"#).expect("разбор без поля");
+    assert!(
+        !no_field.enabled,
+        "отсутствие поля enabled не должно поднимать окно"
+    );
+
+    // То, что опубликовано сейчас / what is published right now
+    let published: SecurityNotice =
+        serde_json::from_str(r#"{"enabled": false, "version": 2}"#).expect("разбор выключенного");
+    assert!(!published.enabled, "enabled:false обязан скрывать окно");
+
+    // Встроенный текст на случай, когда зеркала молчат: сам по себе окно не
+    // поднимает, но остаётся читаемым из бокового меню.
+    // The built-in text used when the mirrors are silent: it raises no window by
+    // itself, yet stays readable from the sidebar.
+    let fallback = SecurityNotice::default();
+    assert!(
+        !fallback.enabled,
+        "недоступность зеркал не должна показывать окно"
+    );
+    assert!(
+        !fallback.rules.items.is_empty() && !fallback.privacy.paragraphs.is_empty(),
+        "текст условий обязан остаться на месте для бокового меню"
+    );
+
+    // Выключатель именно выключатель: обратно включается без пересборки.
+    // The switch is a real switch: it can be turned back on without a rebuild.
+    let back_on: SecurityNotice =
+        serde_json::from_str(r#"{"enabled": true, "version": 3}"#).expect("разбор включённого");
+    assert!(back_on.enabled, "enabled:true обязан снова показывать окно");
+}
+
+// =============================================================================
+// Сменяемый адрес службы разрешений
+// The permit service address is replaceable
+// =============================================================================
+//
+// Готовимся к худшему: домены могут смениться все сразу. Зеркала содержимого
+// уже переопределяются из settings.json, а адрес выдачи разрешений был зашит в
+// бинарник — при включённом enforce это означало бы, что на сервер не попадёт
+// никто, и починить это можно только новой сборкой, которую тоже надо где-то
+// взять.
+//
+// Обратная сторона: настройки приходят по сети, и мусор в них не должен
+// оставить лаунчер вовсе без точки входа. Поэтому берётся только https-адрес, а
+// на всё остальное остаётся встроенный.
+//
+// Preparing for the worst: every domain may change at once. Content mirrors are
+// already overridable from settings.json, while the permit address was baked
+// into the binary — with enforce on that would mean nobody gets onto the server,
+// fixable only by a new build that also has to come from somewhere.
+//
+// The flip side: settings arrive over the network, and garbage in them must not
+// leave the launcher with no entry point at all. Hence only an https address is
+// accepted, and anything else keeps the built-in one.
+
+#[test]
+fn gate_address_is_replaceable_but_never_left_empty() {
+    use crate::minecraft::gate::{gate_url, set_gate_base};
+
+    let builtin = gate_url("/api/v1/session");
+    assert!(
+        builtin.starts_with("https://") && builtin.ends_with("/api/v1/session"),
+        "встроенный адрес: {}",
+        builtin
+    );
+
+    // Мусор игнорируется, точка входа остаётся прежней.
+    // Garbage is ignored, the entry point stays as it was.
+    for junk in ["", "   ", "auth.example.com", "http://auth.example.com", "ftp://x"] {
+        set_gate_base(junk);
+        assert_eq!(
+            gate_url("/api/v1/session"),
+            builtin,
+            "адрес не должен меняться на {:?}",
+            junk
+        );
+    }
+
+    // Годный адрес принимается, хвостовой слэш не даёт двойного разделителя.
+    // A valid address is accepted, a trailing slash yields no doubled separator.
+    set_gate_base("https://auth.example.com/");
+    assert_eq!(
+        gate_url("/api/v1/session/revoke"),
+        "https://auth.example.com/api/v1/session/revoke"
+    );
+
+    // Возврат к исходному состоянию: статик общий на весь процесс.
+    // Restore the initial state: the static is shared across the process.
+    set_gate_base(builtin.trim_end_matches("/api/v1/session"));
+    assert_eq!(gate_url("/api/v1/session"), builtin);
+}
+
 fn _assert_path_helpers(_p: &Path) {}
 
 

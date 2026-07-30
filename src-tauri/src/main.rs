@@ -691,6 +691,45 @@ fn await_predecessor_exit() {
 /// and we removed it from the update procedure on purpose. A `.url` is a plain
 /// INI text file and needs neither.
 #[cfg(target_os = "windows")]
+fn write_desktop_shortcut() -> Result<std::path::PathBuf, String> {
+    let desktop = dirs::desktop_dir().ok_or("Не удалось найти рабочий стол")?;
+    let shortcut = desktop.join("Minecraft NoteBuns.url");
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe_path = exe.to_string_lossy().replace('\\', "/");
+
+    let content = format!(
+        "[InternetShortcut]\r\nURL=file:///{}\r\nIconFile={}\r\nIconIndex=0\r\n",
+        exe_path,
+        exe.to_string_lossy()
+    );
+    std::fs::write(&shortcut, content).map_err(|e| e.to_string())?;
+    Ok(shortcut)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn write_desktop_shortcut() -> Result<std::path::PathBuf, String> {
+    Err("Ярлыки поддерживаются только в Windows".to_string())
+}
+
+/// Создаёт ярлык по кнопке в настройках.
+///
+/// Отдельная команда нужна потому, что при запуске ярлык больше не
+/// восстанавливается: удаливший его игрок не должен получать ярлык обратно
+/// каждый раз. Кнопка возвращает ярлык тем, кому он действительно нужен.
+///
+/// Creates the shortcut from the settings button.
+///
+/// A separate command is needed because the shortcut is no longer restored on
+/// start: a player who deleted it must not get it back every time. The button
+/// brings it back for those who actually want it.
+#[tauri::command]
+fn create_desktop_shortcut() -> Result<String, String> {
+    let path = write_desktop_shortcut()?;
+    tracing::info!("[Shortcut] Ярлык создан по запросу: {:?}", path);
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[cfg(target_os = "windows")]
 fn ensure_desktop_shortcut() {
     let Some(desktop) = dirs::desktop_dir() else {
         return;
@@ -1225,6 +1264,18 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                 }
             }
             Err(reason) => {
+                // Блокировка устройства прерывает запуск. Продолжать нечего:
+                // сервер всё равно не пустит, а игрок потратит время на
+                // загрузку и упрётся в отказ у самой двери.
+                //
+                // A device block aborts the launch. There is nothing to continue
+                // for: the server will refuse anyway, and the player would spend
+                // the loading time only to be turned away at the door.
+                if let Some(payload) = reason.strip_prefix(minecraft::gate::BAN_MARKER) {
+                    let _ = app.emit("hwid-banned", payload.to_string());
+                    show_main_window(app);
+                    return Err(set_client_error("Доступ заблокирован".to_string()));
+                }
                 tracing::warn!("[Gate] Разрешение перед стартом не обновлено: {}", reason);
             }
         }
@@ -1241,6 +1292,103 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     let game_dir_clone = game_dir.clone();
     let index_clone = index_data.clone();
     let username_clone = config.username.clone();
+
+    // Подтверждение жизни лаунчера — ОТДЕЛЬНОЙ задачей по настенным часам.
+    //
+    // Раньше оно отсчитывалось тиками цикла наблюдения. В том же цикле
+    // ожидается проверка целостности, а на медленном диске её проход занимает
+    // десятки секунд: тики шли редко, и подтверждение уходило раз в несколько
+    // минут вместо сорока пяти секунд. Разрешение протухало, и игрока, ничего
+    // не нарушавшего, выбрасывало с сообщением про закрытый лаунчер.
+    //
+    // Своя задача с собственным интервалом делает срок подтверждений
+    // независимым от того, насколько долго идёт сканирование.
+    //
+    // Launcher liveness heartbeat — its OWN task, on wall-clock time.
+    //
+    // It used to be counted in ticks of the monitoring loop. That same loop
+    // awaits the integrity check, and on a slow disk one pass takes tens of
+    // seconds: ticks came rarely and the confirmation went out once every few
+    // minutes instead of every forty-five seconds. The permit expired and a
+    // player who did nothing wrong was dropped with a message about a closed
+    // launcher.
+    //
+    // A dedicated task with its own interval makes the confirmation schedule
+    // independent of how long scanning takes.
+    let hb_alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    {
+        let alive = hb_alive.clone();
+        let app_hb = app.clone();
+        let nick = config.username.clone();
+        let ips = watch_ips.clone();
+        let port = watch_port;
+        tauri::async_runtime::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(45));
+            // Первый тик срабатывает сразу — пропускаем: разрешение только что
+            // обновлено перед стартом игры.
+            ticker.tick().await;
+            while alive.load(Ordering::SeqCst) {
+                ticker.tick().await;
+                if !alive.load(Ordering::SeqCst) {
+                    break;
+                }
+                // Смотрим не «жив ли процесс», а «подключён ли он к серверу».
+                // Живой процесс ничего не говорит о том, идёт ли игра.
+                //
+                // We look not at "is the process alive" but at "is it connected
+                // to the server". A live process says nothing about whether play
+                // is actually happening.
+                let session = crate::minecraft::session_probe::probe(child_pid, &ips, port);
+                if let Some(st) = session {
+                    if st.foreign_connections > 0 {
+                        tracing::warn!(
+                            "[Gate] К серверу подключены посторонние процессы: {}",
+                            st.foreign_connections
+                        );
+                    }
+                }
+                let hwid = crate::utils::crash_log_handler::generate_hwid();
+                match crate::minecraft::gate::request_entry_permit_with(&nick, &hwid, session).await
+                {
+                    Ok(reply) => {
+                        // Кик показываем как уведомление и ничего не блокируем:
+                        // вернуться на сервер после него можно сразу.
+                        //
+                        // A kick is shown as a notice and blocks nothing:
+                        // returning to the server afterwards is allowed at once.
+                        if let Some(k) = reply.kick {
+                            if let Ok(js) = serde_json::to_string(&k) {
+                                let _ = app_hb.emit("player-kicked", js);
+                            }
+                        }
+                    }
+                    Err(e) => {
+                    // Бан, выданный во время игры, применяем немедленно.
+                    //
+                    // Ответ на подтверждение сессии — единственное место, где
+                    // лаунчер узнаёт о блокировке, не дожидаясь следующего
+                    // запуска. Оставить игрока в мире после бана значит, что
+                    // модератор видит его онлайн и банит второй раз.
+                    //
+                    // A ban issued mid-game is applied at once.
+                    //
+                    // The reply to a session confirmation is the only place the
+                    // launcher learns about a block without waiting for the next
+                    // start. Leaving the player in the world after a ban means a
+                    // moderator sees them online and bans them again.
+                    if let Some(payload) = e.strip_prefix(crate::minecraft::gate::BAN_MARKER) {
+                        tracing::warn!("[Gate] Бан во время игры — закрываем игру");
+                        let _ = app_hb.emit("hwid-banned", payload.to_string());
+                        kill_active_game();
+                        show_main_window(&app_hb);
+                        break;
+                    }
+                    tracing::warn!("[Gate] Продление разрешения не удалось: {}", e);
+                    }
+                }
+            }
+        });
+    }
 
     tauri::async_runtime::spawn(async move {
         let mut checks = 0;
@@ -1292,80 +1440,6 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     }
                     checks += 1;
 
-                    // Подтверждение жизни лаунчера: раз в минуту продлеваем
-                    // разрешение на вход.
-                    //
-                    // Это и есть то, что отличает фирменный лаунчер от чужого
-                    // клиента. Длинный срок разрешения не годится: он давал бы
-                    // любому клиенту с этим ником свободный проход до самого
-                    // истечения.
-                    //
-                    // Запас намеренно щедрый. Срок разрешения на сервере — 300
-                    // секунд, продление идёт каждые 45: чтобы игрок хоть что-то
-                    // заметил, должны подряд не пройти ШЕСТЬ запросов, то есть
-                    // связи не быть пять минут. Плохой мобильный интернет
-                    // столько не «моргает», а вот чужому клиенту после закрытия
-                    // лаунчера остаётся не полсуток, а те же пять минут.
-                    //
-                    // Запускаем отдельной задачей: запрос уходит в сеть с
-                    // повторами, а цикл опроса процесса задерживать нельзя.
-                    //
-                    // Launcher liveness heartbeat: the entry permit is renewed
-                    // once a minute.
-                    //
-                    // This is what separates the official launcher from a
-                    // foreign client. A long permit lifetime will not do: it
-                    // would grant any client using that nickname free passage
-                    // until expiry.
-                    //
-                    // The slack is deliberately generous. The server-side permit
-                    // lifetime is 300 seconds and renewal runs every 45: for the
-                    // player to notice anything, SIX consecutive requests must
-                    // fail — five minutes without connectivity. Poor mobile
-                    // internet does not blink that long, while a foreign client
-                    // is left with those same five minutes after the launcher
-                    // closes rather than half a day.
-                    //
-                    // Spawned as its own task: the request goes over the network
-                    // with retries, and the process-polling loop must not stall.
-                    //
-                    // 30 тиков по 1.5 секунды = 45 секунд.
-                    // 30 ticks of 1.5 seconds = 45 seconds.
-                    if checks % 30 == 0 {
-                        let nick = username_clone.clone();
-                        let ips = watch_ips.clone();
-                        let port = watch_port;
-                        tauri::async_runtime::spawn(async move {
-                            // Смотрим не «жив ли процесс», а «подключён ли он к
-                            // серверу и нет ли рядом чужого клиента».
-                            //
-                            // Живого процесса мало: он ничего не говорит о том,
-                            // идёт ли на самом деле игра на сервере.
-                            //
-                            // We look not at "is the process alive" but at "is it
-                            // connected to the server".
-                            //
-                            // A live process says nothing about whether play is
-                            // actually happening on the server.
-                            let session = crate::minecraft::session_probe::probe(
-                                child_pid, &ips, port);
-                            if let Some(st) = session {
-                                if st.foreign_connections > 0 {
-                                    tracing::warn!(
-                                        "[Gate] К серверу подключены посторонние процессы: {}",
-                                        st.foreign_connections
-                                    );
-                                }
-                            }
-                            let hwid = crate::utils::crash_log_handler::generate_hwid();
-                            if let Err(e) = crate::minecraft::gate::request_entry_permit_with(
-                                &nick, &hwid, session).await
-                            {
-                                tracing::warn!("[Gate] Продление разрешения не удалось: {}", e);
-                            }
-                        });
-                    }
-
                     // Каждые 4.5 секунды (3 тика по 1.5 сек) — детальный мониторинг античита
                     if checks % 3 == 0 {
                         if let Some(idx) = index_clone.as_ref() {
@@ -1397,6 +1471,13 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                 }
             }
         }
+
+        // Игра кончилась — останавливаем подтверждения до отзыва, иначе
+        // задача успела бы выдать новое разрешение сразу после отзыва.
+        //
+        // The game is over — stop confirmations before revoking, otherwise the
+        // task could issue a fresh permit right after the revoke.
+        hb_alive.store(false, Ordering::SeqCst);
 
         // Отзыв разрешения — ЗА циклом, а не в одной из его веток.
         //
@@ -1705,12 +1786,31 @@ fn main() {
             // Cleanup of files left over from a previous update.
             cleanup_update_leftovers();
 
-            // 0.5. Ярлык на рабочем столе — создаётся один раз, если его нет.
-            // Desktop shortcut — created once, when absent.
-            ensure_desktop_shortcut();
-
             // Инициализация конфигурации пользователя
             let config = launcher::config::get_config(app.handle().clone());
+
+            // 0.5. Ярлык на рабочем столе — ровно один раз за всё время.
+            //
+            // Отметка хранится в конфиге, а не выводится из наличия файла.
+            // Раньше проверялся файл, и удалённый игроком ярлык возвращался при
+            // каждом запуске — на это и жаловались. Удаление это решение
+            // игрока; вернуть ярлык можно кнопкой в настройках.
+            //
+            // Desktop shortcut — exactly once, ever.
+            //
+            // The flag lives in the config rather than being inferred from the
+            // file. The file used to be checked, so a shortcut the player
+            // deleted came back on every start — which is what they complained
+            // about. Deleting it is the player's decision; the settings button
+            // brings it back.
+            if !config.shortcut_created {
+                ensure_desktop_shortcut();
+                let mut updated = config.clone();
+                updated.shortcut_created = true;
+                if let Err(e) = launcher::config::save_config(app.handle().clone(), updated) {
+                    tracing::warn!("[Shortcut] Не удалось запомнить отметку: {}", e);
+                }
+            }
             let game_dir = config.get_absolute_game_dir(app.handle());
 
             // 1. Асинхронный фоновый запуск обработки логов при открытии лаунчера
@@ -1790,6 +1890,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_last_error,
             start_game,
+            create_desktop_shortcut,
+            minecraft::gate::check_device_ban,
             check_launcher_update,
             do_launcher_update,
             // Пользовательские настройки / User settings

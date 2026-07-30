@@ -165,3 +165,53 @@ pub fn resolve(host: &str, port: u16) -> Vec<std::net::Ipv4Addr> {
         }
     }
 }
+
+/// Ищет уже запущенный процесс игры этой сборки.
+///
+/// Нужно после того, как лаунчер перезапустил сам себя при автообновлении:
+/// игра продолжает работать, а поток подтверждений умер вместе со старым
+/// процессом. Без этого игрок, ничего не нарушавший, выглядит как закрывший
+/// лаунчер и получает кик через несколько минут.
+///
+/// Опознаём по java-процессу, чья командная строка ссылается на наш каталог
+/// игры. Проверка каталога обязательна: у игрока может быть запущен и другой
+/// Minecraft, к нашему серверу отношения не имеющий.
+///
+/// Finds an already-running game process from this installation.
+///
+/// Needed after the launcher restarts itself on auto-update: the game keeps
+/// running while the stream of confirmations died with the old process. Without
+/// this a player who did nothing wrong looks like someone who closed the
+/// launcher and is kicked minutes later.
+///
+/// Identified by a java process whose command line references our game
+/// directory. Checking the directory is essential: the player may well have a
+/// different Minecraft running that has nothing to do with our server.
+pub fn find_running_game(game_dir: &std::path::Path) -> Option<u32> {
+    use sysinfo::System;
+
+    let needle = game_dir.to_string_lossy().to_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+
+    let mut sys = System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+
+    for (pid, proc_) in sys.processes() {
+        let name = proc_.name().to_string_lossy().to_lowercase();
+        if !name.contains("java") {
+            continue;
+        }
+        let cmd = proc_
+            .cmd()
+            .iter()
+            .map(|s| s.to_string_lossy().to_lowercase())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if cmd.contains(&needle) {
+            return Some(pid.as_u32());
+        }
+    }
+    None
+}

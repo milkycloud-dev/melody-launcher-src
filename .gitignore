@@ -113,3 +113,20 @@ windows-runs/server.local.json
 
 # Реквизиты доступа к игровому серверу для раздела Gate в админке
 windows-runs/gate.local.json
+
+# Инструменты защиты Gate: живут в приватном репозитории notebuns-gate.
+# Здесь лежат рабочие копии, чтобы админка работала, но в публичный репозиторий
+# они попадать не должны — это описание того, где проверки заканчиваются.
+windows-runs/gate_admin.py
+windows-runs/gate_selftest.py
+windows-runs/gate_maint.py
+windows-runs/panel.py
+windows-runs/GATE.md
+windows-runs/GATE_PLAN.md
+windows-runs/NoteBunsGate.java
+
+# Выгрузка канала с банами: ники, адреса и решения по живым людям.
+# Разбиралась вручную для составления чёрных списков и в репозитории не нужна.
+# Ban-channel export: nicknames, addresses and decisions about real people.
+# It was parsed by hand to build the blocklists and does not belong in the repo.
+bans-export2032/
