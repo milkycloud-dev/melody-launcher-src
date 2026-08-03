@@ -13,7 +13,7 @@ chcp 65001 >nul
 :: kept looking for the old file.
 :: =============================================================================
 
-set "VERSION=5.1.2"
+set "VERSION=5.1.3"
 set "LAUNCHER=releases\NoteBuns-Portable-V%VERSION%.exe"
 
 echo [INFO] NoteBuns Launcher v%VERSION% · milkycloud

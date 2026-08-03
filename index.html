@@ -7,10 +7,24 @@
     <title>Minecraft NoteBuns</title>
 
     
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
 
+    <style>
+      @font-face {
+        font-family: "Diodrum Cyrillic";
+        src: url("/fonts/DiodrumCyrillic-Regular.ttf") format("truetype");
+        font-weight: 400; font-display: swap;
+      }
+      @font-face {
+        font-family: "Diodrum Cyrillic";
+        src: url("/fonts/DiodrumCyrillic-Semibold.ttf") format("truetype");
+        font-weight: 600; font-display: swap;
+      }
+      @font-face {
+        font-family: "Diodrum Cyrillic";
+        src: url("/fonts/DiodrumCyrillic-Bold.ttf") format("truetype");
+        font-weight: 700; font-display: swap;
+      }
+    </style>
     <style>
       html, body {
         margin: 0;
@@ -20,7 +34,7 @@
         background-color: #090a0f !important;
         color: #ffffff;
         overflow: hidden;
-        font-family: 'Inter', system-ui, sans-serif;
+        font-family: "Diodrum Cyrillic", system-ui, sans-serif;
       }
 
       /* Сплэш контейнер внутри #root (заменяется при монтировании React) */
@@ -84,7 +98,7 @@
 
       .splash-title {
         margin-top: 24px;
-        font-family: 'Outfit', sans-serif;
+        font-family: "Diodrum Cyrillic", system-ui, sans-serif;
         font-size: 26px;
         font-weight: 800;
         letter-spacing: -0.5px;
@@ -215,20 +229,6 @@
             diamonds.push(spawnDiamond(true));
           }
 
-          // Светящаяся пыльца на фоне
-          const dust = [];
-          const numDust = 45;
-          for (let i = 0; i < numDust; i++) {
-            dust.push({
-              x: Math.random() * width,
-              y: Math.random() * height,
-              r: 1 + Math.random() * 2,
-              color: ['#38bdf8', '#0ea5e9', '#7dd3fc', '#fef08a'][Math.floor(Math.random() * 4)],
-              vy: -0.2 - Math.random() * 0.4,
-              alpha: Math.random()
-            });
-          }
-
           function drawDiamond(ctx, p) {
             // Пока текстура не загружена, блок не рисуется вовсе.
             // Здесь стояла запасная заливка сплошным цветом — те самые квадраты,
@@ -263,20 +263,6 @@
           function anim() {
             if (!document.getElementById('splash-canvas')) return;
             ctx.clearRect(0, 0, width, height);
-
-            // Отрисовка фона пыльцы
-            for (let i = 0; i < dust.length; i++) {
-              const d = dust[i];
-              d.y += d.vy;
-              if (d.y < -5) d.y = height + 5;
-              ctx.save();
-              ctx.globalAlpha = d.alpha;
-              ctx.fillStyle = d.color;
-              ctx.beginPath();
-              ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.restore();
-            }
 
             // Полёт алмазов: разлёт гасится гравитацией, дальше падение
             // Diamond flight: the burst is bent down by gravity, then it falls

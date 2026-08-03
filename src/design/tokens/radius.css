@@ -1,0 +1,18 @@
+/* ============================================================
+   RADIUS — generously round. Nothing in NoteBuns has a sharp
+   corner except the pixel-art artwork itself.
+   ============================================================ */
+:root{
+  --radius-xs:6px;
+  --radius-sm:8px;
+  --radius-md:12px;    /* small controls, chips                 */
+  --radius-lg:16px;    /* buttons, fields, nav items            */
+  --radius-xl:20px;    /* cards, news tiles                     */
+  --radius-2xl:24px;   /* dialogs                               */
+  --radius-3xl:32px;   /* the Play button and the dock           */
+  --radius-pill:9999px;
+
+  /* macOS Tahoe shell geometry */
+  --radius-window:16px;   /* the launcher window itself           */
+  --radius-control:11px;  /* sidebar rows, small glass controls   */
+}

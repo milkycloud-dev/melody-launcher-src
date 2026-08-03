@@ -289,7 +289,29 @@ pub fn emit_launch_full<R: tauri::Runtime>(
 
 /// Показать главное окно лаунчера.
 /// Show the main launcher window.
-fn show_main_window(app: &AppHandle) {
+
+pub fn shutdown_launcher(app: &AppHandle) {
+    let nick = crate::launcher::config::get_config(app.clone()).username;
+    let had_game = ACTIVE_MINECRAFT_PID.load(Ordering::SeqCst) > 0;
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+
+    tauri::async_runtime::spawn(async move {
+        let _ = utils::crash_log_handler::on_app_exit(&nick).await;
+        if had_game {
+            let hwid = utils::crash_log_handler::generate_hwid();
+            if let Err(e) = minecraft::gate::revoke_entry_permit(&nick, &hwid).await {
+                tracing::warn!("[Gate] Отзыв при закрытии не удался: {}", e);
+            }
+        }
+        let _ = done_tx.send(());
+    });
+
+    let _ = done_rx.recv_timeout(std::time::Duration::from_secs(4));
+    kill_active_game();
+    std::process::exit(0);
+}
+
+pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -300,9 +322,20 @@ fn show_main_window(app: &AppHandle) {
 
 /// Свернуть главное окно лаунчера в трей/панель при запуске игры.
 /// Minimize the main launcher window to preserve the WebView2 DirectX swapchain surface.
-fn hide_main_window(app: &AppHandle) {
+pub fn hide_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.minimize();
+    }
+}
+
+/// Полностью убрать окно из панели задач — только по явной команде из трея.
+///
+/// Обычное сворачивание оставляет лаунчер в панели задач, как любое приложение.
+/// Прятать его туда самому нельзя: человек ищет окно там, где привык, а не в
+/// углу у часов.
+pub fn stash_to_tray(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
     }
 }
 
@@ -1247,6 +1280,42 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     // зашивать его в сборку значило бы менять адрес только новым релизом.
     // The address the launcher watches during play is named by the server:
     // hardcoding it would mean a new release for every address change.
+    // Мод авто-подключения ставится перед стартом, а адрес ему пишется из
+    // серверных настроек: переезд сервера не должен требовать нового мода.
+    // The auto-connect mod is installed before the start and its address is
+    // written from the server settings: a server move must not require a new mod.
+    let remote = crate::launcher::config::get_remote_config(app.clone());
+    {
+        let host = if remote.server_host.trim().is_empty() {
+            "auth.inflexus.world".to_string()
+        } else {
+            remote.server_host.trim().to_string()
+        };
+        let port = if remote.server_port == 0 { 25565 } else { remote.server_port };
+        minecraft::lockmod::apply(
+            &game_dir,
+            &minecraft::lockmod::LockSettings {
+                enabled: true,
+                address: format!("{}:{}", host, port),
+                name: "NoteBuns".to_string(),
+            },
+        );
+    }
+
+    // Требование живого плагина защиты. При включённой скрытой настройке игру
+    // нельзя запустить, пока сервер не подтвердит свежий маркер плагина: иначе
+    // отключение плагина ради обхода Gate открывало бы вход, а не закрывало.
+    if remote.require_env_telemetry {
+        let status = minecraft::server_ping::server_status(Vec::new()).await;
+        if !status.guard {
+            show_main_window(app);
+            return Err(set_client_error(
+                "Сервер сейчас недоступен для входа. Подождите пару минут и                  попробуйте снова — идёт обслуживание."
+                    .to_string(),
+            ));
+        }
+    }
+
     let mut watch_ips: Vec<std::net::Ipv4Addr> = Vec::new();
     let mut watch_port: u16 = 0;
     {
@@ -1323,15 +1392,48 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         let ips = watch_ips.clone();
         let port = watch_port;
         tauri::async_runtime::spawn(async move {
-            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(45));
-            // Первый тик срабатывает сразу — пропускаем: разрешение только что
-            // обновлено перед стартом игры.
-            ticker.tick().await;
+            // Шаг подтверждений и порог, по которому видно, что сервер держит
+            // запрос открытым.
+            //
+            // Сервер не отвечает на подтверждение сразу: он держит его и следит
+            // за блокировками, чтобы отказ ушёл в ту же секунду, когда выдан
+            // бан. Пока запрос висит, лаунчер слушает сервер непрерывно —
+            // значит после ответа спрашивать снова надо тут же, а не ждать
+            // сорок пять секунд, оставляя дыру, в которой бан не доходит.
+            //
+            // Порог отличает такой сервер от обычного. Ответ за доли секунды
+            // означает, что нас не держат — тогда возвращаемся к прежнему шагу,
+            // иначе откат сервера превратил бы лаунчер в источник постоянного
+            // потока запросов.
+            //
+            // The confirmation period, and the threshold that reveals a server
+            // holding the request open.
+            //
+            // The server does not answer a confirmation at once: it holds it and
+            // watches the blocklist so a refusal goes out the moment a ban is
+            // issued. While the request hangs, the launcher is listening
+            // continuously — so once it returns the next one should go out right
+            // away rather than after forty-five seconds, which would leave a gap
+            // where a ban does not arrive.
+            //
+            // The threshold tells such a server from an ordinary one. An answer
+            // within a fraction of a second means nobody is holding us, and then
+            // the old period applies — otherwise a rolled-back server would turn
+            // the launcher into a steady stream of requests.
+            const HEARTBEAT_PERIOD: std::time::Duration = std::time::Duration::from_secs(45);
+            const HELD_IF_SLOWER_THAN: std::time::Duration = std::time::Duration::from_secs(5);
+
+            // Первое подтверждение не сразу: разрешение только что обновлено
+            // перед стартом игры.
+            let mut wait = HEARTBEAT_PERIOD;
             while alive.load(Ordering::SeqCst) {
-                ticker.tick().await;
+                if !wait.is_zero() {
+                    tokio::time::sleep(wait).await;
+                }
                 if !alive.load(Ordering::SeqCst) {
                     break;
                 }
+                let started = std::time::Instant::now();
                 // Смотрим не «жив ли процесс», а «подключён ли он к серверу».
                 // Живой процесс ничего не говорит о том, идёт ли игра.
                 //
@@ -1351,15 +1453,32 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                 match crate::minecraft::gate::request_entry_permit_with(&nick, &hwid, session).await
                 {
                     Ok(reply) => {
-                        // Кик показываем как уведомление и ничего не блокируем:
-                        // вернуться на сервер после него можно сразу.
+                        // Кик закрывает игру и поднимает лаунчер, но НЕ
+                        // блокирует: окно остаётся жёлтым и закрывается, кнопка
+                        // «Играть» работает.
                         //
-                        // A kick is shown as a notice and blocks nothing:
-                        // returning to the server afterwards is allowed at once.
+                        // Одного уведомления мало. Игрока в этот момент уже
+                        // выбросило на экран отключения, лаунчер стоит за окном
+                        // игры, и сообщение о том, кто и за что его кикнул, он
+                        // просто не видит — выглядит это как «ничего не
+                        // произошло».
+                        //
+                        // A kick closes the game and raises the launcher, but
+                        // does NOT block: the window stays amber and dismissible
+                        // and the "Play" button keeps working.
+                        //
+                        // A notice alone is not enough. By then the player is
+                        // already on the disconnect screen with the launcher
+                        // behind the game window, and never sees who kicked them
+                        // or why — it looks like nothing happened.
                         if let Some(k) = reply.kick {
                             if let Ok(js) = serde_json::to_string(&k) {
                                 let _ = app_hb.emit("player-kicked", js);
                             }
+                            tracing::info!("[Gate] Кик модератором — закрываем игру");
+                            kill_active_game();
+                            show_main_window(&app_hb);
+                            break;
                         }
                     }
                     Err(e) => {
@@ -1386,13 +1505,34 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     tracing::warn!("[Gate] Продление разрешения не удалось: {}", e);
                     }
                 }
+
+                // Держал ли нас сервер — видно по тому, сколько шёл ответ.
+                //
+                // Держал: спрашиваем снова немедленно, и тогда лаунчер слушает
+                // сервер без перерывов, а бан доходит за секунды в любой момент,
+                // а не только когда попал в открытое окно.
+                //
+                // Не держал: старое поведение, шаг в сорок пять секунд.
+                //
+                // Whether the server held us shows in how long the answer took.
+                //
+                // It did: ask again at once, and the launcher then listens
+                // without gaps — a ban arrives within seconds at any moment
+                // rather than only when it happens to fall into an open window.
+                //
+                // It did not: the old behaviour, a forty-five second period.
+                let spent = started.elapsed();
+                wait = if spent >= HELD_IF_SLOWER_THAN {
+                    std::time::Duration::ZERO
+                } else {
+                    HEARTBEAT_PERIOD.saturating_sub(spent)
+                };
             }
         });
     }
 
     tauri::async_runtime::spawn(async move {
         let mut checks = 0;
-        let mut has_hidden = false;
 
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
@@ -1400,6 +1540,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             match child.try_wait() {
                 Ok(Some(status)) => {
                     ACTIVE_MINECRAFT_PID.store(0, Ordering::SeqCst);
+                    minecraft::lockmod::remove(&game_dir_clone);
 
                     let exit_code = status.code();
                     let crashed = !status.success();
@@ -1434,10 +1575,11 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     break;
                 }
                 Ok(None) => {
-                    if !has_hidden {
-                        has_hidden = true;
-                        hide_main_window(&app_handle);
-                    }
+                    // Окно НЕ прячем при старте игры.
+                    //
+                    // Раньше лаунчер сворачивался сам, и человек терял его из
+                    // виду: чтобы вернуть, приходилось искать в панели задач.
+                    // Сворачивать окно — решение игрока, а не программы.
                     checks += 1;
 
                     // Каждые 4.5 секунды (3 тика по 1.5 сек) — детальный мониторинг античита
@@ -1583,19 +1725,59 @@ async fn reset_game_data(app: AppHandle) -> Result<String, String> {
     let config = crate::launcher::config::get_config(app.clone());
     let game_dir = config.get_absolute_game_dir(&app);
 
-    // 1. Полная принудительная очистка содержимого папки игры
+    // 1. Очистка — только того, что принадлежит игре.
+    //
+    // Раньше здесь перебиралось всё содержимое папки и удалялось подряд. Игрок,
+    // указавший папкой игры корень диска D, получил очищенный диск целиком,
+    // вместе с тем, что к игре не относилось.
+    //
+    // Теперь удаляются только наши записи, а корень диска не обслуживается
+    // вовсе: там нечего сбрасывать, зато есть что потерять.
+    //
+    // Cleanup — only of what belongs to the game.
+    //
+    // This used to walk the whole folder and delete everything in it. A player
+    // who pointed the game folder at the root of drive D got the entire drive
+    // wiped, including things that had nothing to do with the game.
+    //
+    // Now only our own entries are removed, and a drive root is not served at
+    // all: there is nothing to reset there and plenty to lose.
+    if crate::minecraft::sync::is_filesystem_root(&game_dir) {
+        return Err(format!(
+            "Папка игры указана как корень диска ({}). Сброс отменён: \
+             в корне лежат и посторонние файлы. Выберите отдельную папку \
+             в настройках и повторите.",
+            game_dir.display()
+        ));
+    }
+
+    let mut removed = 0usize;
+    let mut kept = 0usize;
     if game_dir.exists() {
         if let Ok(entries) = std::fs::read_dir(&game_dir) {
             for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if !crate::minecraft::sync::is_game_owned(&name) {
+                    kept += 1;
+                    continue;
+                }
                 let path = entry.path();
-                if path.is_dir() {
-                    let _ = std::fs::remove_dir_all(&path);
-                } else if path.is_file() {
-                    let _ = std::fs::remove_file(&path);
+                let done = if path.is_dir() {
+                    std::fs::remove_dir_all(&path).is_ok()
+                } else {
+                    std::fs::remove_file(&path).is_ok()
+                };
+                if done {
+                    removed += 1;
                 }
             }
         }
     }
+    tracing::info!(
+        "[RESET] Удалено записей игры: {}, чужого не тронуто: {}",
+        removed,
+        kept
+    );
     let _ = std::fs::create_dir_all(&game_dir);
 
     // 2. Мгновенная принудительная перекачка файлов сборки с сервера во время выполнения сброса
@@ -1833,6 +2015,10 @@ fn main() {
 
             // 3. Автоматическое принудительное завершение майнкрафта при выходе из лаунчера
             let u_exit = config.username.clone();
+            let app_for_close = app.handle().clone();
+            if let Err(e) = utils::tray::install(app.handle()) {
+                tracing::warn!("[Tray] Значок в трее не создан: {}", e);
+            }
             if let Some(window) = app.get_webview_window("main") {
                 window.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api: _, .. } = event {
@@ -1855,33 +2041,8 @@ fn main() {
                         // process exits right after this block and a scheduled
                         // task would never get out. Exit telemetry used to be
                         // lost for the same reason.
-                        let had_game = ACTIVE_MINECRAFT_PID.load(Ordering::SeqCst) > 0;
-                        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-
-                        tauri::async_runtime::spawn(async move {
-                            let _ = utils::crash_log_handler::on_app_exit(&u_exit_inner).await;
-                            if had_game {
-                                let hwid = utils::crash_log_handler::generate_hwid();
-                                if let Err(e) =
-                                    minecraft::gate::revoke_entry_permit(&u_exit_inner, &hwid).await
-                                {
-                                    tracing::warn!("[Gate] Отзыв при закрытии не удался: {}", e);
-                                }
-                            }
-                            let _ = done_tx.send(());
-                        });
-
-                        // Предел ожидания обязателен: сеть может не ответить, а
-                        // лаунчер, который не закрывается, хуже неотозванного
-                        // разрешения — его всё равно добьёт срок.
-                        //
-                        // The wait must be bounded: the network may not answer,
-                        // and a launcher that refuses to close is worse than an
-                        // un-revoked permit, which expires on its own anyway.
-                        let _ = done_rx.recv_timeout(std::time::Duration::from_secs(4));
-
-                        kill_active_game();
-                        std::process::exit(0);
+                        let _ = &u_exit_inner;
+                        shutdown_launcher(&app_for_close);
                     }
                 });
             }
@@ -1892,6 +2053,12 @@ fn main() {
             start_game,
             create_desktop_shortcut,
             minecraft::gate::check_device_ban,
+            minecraft::server_ping::server_status,
+            launcher::uitext::fetch_ui_text,
+            launcher::news::fetch_news_v6,
+            launcher::news::is_news_editor,
+            launcher::news::publish_news_v6,
+            launcher::news::upload_news_image,
             check_launcher_update,
             do_launcher_update,
             // Пользовательские настройки / User settings

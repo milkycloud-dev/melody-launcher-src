@@ -1,0 +1,10 @@
+/* Minimal global reset. Components carry their own styling. */
+html,body{margin:0;background:var(--surface-app);color:var(--text-body);font-family:var(--font-core);-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+a{color:var(--text-primary);text-decoration:none;transition:color var(--dur-fast) var(--ease-out)}
+a:hover{color:var(--sky-300)}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:rgba(18,18,22,.6);border-radius:var(--radius-pill)}
+::-webkit-scrollbar-thumb{background:rgba(14,165,233,.5);border-radius:var(--radius-pill);border:1px solid rgba(56,189,248,.3)}
+::-webkit-scrollbar-thumb:hover{background:rgba(14,165,233,.9);box-shadow:0 0 10px rgba(14,165,233,.6)}
+::selection{background:rgba(244,114,182,.35);color:#fff}

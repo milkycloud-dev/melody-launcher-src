@@ -113,8 +113,8 @@ pub fn build_download_client() -> Result<Client, String> {
 const RELEASE_SOURCES: &[&str] = &[
     "https://api.github.com/repos/milkycloud-dev/melody-launcher-minecraft/releases/latest",
     "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/latest.json",
-    "https://download.inflexus.world/latest.json",
     "https://download.milkycloud.online:2556/latest.json",
+    "https://download.inflexus.world/latest.json",
 ];
 
 pub async fn fetch_github_release() -> Option<GithubRelease> {

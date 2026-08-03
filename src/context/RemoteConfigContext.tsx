@@ -46,6 +46,10 @@ export type RemoteConfig = {
   link_shop: string;
   link_news: string;
   enable_news: boolean;
+  config_mirrors?: string[];
+  backdrops?: { name?: string; image?: string; position?: string }[];
+  backdrop_interval?: number;
+  ui_mirrors: string[];
   launcher_bg: string;
   launcher_logo: string;
   java_args: string;
@@ -59,6 +63,7 @@ export const DEFAULT_REMOTE_CONFIG: RemoteConfig = {
   link_shop: "",
   link_news: "",
   enable_news: true,
+  ui_mirrors: [],
   launcher_bg: "",
   launcher_logo: "",
   java_args: "",

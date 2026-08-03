@@ -1,0 +1,131 @@
+/* ============================================================
+   COLORS
+   Base ramps first, semantic aliases second. Always consume the
+   semantic alias in components; ramps exist so new aliases stay
+   inside the palette.
+   ============================================================ */
+:root{
+  /* --- Ink: the launcher's near-black chrome ------------------ */
+  --ink-1000:#090a0f;   /* app background (html/body in App.css)  */
+  --ink-950:#0f1117;    /* window shell, news scrim base          */
+  --ink-900:#111111;    /* settings dialog surface                */
+  --ink-850:#141417;    /* alert dialog surface                   */
+  --ink-800:#1a1a1a;    /* inset field surface                    */
+  --ink-750:#1b1b1f;    /* changelog dialog surface               */
+
+  /* --- Alpha veils: every panel in the launcher is a veil over
+         the wallpaper, not an opaque box ---------------------- */
+  --veil-black-70:rgba(0,0,0,.70);
+  --veil-black-60:rgba(0,0,0,.60);
+  --veil-black-40:rgba(0,0,0,.40);
+  --veil-black-30:rgba(0,0,0,.30);
+  --veil-black-20:rgba(0,0,0,.20);
+  --veil-white-12:rgba(255,255,255,.12);
+  --veil-white-10:rgba(255,255,255,.10);
+  --veil-white-08:rgba(255,255,255,.08);
+  --veil-white-05:rgba(255,255,255,.05);
+  --veil-white-04:rgba(255,255,255,.04);
+
+  /* --- Sky: the primary action colour ------------------------ */
+  --sky-200:#bae6fd;
+  --sky-300:#7dd3fc;
+  --sky-400:#38bdf8;
+  --sky-500:#0ea5e9;
+  --sky-600:#0284c7;
+  --sky-950:#082f49;
+
+  /* --- Blossom: the cute half of the brand — the pink bow on
+         the NoteBuns plaque and MelodyNote's hair ------------- */
+  --blossom-200:#fbcfe8;
+  --blossom-300:#f9a8d4;
+  --blossom-400:#f472b6;
+  --blossom-500:#ec4899;
+  --blossom-600:#db2777;
+
+  /* --- Bake: the warm crust palette, sampled from the logo
+         plaque, the bun and the bakery wallpaper -------------- */
+  --bake-100:#fdf3dc;   /* plaque cream                          */
+  --bake-200:#f7e3b0;
+  --bake-300:#f7d98a;   /* plaque gold highlight                 */
+  --bake-500:#e0aa50;   /* plaque gold shadow                    */
+  --bake-700:#b4762f;   /* crust / pixel outline                 */
+  --mint-200:#dff0e8;   /* plaque inner panel                    */
+
+  /* --- Neutral text ramp ------------------------------------- */
+  --gray-100:#f4f4f5;
+  --gray-300:#d4d4d8;
+  --gray-400:#9ca3af;
+  --gray-500:#6b7280;
+  --gray-600:#4b5563;
+
+  /* --- Status ------------------------------------------------ */
+  --green-400:#4ade80;
+  --amber-400:#fbbf24;
+  --red-400:#f87171;
+  --red-500:#ef4444;
+  --red-600:#dc2626;
+  --red-950:#450a0a;
+  --twitch-600:#6441a5;   /* the chip colour used when live      */
+  --discord-500:#5865f2;
+  --telegram-500:#2aabee;
+
+  /* ============================================================
+     SEMANTIC ALIASES
+     ============================================================ */
+
+  /* Surfaces — all of these sit ON TOP of the wallpaper */
+  --surface-app:var(--ink-1000);
+  --surface-shell:var(--ink-950);
+  --surface-panel:var(--veil-black-40);      /* sidebar / dock    */
+  --surface-bar:var(--veil-black-30);        /* header            */
+  --surface-card:var(--veil-white-05);       /* raised tile       */
+  --surface-card-hover:var(--veil-white-08);
+  --surface-inset:var(--veil-black-30);      /* input well        */
+  --surface-dialog:var(--ink-900);
+  --surface-dialog-alert:var(--ink-850);
+  --surface-scrim:var(--veil-black-60);      /* behind a dialog   */
+
+  /* Borders — 1px hairlines, never heavier */
+  --border-hairline:var(--veil-white-05);
+  --border-subtle:var(--veil-white-10);
+  --border-strong:rgba(255,255,255,.25);
+  --border-primary:rgba(14,165,233,.30);
+  --border-primary-hover:rgba(14,165,233,.60);
+  --border-danger:rgba(239,68,68,.50);
+
+  /* Text */
+  --text-strong:#ffffff;
+  --text-body:var(--gray-300);
+  --text-muted:var(--gray-400);
+  --text-faint:var(--gray-500);
+  --text-disabled:var(--gray-600);
+  --text-primary:var(--sky-400);
+  --text-accent:var(--blossom-300);
+  --text-danger:var(--red-400);
+  --text-warning:var(--amber-400);
+  --text-success:var(--green-400);
+  --text-on-primary:#04121c;   /* near-black on a solid sky fill  */
+
+  /* Actions */
+  --action-primary:var(--sky-400);
+  --action-primary-press:var(--sky-500);
+  --action-primary-soft:rgba(14,165,233,.20);
+  --action-primary-soft-hover:rgba(14,165,233,.30);
+  --action-accent:var(--blossom-400);
+  --action-accent-soft:rgba(244,114,182,.18);
+  --action-danger:var(--red-600);
+  --action-danger-soft:rgba(239,68,68,.10);
+
+  /* Status backgrounds */
+  --status-danger-bg:rgba(69,10,10,.40);
+  --status-warning-bg:rgba(251,191,36,.10);
+  --status-success-bg:rgba(74,222,128,.12);
+  --status-info-bg:rgba(14,165,233,.10);
+
+  /* Focus */
+  --focus-ring:rgba(56,189,248,.55);
+
+  /* Protection gradient laid over news imagery so text stays legible */
+  --scrim-news:linear-gradient(to top,rgba(15,17,23,.95) 0%,rgba(15,17,23,.40) 55%,rgba(15,17,23,0) 100%); /* @kind color */
+  --scrim-dock:linear-gradient(to top,rgba(9,10,15,.92) 0%,rgba(9,10,15,.55) 55%,rgba(9,10,15,0) 100%); /* @kind color */
+}

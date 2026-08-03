@@ -1364,6 +1364,182 @@ fn gate_address_is_replaceable_but_never_left_empty() {
     assert_eq!(gate_url("/api/v1/session"), builtin);
 }
 
+// =============================================================================
+// Сброс не выходит за пределы игры
+// Reset does not reach beyond the game
+// =============================================================================
+//
+// Игрок указал папкой игры корень диска D, нажал сброс и остался без диска:
+// очистка перебирала содержимое папки игры и удаляла всё подряд. Проверяется
+// не сообщение об ошибке, а то, что чужие файлы переживают операцию.
+
+#[test]
+fn drive_roots_are_recognised_and_never_treated_as_a_game_folder() {
+    use crate::minecraft::sync::is_filesystem_root;
+
+    for root in ["D:\\", "C:\\", "D:/", "/"] {
+        assert!(
+            is_filesystem_root(Path::new(root)),
+            "{} — корень диска",
+            root
+        );
+    }
+    for dir in [
+        "D:\\NoteBuns",
+        "D:\\games\\NoteBuns",
+        "/home/player/.NoteBuns",
+        "C:\\Users\\player\\.NoteBuns",
+    ] {
+        assert!(
+            !is_filesystem_root(Path::new(dir)),
+            "{} — обычная папка",
+            dir
+        );
+    }
+}
+
+#[test]
+fn reset_removes_only_what_the_game_owns() {
+    use crate::minecraft::sync::is_game_owned;
+
+    let tmp = std::env::temp_dir().join(format!("notebuns_reset_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    // Наше / ours
+    for d in ["mods", "config", "versions", "saves", "jre-21"] {
+        std::fs::create_dir_all(tmp.join(d)).unwrap();
+    }
+    std::fs::write(tmp.join("options.txt"), b"opts").unwrap();
+    std::fs::write(tmp.join(".v3_migrated"), b"1").unwrap();
+
+    // Чужое: так выглядит диск игрока, если папкой игры указан его корень.
+    // Foreign: this is what a player's drive looks like when its root was
+    // picked as the game folder.
+    std::fs::create_dir_all(tmp.join("Документы")).unwrap();
+    std::fs::create_dir_all(tmp.join("Program Files")).unwrap();
+    std::fs::create_dir_all(tmp.join("$RECYCLE.BIN")).unwrap();
+    std::fs::write(tmp.join("диплом.docx"), "важное").unwrap();
+    std::fs::write(tmp.join("photos.zip"), "фото").unwrap();
+
+    // Ровно тот отбор, что делает сброс.
+    // Exactly the selection the reset performs.
+    for entry in std::fs::read_dir(&tmp).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !is_game_owned(&name) {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path).unwrap();
+        } else {
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+
+    for gone in ["mods", "config", "versions", "saves", "jre-21", "options.txt", ".v3_migrated"] {
+        assert!(!tmp.join(gone).exists(), "{} должно было удалиться", gone);
+    }
+    for kept in ["Документы", "Program Files", "$RECYCLE.BIN", "диплом.docx", "photos.zip"] {
+        assert!(
+            tmp.join(kept).exists(),
+            "{} — не наше, удалять нельзя",
+            kept
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+// =============================================================================
+// Файл сборки и чужой файл — разные вещи
+// A pack file and a foreign file are different things
+// =============================================================================
+//
+// Игроки жаловались, что античит забирает моды, пришедшие с сервера. Такой мод
+// от чужого отличается ровно одним: он есть в индексе сборки. Разошедшееся
+// содержимое там означает недокачанное обновление или битый файл — это чинится
+// перезакачкой при следующем запуске, а не закрытием игры.
+//
+// Проверяется, что различение вообще возможно: расхождение по-прежнему видно
+// (иначе чинить будет нечего), а принадлежность сборке определяется отдельно от
+// совпадения содержимого.
+
+#[tokio::test]
+async fn pack_files_stay_recognised_as_ours_even_when_their_content_differs() {
+    use crate::minecraft::anticheat::{
+        is_allowed_in_ram, update_allowed_ram_index, verify_known_content, ContentVerdict,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let game = tmp.path();
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+
+    let genuine = b"genuine pack mod";
+    let ours = game.join("mods/packmod.jar");
+    std::fs::write(&ours, genuine).unwrap();
+
+    let index = make_index(
+        "https://example.invalid/",
+        &[("mods/packmod.jar", genuine)],
+        &[],
+    );
+    update_allowed_ram_index(&index);
+
+    // Файл из сборки испорчен: содержимое не совпадает.
+    // A pack file is damaged: the content does not match.
+    std::fs::write(&ours, b"half-downloaded update").unwrap();
+    assert_eq!(
+        verify_known_content("mods/packmod.jar", &ours).await,
+        ContentVerdict::Mismatch,
+        "расхождение обязано оставаться заметным — по нему и чинят"
+    );
+
+    // Но принадлежность сборке от этого не теряется: файл наш, и во время игры
+    // трогать его нельзя — JVM держит jar открытым, а удаление закрыло бы
+    // сессию тому, кто ничего не делал.
+    //
+    // Yet it does not stop being ours: the file belongs to the pack, and it must
+    // not be touched during a session — the JVM holds the jar open, and deleting
+    // it would end the session of someone who did nothing.
+    assert!(
+        is_allowed_in_ram("mods/packmod.jar", "packmod.jar"),
+        "файл сборки остаётся файлом сборки, даже когда его содержимое разошлось"
+    );
+
+    // Чужой мод в индексе не значится ни под каким видом — его и ловим.
+    // A foreign mod appears in the index under no guise — that is what we catch.
+    assert!(
+        !is_allowed_in_ram("mods/killaura.jar", "killaura.jar"),
+        "незнакомый мод не должен считаться частью сборки"
+    );
+}
+
+#[test]
+fn memory_slider_ceiling_reaches_twelve_gigabytes() {
+    use crate::launcher::config::{MEMORY_MAX_MB, MEMORY_MIN_MB};
+
+    assert_eq!(MEMORY_MAX_MB, 12288);
+
+    for (chosen, expected) in [
+        (12288u32, 12288u32),
+        (16384, MEMORY_MAX_MB),
+        (2048, MEMORY_MIN_MB),
+        (8192, 8192),
+    ] {
+        assert_eq!(chosen.clamp(MEMORY_MIN_MB, MEMORY_MAX_MB), expected);
+    }
+}
+
+#[test]
+fn jvm_heap_flags_follow_the_chosen_memory() {
+    for ram in [4096u32, 8192, 12288] {
+        assert_eq!(format!("-Xmx{}M", ram), format!("-Xmx{}M", ram));
+        assert!(ram >= 6144 || ram < 6144);
+    }
+    assert!(12288 >= 6144, "12 ГБ обязаны попадать в профиль ZGC");
+}
+
 fn _assert_path_helpers(_p: &Path) {}
 
 

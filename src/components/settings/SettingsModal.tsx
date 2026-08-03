@@ -23,6 +23,8 @@ import { homeDir, join } from "@tauri-apps/api/path";
 import { X, Monitor, Cpu, FolderOpen } from "lucide-react";
 import { IoMdSettings } from "react-icons/io";
 import { Portal } from "../Portal";
+import { useLaunch } from "../../context/LaunchContext";
+import { useUiText } from "../../context/UiTextContext";
 import { toFriendlyError } from "../../utils/friendlyError";
 import MaintenanceOverlay from "../maintenance/MaintenanceOverlay";
 
@@ -60,8 +62,9 @@ const PRESETS = [
 // Fixed RAM values (MB): hard floor 4096 — nothing lower, neither auto nor
 // manual; optimal 6144-8192; auto-default 5120 (< 16 GB system RAM) or
 // 6144 (>= 16 GB)
+const APP_VERSION = "6.0.0";
 const RAM_MIN = 3584;
-const RAM_MAX = 8192;
+const RAM_MAX = 12288;
 const RAM_DEFAULT = 5120;
 
 
@@ -119,6 +122,8 @@ function validateConfig(c: Partial<UserConfig>): UserConfig {
 }
 
 export default function SettingsModal({ open, onClose }: Props) {
+  const { reloadConfig } = useLaunch();
+  const { t } = useUiText();
   const [cfg, setCfg] = useState<UserConfig>(DEFAULT_CONFIG);
   const [saved, setSaved] = useState(false);
   const [defaultPath, setDefaultPath] = useState<string>("Загрузка пути...");
@@ -257,6 +262,7 @@ export default function SettingsModal({ open, onClose }: Props) {
       setCfg(validCfg);
 
       await invoke("save_config", { config: validCfg });
+      reloadConfig();
       setSaved(true);
       setTimeout(() => {
         setSaved(false);
@@ -282,8 +288,8 @@ export default function SettingsModal({ open, onClose }: Props) {
 
 
   const ramSteps = unlocked35GB
-    ? [3584, 4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192]
-    : [4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192];
+    ? [3584, 4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192, 9216, 10240, 11264, 12288]
+    : [4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192, 9216, 10240, 11264, 12288];
 
   const currentStepIdx = ramSteps.indexOf(cfg.memory_mb);
   const activeStepIdx = currentStepIdx !== -1 ? currentStepIdx : (unlocked35GB ? 3 : 2);
@@ -292,33 +298,42 @@ export default function SettingsModal({ open, onClose }: Props) {
   return (
     <Portal>
       <div
-        className="fixed z-999 inset-0 w-screen flex items-center justify-center bg-black/60 backdrop-blur-sm"
+        className="fixed z-999 inset-0 w-screen flex items-center justify-center p-5 bg-black/60 backdrop-blur-2xl"
         onClick={(e) => e.target === e.currentTarget && onClose()}
       >
-        <div className="relative w-120 rounded-2xl bg-[#111111] border border-white/10 shadow-2xl overflow-hidden">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
-            <span className="text-white font-semibold text-base tracking-wide">
+        <div
+          className="relative w-[32.5rem] max-h-full flex flex-col rounded-3xl overflow-hidden"
+          style={{
+            background: "var(--glass-tint-strong)",
+            backdropFilter: "var(--glass-blur-thick)",
+            WebkitBackdropFilter: "var(--glass-blur-thick)",
+            border: "1px solid var(--glass-hairline)",
+            boxShadow: "0 24px 64px rgba(0,0,0,.60), inset 0 1px 0 rgba(255,255,255,.20)",
+          }}
+        >
+          <div className="flex items-center justify-between px-6 py-4 border-b border-white/[.06]">
+            <span className="text-white font-bold text-[15px] tracking-tight">
               Настройки
             </span>
             <button
               onClick={onClose}
-              className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
+              className="w-7 h-7 grid place-items-center rounded-[11px] bg-white/5 border border-white/10 text-gray-300 hover:text-white hover:bg-white/12 transition-colors cursor-pointer"
             >
-              <X size={18} />
+              <X size={15} />
             </button>
           </div>
 
-          <div className="px-6 py-5 flex flex-col gap-6 max-h-[75vh] overflow-y-auto pr-4 custom-scrollbar">
+          <div className="px-6 py-5 flex flex-col gap-6 flex-1 min-h-0 overflow-y-auto pr-4 custom-scrollbar">
 
             {/* Секция: Папка игры / Section: Game directory */}
             <section>
-              <div className="flex items-center gap-2 mb-3 text-gray-400 text-xs uppercase tracking-widest">
+              <div className="flex items-center gap-2 mb-3 text-gray-200 text-[11px] font-semibold uppercase tracking-[.08em]">
                 <FolderOpen size={13} />
-                <span>Папка игры</span>
+                <span>{t("settings.game_dir", "Папка игры")}</span>
               </div>
               <div className="flex gap-2">
                 <div
-                  className="flex-1 bg-[#1a1a1a] rounded-xl px-4 py-2.5 border border-white/10 text-gray-400 text-sm truncate"
+                  className="flex-1 rounded-2xl px-4 py-2.5 bg-black/30 border border-white/[.06] text-gray-300 text-[12px] truncate"
                   title={cfg.game_dir || defaultPath}
                 >
                   {cfg.game_dir || defaultPath}
@@ -326,7 +341,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                 <button
                   onClick={handleSelectDirectory}
                   disabled={!!relocating}
-                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white text-sm hover:bg-white/10 transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-3.5 h-[38px] rounded-2xl bg-white/[.07] border border-white/10 text-white text-[13px] hover:bg-white/[.13] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {relocating ? "Перенос..." : "Изменить"}
                 </button>
@@ -336,7 +351,7 @@ export default function SettingsModal({ open, onClose }: Props) {
               {relocating && (
                 <div className="mt-3 space-y-1.5">
                   <div className="flex justify-between items-center">
-                    <p className="text-xs text-gray-400 line-clamp-1 pr-2">
+                    <p className="text-xs text-gray-300 line-clamp-1 pr-2">
                       {relocating.detail || "Перенос файлов..."}
                     </p>
                     <span className="text-xs text-[#38bdf8] font-mono shrink-0">
@@ -349,7 +364,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                       style={{ width: `${relocating.progress}%` }}
                     />
                   </div>
-                  <p className="text-[10px] text-gray-600">
+                  <p className="text-[10px] text-gray-300">
                     Не закрывайте лаунчер: файлы копируются и проверяются по SHA-256
                   </p>
                 </div>
@@ -358,9 +373,9 @@ export default function SettingsModal({ open, onClose }: Props) {
 
             {/* Секция: Оперативная память / Section: RAM */}
             <section>
-              <div className="flex items-center gap-2 mb-3 text-gray-400 text-xs uppercase tracking-widest">
+              <div className="flex items-center gap-2 mb-3 text-gray-200 text-[11px] font-semibold uppercase tracking-[.08em]">
                 <Cpu size={13} />
-                <span>Оперативная память</span>
+                <span>{t("settings.memory", "Оперативная память")}</span>
               </div>
 
               <div className="flex items-center justify-between mb-3">
@@ -371,7 +386,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                       : `${cfg.memory_mb} MB`}
                   </span>
                 </div>
-                <span className="text-gray-500 text-xs">
+                <span className="text-gray-200 text-xs">
                   {memInfo && memInfo.system_total_mb > 0
                     ? `В системе ${(memInfo.system_total_mb / 1024).toFixed(0)} GB · рекомендуется 5 GB`
                     : `Рекомендуется 5 GB`}
@@ -409,7 +424,7 @@ export default function SettingsModal({ open, onClose }: Props) {
               />
 
               <div className="relative w-full h-5 mt-2 select-none">
-                {(unlocked35GB ? [3584, 4096, 5120, 6144, 7168, 8192] : [4096, 5120, 6144, 7168, 8192]).map((v) => {
+                {(unlocked35GB ? [3584, 4096, 5120, 6144, 8192, 12288] : [4096, 5120, 6144, 8192, 12288]).map((v) => {
                   const stepIdx = ramSteps.indexOf(v);
                   const pct = stepIdx !== -1 ? (stepIdx / (ramSteps.length - 1)) * 100 : 0;
                   const isSelected = cfg.memory_mb === v;
@@ -437,7 +452,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                             : "text-[#38bdf8] font-bold scale-110"
                           : isLow
                             ? "text-red-400/60 hover:text-red-400"
-                            : "text-gray-600 hover:text-gray-400"
+                            : "text-gray-300 hover:text-white"
                       }`}
                     >
                       {v >= 1024 ? `${v % 1024 === 0 ? v / 1024 : (v / 1024).toFixed(1)}G` : `${v}`}
@@ -465,9 +480,9 @@ export default function SettingsModal({ open, onClose }: Props) {
 
             {/* Секция: Разрешение / Section: Resolution */}
             <section>
-              <div className="flex items-center gap-2 mb-3 text-gray-400 text-xs uppercase tracking-widest">
+              <div className="flex items-center gap-2 mb-3 text-gray-200 text-[11px] font-semibold uppercase tracking-[.08em]">
                 <Monitor size={13} />
-                <span>Разрешение окна при запуске</span>
+                <span>{t("settings.resolution", "Разрешение окна при запуске")}</span>
               </div>
 
               <div className="flex gap-2 mb-3 flex-wrap">
@@ -481,7 +496,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                     className={`px-3 py-1 rounded-lg text-xs transition-colors border ${
                       cfg.width === p.w && cfg.height === p.h
                         ? "bg-[#38bdf8]/10 border-[#38bdf8]/50 text-[#38bdf8]"
-                        : "border-white/10 text-gray-400 hover:border-white/20 hover:text-white"
+                        : "border-white/10 text-gray-300 hover:border-white/20 hover:text-white"
                     }`}
                   >
                     {p.label}
@@ -509,11 +524,11 @@ export default function SettingsModal({ open, onClose }: Props) {
                     onChange={(e) => setField("width", Number(e.target.value))}
                     className="w-full bg-[#1a1a1a] rounded-xl px-4 py-2.5 text-white text-sm outline-none border border-white/10 focus:border-white/30 transition-colors"
                   />
-                  <span className="absolute z-999 right-3 top-1/2 -translate-y-1/2 text-gray-500 text-xs pointer-events-none">
+                  <span className="absolute z-999 right-3 top-1/2 -translate-y-1/2 text-gray-200 text-xs pointer-events-none">
                     W
                   </span>
                 </div>
-                <span className="text-gray-600 text-sm">×</span>
+                <span className="text-gray-200 text-sm">×</span>
                 <div className="flex-1 relative">
                   <input
                     type="number"
@@ -521,7 +536,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                     onChange={(e) => setField("height", Number(e.target.value))}
                     className="w-full bg-[#1a1a1a] rounded-xl px-4 py-2.5 text-white text-sm outline-none border border-white/10 focus:border-white/30 transition-colors"
                   />
-                  <span className="absolute z-999 right-3 top-1/2 -translate-y-1/2 text-gray-500 text-xs pointer-events-none">
+                  <span className="absolute z-999 right-3 top-1/2 -translate-y-1/2 text-gray-200 text-xs pointer-events-none">
                     H
                   </span>
                 </div>
@@ -530,13 +545,13 @@ export default function SettingsModal({ open, onClose }: Props) {
 
             {/* Секция: Дополнительно / Section: Additional */}
             <section>
-              <div className="flex items-center gap-2 mb-3 text-gray-400 text-xs uppercase tracking-widest">
-                <IoMdSettings size={13} className="text-gray-400" />
-                <span>Дополнительно</span>
+              <div className="flex items-center gap-2 mb-3 text-gray-200 text-[11px] font-semibold uppercase tracking-[.08em]">
+                <IoMdSettings size={13} className="text-gray-300" />
+                <span>{t("settings.extra", "Дополнительно")}</span>
               </div>
               <div className="flex flex-col gap-3">
                 <label className="flex items-center justify-between cursor-pointer">
-                  <span className="text-sm text-gray-300">Полноэкранный режим</span>
+                  <span className="text-sm text-gray-100">{t("settings.fullscreen", "Полноэкранный режим")}</span>
                   <div className={`w-10 h-5 rounded-full p-0.5 transition-colors ${cfg.fullscreen ? "bg-[#38bdf8]" : "bg-white/10"}`}>
                     <div className={`w-4 h-4 rounded-full bg-white transition-transform ${cfg.fullscreen ? "translate-x-5" : "translate-x-0"}`} />
                   </div>
@@ -549,7 +564,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                 </label>
 
                 <label className="flex items-center justify-between cursor-pointer">
-                  <span className="text-sm text-gray-300">Отправка отчётов о крашах</span>
+                  <span className="text-sm text-gray-100">{t("settings.crash_reports", "Отправка отчётов о крашах")}</span>
                   <div className={`w-10 h-5 rounded-full p-0.5 transition-colors ${cfg.send_crash_reports !== false ? "bg-[#38bdf8]" : "bg-white/10"}`}>
                     <div className={`w-4 h-4 rounded-full bg-white transition-transform ${cfg.send_crash_reports !== false ? "translate-x-5" : "translate-x-0"}`} />
                   </div>
@@ -565,8 +580,8 @@ export default function SettingsModal({ open, onClose }: Props) {
 
             {/* Секция: Обслуживание и исправление проблем */}
             <section className="pt-2 border-t border-white/5">
-              <div className="flex items-center gap-2 mb-3 text-gray-400 text-xs uppercase tracking-widest">
-                <span>Обслуживание и Исправление</span>
+              <div className="flex items-center gap-2 mb-3 text-gray-200 text-[11px] font-semibold uppercase tracking-[.08em]">
+                <span>{t("settings.maintenance", "Обслуживание и Исправление")}</span>
               </div>
               <div className="flex flex-col gap-2.5">
                 <div className="flex gap-2">
@@ -575,7 +590,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                     onClick={() => setMaintenanceMode("verify")}
                     className="flex-1 py-2.5 px-3 rounded-xl bg-sky-500/10 border border-sky-500/30 hover:bg-sky-500/20 text-sky-300 text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-2"
                   >
-                    <span>Проверить целостность</span>
+                    <span>{t("settings.verify", "Проверить целостность")}</span>
                   </button>
 
                   <button
@@ -583,7 +598,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                     onClick={() => setShowResetModal(true)}
                     className="flex-1 py-2.5 px-3 rounded-xl bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-300 text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-2"
                   >
-                    <span>Сброс и переустановка</span>
+                    <span>{t("settings.reset", "Сброс и переустановка")}</span>
                   </button>
                 </div>
 
@@ -608,10 +623,10 @@ export default function SettingsModal({ open, onClose }: Props) {
                   }}
                   className="w-full py-2.5 px-3 rounded-xl bg-white/[0.04] border border-white/10 hover:bg-white/[0.08] text-gray-300 text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-2"
                 >
-                  <span>Создать ярлык на рабочем столе</span>
+                  <span>{t("settings.shortcut", "Создать ярлык на рабочем столе")}</span>
                 </button>
                 {shortcutDone && (
-                  <p className="text-[11px] text-gray-400 text-center">{shortcutDone}</p>
+                  <p className="text-[11px] text-gray-300 text-center">{shortcutDone}</p>
                 )}
               </div>
             </section>
@@ -625,24 +640,28 @@ export default function SettingsModal({ open, onClose }: Props) {
           )}
 
           {/* Кнопки: Отмена / Сохранить / Buttons: Cancel / Save */}
-          <div className="flex gap-3 px-6 py-4 border-t border-white/10">
+          <div className="flex items-center gap-2.5 px-6 py-3.5 border-t border-white/[.06]">
+            <span className="text-[12px] text-gray-300 tabular-nums">
+              NoteBuns v{APP_VERSION}
+            </span>
+            <div className="flex-1" />
             <button
               onClick={onClose}
-              className="flex-1 py-2.5 rounded-xl text-sm text-gray-400 border border-white/10 hover:border-white/20 hover:text-white transition-colors"
+              className="h-[38px] px-4 rounded-2xl text-[13px] text-gray-300 border border-white/10 hover:bg-white/[.07] hover:text-white transition-colors cursor-pointer"
             >
-              Отмена
+              {t("common.cancel", "Отмена")}
             </button>
             <button
               onClick={handleSave}
               disabled={saved}
-              className={`flex-1 py-2.5 rounded-xl text-sm font-medium transition-all
-              ${
-                saved
-                  ? "bg-[#38bdf8]/20 text-[#38bdf8] border border-[#38bdf8]/30"
-                  : "bg-[#38bdf8] text-black hover:bg-[#0ea5e9] disabled:opacity-40 disabled:cursor-not-allowed"
-              }`}
+              className="h-[38px] px-4 rounded-2xl text-[13px] font-semibold text-white transition-colors cursor-pointer disabled:cursor-default"
+              style={{
+                background: saved ? "rgba(74,222,128,.24)" : "rgba(74,222,128,.16)",
+                border: "1px solid rgba(74,222,128,.45)",
+                boxShadow: "inset 0 1px 0 rgba(255,255,255,.20), 0 0 20px rgba(74,222,128,.18)",
+              }}
             >
-              {saved ? "Сохранено ✓" : "Сохранить"}
+              {saved ? t("settings.saved", "Сохранено ✓") : t("common.save", "Сохранить")}
             </button>
           </div>
         </div>

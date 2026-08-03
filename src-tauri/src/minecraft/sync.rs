@@ -132,6 +132,103 @@ pub const PROTECTED_PATHS: &[&str] = &[
     "servers.dat",
 ];
 
+/// Записи верхнего уровня, которыми распоряжаются игра и лаунчер.
+///
+/// Нужны для сброса и переезда: удалять там можно ТОЛЬКО это, а всё
+/// незнакомое оставлять нетронутым.
+///
+/// Поводом стал игрок, указавший папкой игры корень диска D. Сброс перебирал
+/// содержимое папки игры и удалял всё подряд — вместе с диском. Список
+/// перечисляет то, что мы сами и создали, поэтому чужие файлы под удаление не
+/// попадают ни при какой настройке.
+///
+/// Хвост из папок, которые заводят отдельные моды, здесь заведомо неполон, и
+/// это осознанно: после сброса сборка скачивается заново, а лишняя папка от
+/// мода — куда меньшая беда, чем удалённые чужие файлы.
+///
+/// Top-level entries owned by the game and the launcher.
+///
+/// Needed by reset and relocation: only these may be deleted there, and
+/// anything unfamiliar is left alone.
+///
+/// The reason was a player who pointed the game folder at the root of drive D.
+/// Reset walked the game folder and deleted everything in it — the drive
+/// included. This list names what we created ourselves, so someone else's files
+/// cannot be caught by it under any setting.
+///
+/// The tail of folders created by individual mods is knowingly incomplete, and
+/// deliberately so: after a reset the pack is downloaded again, and a leftover
+/// mod folder is a far smaller problem than deleted foreign files.
+pub const GAME_OWNED_ENTRIES: &[&str] = &[
+    // Сборка и клиент / the pack and the client
+    "mods",
+    "config",
+    "defaultconfigs",
+    "versions",
+    "libraries",
+    "assets",
+    "natives",
+    "kubejs",
+    "packmenu",
+    "shaderpacks",
+    "resourcepacks",
+    // Java, которую лаунчер приносит с собой / the Java the launcher brings
+    "jre-21",
+    "java",
+    "runtime",
+    // Данные игрока / the player's own data
+    "saves",
+    "screenshots",
+    "logs",
+    "crash-reports",
+    "schematics",
+    "journeymap",
+    "xaero",
+    "voicechat",
+    "emotes",
+    // Отдельные файлы / individual files
+    "options.txt",
+    "optionsof.txt",
+    "optionsshaders.txt",
+    "servers.dat",
+    "servers.dat_old",
+    "usercache.json",
+    "usernamecache.json",
+    "realms_persistence.json",
+    "hotbar.nbt",
+    // Служебные отметки лаунчера / the launcher's own markers
+    ".v3_migrated",
+    ".v3_archives.json",
+    ".v3_hash_cache.json",
+    ".fabric",
+    ".mixin.out",
+];
+
+/// Наша ли это запись в папке игры.
+/// Whether this entry in the game folder is ours.
+pub fn is_game_owned(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    GAME_OWNED_ENTRIES.iter().any(|e| *e == lower)
+}
+
+/// Корень диска или файловой системы: `D:\`, `C:/`, `/`.
+///
+/// Такой путь не может быть папкой игры, и любое удаление в нём затрагивает
+/// чужое. Проверяем по отсутствию родителя, а не по длине строки: `D:\` и
+/// `D:\\` и `/` описываются одним признаком.
+///
+/// A drive or filesystem root: `D:\`, `C:/`, `/`.
+///
+/// Such a path cannot be a game folder, and any deletion inside it touches
+/// things that are not ours. Detected by having no parent rather than by string
+/// length: `D:\`, `D:\\` and `/` all share that one property.
+pub fn is_filesystem_root(dir: &std::path::Path) -> bool {
+    match dir.parent() {
+        None => true,
+        Some(p) => p.as_os_str().is_empty() && dir.components().count() <= 1,
+    }
+}
+
 /// Имя лок-файла успешной миграции v2 -> v3.
 /// Lockfile name marking a successful v2 -> v3 migration.
 pub const V3_LOCKFILE: &str = ".v3_migrated";

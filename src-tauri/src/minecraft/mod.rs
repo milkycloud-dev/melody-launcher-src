@@ -6,8 +6,10 @@
 // migration, relocate.rs — game folder relocation.
 pub mod anticheat;
 pub mod gate;
+pub mod server_ping;
 pub mod session_probe;
 pub mod launch;
+pub mod lockmod;
 pub mod migrate;
 pub mod relocate;
 pub mod sync;

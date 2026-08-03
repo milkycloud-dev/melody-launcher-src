@@ -1,0 +1,24 @@
+/* ============================================================
+   MOTION — quick, springy, never bouncy-cartoon.
+   ============================================================ */
+:root{
+  --dur-instant:120ms; /* @kind other */
+  --dur-fast:200ms; /* @kind other */
+  --dur-base:300ms; /* @kind other */
+  --dur-slow:500ms; /* @kind other */
+  --dur-slide:700ms; /* @kind other */    /* news slide cross-fade                 */
+  --dur-shimmer:1500ms; /* @kind other */
+
+  --ease-out:cubic-bezier(.22,1,.36,1); /* @kind other */   /* the launcher default */
+  --ease-in-out:cubic-bezier(.4,0,.2,1); /* @kind other */
+  --ease-spring:cubic-bezier(.34,1.56,.64,1); /* @kind other */
+
+  --press-scale:.98; /* @kind other */
+  --lift-scale:1.015; /* @kind other */
+}
+@keyframes nb-shimmer{0%{transform:translateX(-100%) skewX(-12deg)}100%{transform:translateX(200%) skewX(-12deg)}}
+@keyframes nb-fade-in{from{opacity:0}to{opacity:1}}
+@keyframes nb-dialog-in{from{opacity:0;transform:translateY(12px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes nb-ping{75%,100%{transform:scale(2);opacity:0}}
+@keyframes nb-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes nb-drift{0%,100%{transform:scale(1.16) translate3d(0,0,0)}50%{transform:scale(1.26) translate3d(-2.5%,-1.5%,0)}}

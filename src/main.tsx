@@ -2,6 +2,8 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { RemoteConfigProvider } from "./context/RemoteConfigContext";
+import { LaunchProvider } from "./context/LaunchContext";
+import { UiTextProvider } from "./context/UiTextContext";
 
 // Точка входа в React приложение / Entry point for the React application
 // Оборачиваем всё приложение в провайдер серверных настроек, чтобы шапка,
@@ -11,7 +13,11 @@ import { RemoteConfigProvider } from "./context/RemoteConfigContext";
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <RemoteConfigProvider>
-      <App />
+      <UiTextProvider>
+        <LaunchProvider>
+          <App />
+        </LaunchProvider>
+      </UiTextProvider>
     </RemoteConfigProvider>
   </React.StrictMode>,
 );

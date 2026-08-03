@@ -178,14 +178,14 @@ const SecurityNoticeModal = ({ open, notice, mode, onClose }: Props) => {
                 <button
                   onClick={decline}
                   disabled={busy}
-                  className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-gray-300 transition-all cursor-pointer disabled:opacity-40"
+                  className="px-5 py-2.5 rounded-xl text-xs font-semibold text-red-200 border border-red-400/45 bg-red-500/15 hover:bg-red-500/25 transition-all cursor-pointer disabled:opacity-40"
                 >
                   {notice.ui?.decline_label || "Не принимаю"}
                 </button>
                 <button
                   onClick={accept}
                   disabled={busy}
-                  className="px-5 py-2.5 rounded-xl text-xs font-bold bg-sky-500 hover:bg-sky-400 text-black transition-all cursor-pointer disabled:opacity-40"
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white border border-emerald-400/55 bg-emerald-500/25 hover:bg-emerald-500/35 transition-all cursor-pointer disabled:opacity-40"
                 >
                   {busy ? "Сохранение…" : notice.ui?.accept_label || "Принимаю"}
                 </button>

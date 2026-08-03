@@ -291,10 +291,39 @@ async fn relocate_inner(app: &AppHandle, new_dir_str: String) -> Result<(), Stri
 
     // --- Удаление старой папки (96-100%) / Delete the old folder (96-100%) ---
     emit(app, "cleanup", 98, "Удаление старой папки...");
+    // Старую папку сносим целиком только тогда, когда она наша целиком.
+    //
+    // Если игрок указал папкой игры корень диска, то рядом с игрой лежит всё
+    // остальное, что на этом диске есть. Снести корень после переезда значит
+    // забрать с собой чужое — поэтому там удаляются только наши записи.
+    //
+    // The old folder is removed wholesale only when the whole of it is ours.
+    //
+    // If the player pointed the game folder at a drive root, everything else on
+    // that drive sits next to the game. Removing the root after a move would
+    // take those along — so there only our own entries are deleted.
     let old3 = old_canon.clone();
-    let removal = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&old3))
-        .await
-        .map_err(|e| format!("Задача удаления упала: {}", e))?;
+    let at_root = crate::minecraft::sync::is_filesystem_root(&old3);
+    let removal = tokio::task::spawn_blocking(move || {
+        if !at_root {
+            return std::fs::remove_dir_all(&old3);
+        }
+        for entry in std::fs::read_dir(&old3)?.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !crate::minecraft::sync::is_game_owned(&name) {
+                continue;
+            }
+            let path = entry.path();
+            let _ = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Задача удаления упала: {}", e))?;
     if let Err(e) = removal {
         // Некритично: файлы уже перенесены и верифицированы, конфиг переключён
         // Non-critical: files are moved and verified, config already switched

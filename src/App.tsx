@@ -15,17 +15,26 @@ import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
-import Header from "./components/header/Header";
-import Sidebar from "./components/sidebar/Sidebar";
-import NewsGrid from "./components/news/NewsGrid";
+import SidebarNav, { type Section } from "./components/sidebar/SidebarNav";
+import Dock from "./components/dock/Dock";
+import LaunchModals from "./components/launch/LaunchModals";
+import NewsV6 from "./components/news/NewsV6";
+import ShopPanel from "./components/shop/ShopPanel";
+import OfflineNotice from "./components/net/OfflineNotice";
+import NewsEditor from "./components/news/NewsEditor";
+import ChangelogModal from "./components/changelog/ChangelogModal";
 import PlaySplashOverlay from "./components/splash/PlaySplashOverlay";
 import AntiCheatBanModal from "./components/anticheat/AntiCheatBanModal";
 import HwidBanModal from "./components/ban/HwidBanModal";
 import KickNoticeModal from "./components/ban/KickNoticeModal";
+import VtuberBackdrop from "./components/backdrop/VtuberBackdrop";
 import SecurityNoticeModal, {
   type SecurityNotice,
 } from "./components/notice/SecurityNoticeModal";
 import { useRemoteConfig } from "./context/RemoteConfigContext";
+
+const APP_VERSION = "6.0.0";
+const NOTICE_SEEN = "notebuns.notice.seen";
 
 function App() {
   // Открываем изначально скрытое окно только после завершения монтирования React элементов
@@ -65,6 +74,41 @@ function App() {
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [noticeMode, setNoticeMode] = useState<"consent" | "review">("consent");
   const [notice, setNotice] = useState<SecurityNotice | null>(null);
+  const [section, setSection] = useState<Section>("news");
+  const [newsEditorOpen, setNewsEditorOpen] = useState(false);
+  const [isEditor, setIsEditor] = useState(false);
+  const [newsSeed, setNewsSeed] = useState(0);
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const [liveHosts, setLiveHosts] = useState<string[]>([]);
+  const [newsVisible, setNewsVisible] = useState(
+    () => localStorage.getItem("notebuns.news.hidden") !== "1",
+  );
+
+  useEffect(() => {
+    const onToggle = (e: Event) =>
+      setNewsVisible(Boolean((e as CustomEvent<boolean>).detail));
+    window.addEventListener("news-visibility", onToggle);
+    return () => window.removeEventListener("news-visibility", onToggle);
+  }, []);
+
+  useEffect(() => {
+    const hosts = ["cinaminnie", "meowlody_note"];
+    const tick = () => {
+      invoke<Record<string, boolean>>("check_broadcast", { logins: hosts })
+        .then((map) => setLiveHosts(hosts.filter((h) => map?.[h])))
+        .catch(() => { });
+    };
+    tick();
+    const id = setInterval(tick, 120000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    invoke<boolean>("is_news_editor")
+      .then((v) => setIsEditor(Boolean(v)))
+      .catch(() => setIsEditor(false));
+  }, []);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     invoke<{ security_notice_accepted?: boolean }>("get_config")
@@ -74,12 +118,14 @@ function App() {
         // A player who already accepted needs no text — we skip the extra
         // network request on every start.
         if (cfg.security_notice_accepted) return;
+        if (localStorage.getItem(NOTICE_SEEN) === "1") return;
 
         const loaded = await invoke<SecurityNotice>("fetch_security_notice");
         // enabled:false — выключатель на стороне сервера, окно не показываем.
         // enabled:false is the server-side kill switch, the window stays hidden.
         if (!loaded?.enabled) return;
 
+        localStorage.setItem(NOTICE_SEEN, "1");
         setNotice(loaded);
         setNoticeMode("consent");
         setNoticeOpen(true);
@@ -126,9 +172,15 @@ function App() {
 
   return (
     <div
-      className="flex h-screen w-screen bg-cover overflow-hidden bg-[#0f1117] transition-all duration-700"
+      className="relative flex h-screen w-screen bg-cover overflow-hidden bg-[#0f1117] transition-all duration-700"
       style={{ backgroundImage }}
     >
+      {/* Фон с ведущими поверх старой картинки: серверный launcher_bg остаётся
+          подложкой на случай, если картинки ведущих не подгрузились.
+          The host backdrop over the old picture: the server launcher_bg stays
+          underneath in case the host artwork did not load. */}
+      <VtuberBackdrop />
+      <OfflineNotice />
       <PlaySplashOverlay />
       <AntiCheatBanModal />
       <HwidBanModal />
@@ -139,14 +191,52 @@ function App() {
         mode={noticeMode}
         onClose={() => setNoticeOpen(false)}
       />
-      <Sidebar />
+      <LaunchModals settingsOpen={settingsOpen} onSettingsClose={() => setSettingsOpen(false)} />
+      <ChangelogModal
+        open={changelogOpen}
+        onClose={() => setChangelogOpen(false)}
+        currentVersion={APP_VERSION}
+      />
+      <NewsEditor
+        open={newsEditorOpen}
+        onClose={() => setNewsEditorOpen(false)}
+        onPublished={() => setNewsSeed((n) => n + 1)}
+      />
 
-      {/* Основной контент (хедер + сетка новостей) / Main content */}
-      <div className="flex flex-col flex-1 min-w-0 overflow-hidden relative">
-        <Header />
-        <main className="flex-1 overflow-y-auto px-6 py-4">
-          {showNews && <NewsGrid />}
-        </main>
+      {/* Меню и контент лежат НАД фоном: без своего слоя они оказались бы под
+          затемнением и артворком.
+          The menu and the content sit ABOVE the backdrop: without a layer of
+          their own they would end up under the scrim and the artwork. */}
+      <div className="relative z-10 flex flex-col flex-1 min-w-0 overflow-hidden">
+        <div className="flex flex-1 min-h-0">
+          <SidebarNav
+            section={section}
+            onSection={(next) => {
+              if (next === "rules") {
+                window.dispatchEvent(new Event("open-terms"));
+                return;
+              }
+              if (next === "changelog") {
+                setChangelogOpen(true);
+                return;
+              }
+              setSection(next);
+            }}
+            settingsOpen={settingsOpen}
+            onSettings={() => setSettingsOpen(true)}
+            isEditor={isEditor}
+            onNewsEditor={() => setNewsEditorOpen(true)}
+            liveHosts={liveHosts}
+          />
+
+          <div className="flex flex-col flex-1 min-w-0 overflow-hidden relative">
+            <main className="flex-1 min-h-0 flex flex-col overflow-hidden px-6 py-4">
+              {section === "news" && showNews && newsVisible && <NewsV6 key={newsSeed} />}
+              {section === "shop" && <ShopPanel />}
+            </main>
+            <Dock />
+          </div>
+        </div>
       </div>
     </div>
   );

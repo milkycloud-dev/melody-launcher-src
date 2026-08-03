@@ -2,7 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capabilities for NoteBuns",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-show",
@@ -13,6 +15,8 @@
     "core:window:allow-minimize",
     "core:window:allow-maximize",
     "core:window:allow-unmaximize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-start-resize-dragging",
     "core:window:allow-is-maximized",
     "core:app:allow-version",
     "core:app:allow-name",
@@ -23,8 +27,12 @@
     {
       "identifier": "opener:allow-open-url",
       "allow": [
-        { "url": "https://www.twitch.tv/cinaminnie" },
-        { "url": "https://www.twitch.tv/meowlody_note" }
+        {
+          "url": "https://www.twitch.tv/cinaminnie"
+        },
+        {
+          "url": "https://www.twitch.tv/meowlody_note"
+        }
       ]
     },
     "opener:default",

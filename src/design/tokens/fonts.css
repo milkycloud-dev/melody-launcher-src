@@ -1,0 +1,17 @@
+/* Diodrum Cyrillic — фирменное семейство NoteBuns.
+
+   Пути ведут в /fonts: шрифты лежат в public, а не рядом с этим файлом, иначе
+   сборщик тянул бы их через хеш-имена и кэш игрока обновлялся бы на каждой
+   сборке впустую.
+
+   Diodrum Cyrillic — the NoteBuns type family.
+
+   The paths point at /fonts: the fonts live in public rather than next to this
+   file, otherwise the bundler would pull them through hashed names and every
+   build would needlessly invalidate the player cache. */
+@font-face{font-family:"Diodrum Cyrillic";src:url("/fonts/DiodrumCyrillic-Extralight.ttf") format("truetype");font-weight:200;font-style:normal;font-display:swap}
+@font-face{font-family:"Diodrum Cyrillic";src:url("/fonts/DiodrumCyrillic-Light.ttf") format("truetype");font-weight:300;font-style:normal;font-display:swap}
+@font-face{font-family:"Diodrum Cyrillic";src:url("/fonts/DiodrumCyrillic-Regular.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Diodrum Cyrillic";src:url("/fonts/DiodrumCyrillic-Medium.ttf") format("truetype");font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:"Diodrum Cyrillic";src:url("/fonts/DiodrumCyrillic-Semibold.ttf") format("truetype");font-weight:600;font-style:normal;font-display:swap}
+@font-face{font-family:"Diodrum Cyrillic";src:url("/fonts/DiodrumCyrillic-Bold.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap}

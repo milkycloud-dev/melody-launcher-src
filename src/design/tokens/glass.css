@@ -1,0 +1,57 @@
+/* ============================================================
+   LIQUID GLASS — the macOS Tahoe material layer (v6).
+   Every chrome surface in the launcher is glass: a translucent
+   white veil + heavy blur + a specular hairline on the top edge.
+   Never paint chrome with an opaque fill; let the vtuber
+   backdrop show through.
+   ============================================================ */
+:root{
+  /* Material thickness — pick by how much content sits behind it */
+  --glass-thin:rgba(255,255,255,.05);
+  --glass-regular:rgba(255,255,255,.08);
+  --glass-thick:rgba(255,255,255,.13);
+  --glass-tint:rgba(16,18,26,.55);
+  --glass-tint-strong:rgba(12,13,19,.72);
+
+  /* Blur + saturation. Saturation is what makes it read as glass
+     rather than frosted plastic — never blur without it. */
+  --glass-blur-thin:blur(18px) saturate(150%); /* @kind other */
+  --glass-blur:blur(34px) saturate(175%); /* @kind other */
+  --glass-blur-thick:blur(56px) saturate(190%); /* @kind other */
+
+  /* Edges */
+  --glass-hairline:rgba(255,255,255,.14);
+  --glass-hairline-strong:rgba(255,255,255,.24);
+  --glass-specular:inset 0 1px 0 rgba(255,255,255,.20); /* @kind shadow */
+  --glass-specular-soft:inset 0 1px 0 rgba(255,255,255,.10); /* @kind shadow */
+  --glass-shade:inset 0 -1px 0 rgba(0,0,0,.22); /* @kind shadow */
+  --glass-ring:inset 0 0 0 1px rgba(255,255,255,.14); /* @kind shadow */
+
+  /* Depth — soft, wide, neutral. Tahoe has no coloured drop shadows. */
+  --glass-shadow-window:0 32px 80px rgba(0,0,0,.60),0 2px 10px rgba(0,0,0,.40); /* @kind shadow */
+  --glass-shadow-panel:0 10px 30px rgba(0,0,0,.30); /* @kind shadow */
+  --glass-shadow-control:0 2px 10px rgba(0,0,0,.28); /* @kind shadow */
+
+  /* Semantic glass surfaces */
+  --surface-glass-bar:rgba(255,255,255,.06);
+  --surface-glass-sidebar:rgba(255,255,255,.07);
+  --surface-glass-card:rgba(255,255,255,.07);
+  --surface-glass-card-hover:rgba(255,255,255,.11);
+  --surface-glass-control:rgba(255,255,255,.10);
+  --surface-glass-control-hover:rgba(255,255,255,.16);
+  --surface-glass-selected:rgba(255,255,255,.16);
+
+  /* Traffic lights — the only place saturated red/amber/green
+     appears outside of status. Exact macOS values. */
+  --traffic-close:#ff5f57;
+  --traffic-minimize:#febc2e;
+  --traffic-zoom:#28c840;
+  --traffic-idle:rgba(255,255,255,.20);
+  --traffic-glyph:rgba(0,0,0,.55);
+
+  /* Backdrop treatment for the vtuber wash behind the glass */
+  --backdrop-blur:blur(64px) saturate(150%); /* @kind other */
+  --backdrop-scrim:linear-gradient(180deg,rgba(8,9,14,.30) 0%,rgba(8,9,14,.08) 32%,rgba(8,9,14,.74) 100%); /* @kind color */
+  --backdrop-scrim-left:linear-gradient(90deg,rgba(8,9,14,.86) 0%,rgba(8,9,14,.62) 34%,rgba(8,9,14,.18) 72%,rgba(8,9,14,.06) 100%); /* @kind color */
+  --backdrop-vignette:radial-gradient(125% 95% at 50% 0%,rgba(0,0,0,0) 46%,rgba(0,0,0,.46) 100%); /* @kind color */
+}

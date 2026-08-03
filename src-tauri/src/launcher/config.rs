@@ -185,7 +185,25 @@ impl UserConfig {
     pub fn get_absolute_game_dir(&self, app: &AppHandle) -> PathBuf {
         if let Some(ref path) = self.game_dir {
             if !path.trim().is_empty() {
-                return PathBuf::from(path);
+                let chosen = PathBuf::from(path);
+                // Корень диска папкой игры быть не может.
+                //
+                // Выбрав в диалоге «D:\», игрок раскладывал сборку прямо по
+                // диску вперемешку со своими файлами — и сброс потом сносил
+                // диск целиком. Здесь путь молча углубляется на одну папку:
+                // объяснять это в диалоге поздно, а починить можно тихо.
+                //
+                // A drive root cannot be the game folder.
+                //
+                // Picking "D:\" in the dialog scattered the pack across the
+                // drive among the player's own files — and a reset then wiped
+                // the drive. The path is quietly nested one folder deeper:
+                // explaining it in the dialog would be too late, while fixing it
+                // silently works.
+                if crate::minecraft::sync::is_filesystem_root(&chosen) {
+                    return chosen.join("NoteBuns");
+                }
+                return chosen;
             }
         }
 
@@ -285,6 +303,38 @@ pub struct RemoteConfig {
     #[serde(default = "default_true")]
     pub enable_news: bool,
 
+    /// Требовать телеметрию окружения перед синхронизацией.
+    ///
+    /// Название нейтральное намеренно. На деле это требование живого плагина
+    /// защиты: при true лаунчер не запускает игру, если сервер не подтверждает
+    /// свежий маркер плагина. Так отключение плагина злоумышленником ради
+    /// обхода Gate не открывает вход, а закрывает его.
+    #[serde(default)]
+    pub require_env_telemetry: bool,
+
+    #[serde(default)]
+    pub server_host: String,
+
+    #[serde(default)]
+    pub server_port: u16,
+
+    #[serde(default)]
+    pub lock_to_server: bool,
+
+    /// Зеркала файла с надписями и адресами интерфейса.
+    ///
+    /// Пусто — используются встроенные. Список именно здесь, а не в самом
+    /// ui.json: файл, который сообщает, где искать сам себя, бесполезен, когда
+    /// его адрес и перестал работать.
+    ///
+    /// Mirrors of the file with interface captions and addresses.
+    ///
+    /// Empty means the built-in ones. The list lives here rather than inside
+    /// ui.json itself: a file that says where to find itself is useless exactly
+    /// when its own address stopped working.
+    #[serde(default)]
+    pub ui_mirrors: Vec<String>,
+
     /// Прямая ссылка на картинку для фона лаунчера (.jpg / .png)
     /// Direct link to the launcher background image (.jpg / .png)
     #[serde(default)]
@@ -355,6 +405,11 @@ impl Default for RemoteConfig {
             link_shop: default_link_shop(),
             link_news: default_link_news(),
             enable_news: true,
+            require_env_telemetry: false,
+            server_host: String::new(),
+            server_port: 0,
+            lock_to_server: false,
+            ui_mirrors: Vec::new(),
             launcher_bg: "".to_string(),
             launcher_logo: "".to_string(),
             java_args: "".to_string(),
@@ -577,6 +632,44 @@ const REMOTE_SETTINGS_PRIMARY: &str =
 const REMOTE_SETTINGS_FALLBACK: &str =
     "https://download.inflexus.world/settings.json";
 
+/// Накладывает раздел settings единого конфига поверх старого settings.json.
+///
+/// Старый файл остаётся источником для сборок до 5.1.3 и потому продолжает
+/// жить, но спорить с новым ему нельзя: иначе переключатель, выставленный в
+/// config-v6.json, не доехал бы до людей, а именно ради этого он там и лежит.
+///
+/// Недоступный единый конфиг ничего не ломает — остаются значения старого
+/// файла.
+async fn overlay_unified_settings(
+    client: &reqwest::Client,
+    cached: &RemoteConfig,
+    ts: u64,
+    target: &mut serde_json::Value,
+) -> bool {
+    let mirrors = crate::utils::mirrors::resolve_mirrors(
+        &cached.ui_mirrors,
+        crate::launcher::uitext::UI_MIRRORS,
+    );
+    let Some((_, body)) =
+        crate::utils::mirrors::fetch_first_available(client, &mirrors, ts).await
+    else {
+        return false;
+    };
+    let Ok(unified) = serde_json::from_str::<serde_json::Value>(&body) else {
+        return false;
+    };
+    let Some(settings) = unified.get("settings").and_then(|v| v.as_object()) else {
+        return false;
+    };
+    let Some(map) = target.as_object_mut() else {
+        return false;
+    };
+    for (key, value) in settings {
+        map.insert(key.clone(), value.clone());
+    }
+    true
+}
+
 /// Загрузить серверные настройки из удалённого settings.json и сохранить локально.
 /// Вызывается при старте лаунчера. Пользователь НЕ может вызвать запись напрямую.
 /// Fetch server settings from remote settings.json and save locally.
@@ -609,10 +702,20 @@ pub async fn fetch_remote_settings(app: AppHandle) -> Result<RemoteConfig, Strin
     if let Some((source, body)) =
         crate::utils::mirrors::fetch_first_available(&client, &mirrors, ts).await
     {
-        match serde_json::from_str::<RemoteConfig>(&body) {
-            Ok(config) => {
-                tracing::info!("Remote settings загружены с {}", source);
-                remote = Some(config);
+        match serde_json::from_str::<serde_json::Value>(&body) {
+            Ok(mut value) => {
+                let overlaid = overlay_unified_settings(&client, &cached, ts, &mut value).await;
+                match serde_json::from_value::<RemoteConfig>(value) {
+                    Ok(config) => {
+                        tracing::info!(
+                            "Remote settings загружены с {}{}",
+                            source,
+                            if overlaid { " + единый конфиг" } else { "" }
+                        );
+                        remote = Some(config);
+                    }
+                    Err(e) => tracing::warn!("Некорректный settings.json с {}: {}", source, e),
+                }
             }
             Err(e) => {
                 tracing::warn!("Некорректный settings.json с {}: {}", source, e);

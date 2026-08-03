@@ -18,6 +18,7 @@ import { IoClose } from "react-icons/io5";
 import { CgSpinner } from "react-icons/cg";
 import { FaTelegram } from "react-icons/fa6";
 import { Portal } from "../Portal";
+import { useUiText } from "../../context/UiTextContext";
 import { openExternalSafely } from "../../utils/safeOpen";
 
 /** Одна версия в списке изменений / A single version entry */
@@ -47,8 +48,11 @@ type ChangelogFile = {
  * Changelog file URL. The cache is bypassed via `?t=`, otherwise GitHub serves
  * a stale CDN copy and the player never sees fresh entries.
  */
-const CHANGELOG_URL =
-  "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/changelog.json";
+const CHANGELOG_FALLBACK = [
+  "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/changelog.json",
+  "https://download.inflexus.world/changelog.json",
+  "https://download.milkycloud.online:2556/changelog.json",
+];
 
 type Props = {
   open: boolean;
@@ -58,6 +62,7 @@ type Props = {
 };
 
 const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
+  const { mirrors, t } = useUiText();
   const [versions, setVersions] = useState<ChangelogVersion[] | null>(null);
   const [telegram, setTelegram] = useState("");
   const [error, setError] = useState("");
@@ -72,28 +77,33 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
     setLoading(true);
     setError("");
 
-    fetch(`${CHANGELOG_URL}?t=${Date.now()}`)
-      .then((response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json() as Promise<ChangelogFile>;
-      })
-      .then((data) => {
-        if (!active) return;
-        setVersions(Array.isArray(data.versions) ? data.versions : []);
-        setTelegram(typeof data.telegram === "string" ? data.telegram : "");
-      })
-      .catch(() => {
-        if (!active) return;
-        setError("Не удалось загрузить список изменений. Проверьте подключение.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const sources = [...mirrors("changelog"), ...CHANGELOG_FALLBACK];
+
+    (async () => {
+      for (const source of sources) {
+        try {
+          const response = await fetch(`${source}?t=${Date.now()}`);
+          if (!response.ok) continue;
+          const data = (await response.json()) as ChangelogFile;
+          if (!active) return;
+          setVersions(Array.isArray(data.versions) ? data.versions : []);
+          setTelegram(typeof data.telegram === "string" ? data.telegram : "");
+          setLoading(false);
+          return;
+        } catch {
+          continue;
+        }
+      }
+      if (!active) return;
+      setError(t("changelog.error",
+        "Не удалось загрузить список изменений. Проверьте подключение."));
+      setLoading(false);
+    })();
 
     return () => {
       active = false;
     };
-  }, [open]);
+  }, [open, mirrors, t]);
 
   // Escape закрывает окно / Escape closes the window
   useEffect(() => {

@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<!-- @template name="Launcher — home" description="NoteBuns launcher window: glass sidebar, in-window sections (новости, магазин, правила, что нового), green Minecraft accent, glass Play capsule with green ring, custom cursor layer." -->
+<helmet><script src="./ds-base.js"></script><script src="https://unpkg.com/lucide@0.544.0/dist/umd/lucide.min.js"></script><style>
+body{margin:0;min-height:100%;background:radial-gradient(circle at 50% 0%,#171a24,#06070b 70%);display:grid;place-items:center;padding:24px}
+a{color:#4ade80;text-decoration:none}a:hover{color:#86efac}
+:root:root:root{--sky-200:#bbf7d0;--sky-300:#86efac;--sky-400:#4ade80;--sky-500:#22c55e;--sky-600:#16a34a;--text-primary:#4ade80;--action-primary:#4ade80;--action-primary-press:#22c55e;--action-primary-soft:rgba(74,222,128,.20);--action-primary-soft-hover:rgba(74,222,128,.30);--border-primary:rgba(74,222,128,.35);--border-primary-hover:rgba(74,222,128,.60);--focus-ring:rgba(74,222,128,.55);--status-info-bg:rgba(74,222,128,.10);--glow-primary:0 0 20px rgba(74,222,128,.35)}
+@keyframes nb-view-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+*::-webkit-scrollbar{width:8px}
+*::-webkit-scrollbar-thumb{background:rgba(255,255,255,.14);border-radius:9999px}
+*::-webkit-scrollbar-thumb:hover{background:rgba(74,222,128,.40)}
+*::-webkit-scrollbar-track{background:transparent}
+[data-cursors="on"],[data-cursors="on"] *{cursor:none !important}
+#nb-ram{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:9999px;outline:none;border:none}
+#nb-ram::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:9999px;background:#4ade80;border:2px solid #0b0d12;box-shadow:0 0 10px rgba(74,222,128,.60)}
+#nb-ram[data-low="1"]::-webkit-slider-thumb{background:#f87171;box-shadow:0 0 10px rgba(248,113,113,.60)}
+</style></helmet>
+<div ref="{{ rootRef }}" onMouseMove="{{ onCursorMove }}" onMouseLeave="{{ onCursorLeave }}" data-cursors="{{ cursorsAttr }}" data-busy="{{ busyAttr }}" style="--sky-200:#bbf7d0;--sky-300:#86efac;--sky-400:#4ade80;--sky-500:#22c55e;--sky-600:#16a34a;--text-primary:#4ade80;--action-primary:#4ade80;--action-primary-press:#22c55e;--action-primary-soft:rgba(74,222,128,.20);--action-primary-soft-hover:rgba(74,222,128,.30);--border-primary:rgba(74,222,128,.35);--border-primary-hover:rgba(74,222,128,.60);--focus-ring:rgba(74,222,128,.55);--status-info-bg:rgba(74,222,128,.10);--glow-primary:0 0 20px rgba(74,222,128,.35);width:1000px;height:640px;position:relative;overflow:hidden;border-radius:16px;box-shadow:0 32px 80px rgba(0,0,0,.60),0 2px 10px rgba(0,0,0,.40);border:1px solid rgba(255,255,255,.14);font-family:'Diodrum Cyrillic',system-ui,sans-serif">
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.VtuberBackdrop" sources="{{ hosts }}" interval="{{ rotation }}" style="position:absolute;inset:0" hint-size="100%,100%"></x-import>
+<div ref="{{ cursorRef }}" style="position:absolute;left:0;top:0;width:48px;height:48px;pointer-events:none;z-index:200;opacity:0;background-repeat:no-repeat;background-size:auto 48px;transition:opacity .12s linear"></div>
+
+<sc-if value="{{ settingsOpen }}" hint-placeholder-val="{{ false }}">
+<div onClick="{{ closeSettings }}" style="position:absolute;inset:0;z-index:40;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.60);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);animation:nb-view-in .2s cubic-bezier(.22,1,.36,1)">
+<div onClick="{{ stop }}" style="width:520px;max-height:100%;display:flex;flex-direction:column;border-radius:24px;background:rgba(12,13,19,.72);backdrop-filter:blur(56px) saturate(190%);-webkit-backdrop-filter:blur(56px) saturate(190%);border:1px solid rgba(255,255,255,.14);box-shadow:0 24px 64px rgba(0,0,0,.60),inset 0 1px 0 rgba(255,255,255,.20);overflow:hidden">
+<header style="display:flex;align-items:center;gap:10px;padding:16px 18px;border-bottom:1px solid rgba(255,255,255,.05)">
+<span style="display:flex;color:#9ca3af">{{ iconSettings }}</span>
+<span style="flex:1;font-size:15px;font-weight:600;color:#fff">Настройки</span>
+<button type="button" onClick="{{ closeSettings }}" style="width:28px;height:28px;display:grid;place-items:center;border-radius:11px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.10);color:#9ca3af;font-family:inherit;font-size:15px;line-height:1;cursor:pointer;transition:all .2s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(255,255,255,.12);color:#fff">×</button>
+</header>
+<div style="flex:1;min-height:0;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:20px">
+
+<section style="display:flex;flex-direction:column;gap:8px">
+<span style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#6b7280">{{ iconFolder }} Папка игры</span>
+<div style="display:flex;gap:8px">
+<div style="flex:1;min-width:0;padding:9px 13px;border-radius:16px;background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.05);font-variant-numeric:tabular-nums;font-size:12px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">C:\Users\milky\.NoteBuns</div>
+<button type="button" style="height:38px;padding:0 14px;border-radius:16px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.10);color:#fff;font-family:inherit;font-size:13px;cursor:pointer;transition:all .2s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(255,255,255,.13)">Изменить</button>
+</div>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:10px">
+<span style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#6b7280">{{ iconCpu }} Оперативная память</span>
+<div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px">
+<sc-if value="{{ ramLow }}" hint-placeholder-val="{{ false }}">
+<span style="font-variant-numeric:tabular-nums;font-size:18px;font-weight:600;color:#f87171">{{ ramLabel }}</span>
+</sc-if>
+<sc-if value="{{ ramOk }}" hint-placeholder-val="{{ true }}">
+<span style="font-variant-numeric:tabular-nums;font-size:18px;font-weight:600;color:#4ade80">{{ ramLabel }}</span>
+</sc-if>
+<span style="font-size:12px;color:#6b7280">В системе 16 ГБ · рекомендуется 5 ГБ</span>
+</div>
+<sc-if value="{{ ramOk }}" hint-placeholder-val="{{ true }}">
+<input id="nb-ram" type="range" min="4096" max="8192" step="512" value="{{ ram }}" onChange="{{ setRam }}" style="background:linear-gradient(90deg,#4ade80 {{ ramPct }},rgba(255,255,255,.12) {{ ramPct }})">
+</sc-if>
+<sc-if value="{{ ramLow }}" hint-placeholder-val="{{ false }}">
+<input id="nb-ram" data-low="1" type="range" min="4096" max="8192" step="512" value="{{ ram }}" onChange="{{ setRam }}" style="background:linear-gradient(90deg,#f87171 {{ ramPct }},rgba(255,255,255,.12) {{ ramPct }})">
+</sc-if>
+<div style="display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;font-size:11px;color:#4b5563">
+<span>4 ГБ</span><span>5 ГБ</span><span>6 ГБ</span><span>7 ГБ</span><span>8 ГБ</span>
+</div>
+<sc-if value="{{ ramLow }}" hint-placeholder-val="{{ false }}">
+<div data-cursor="help" style="display:flex;gap:10px;padding:12px 14px;border-radius:16px;background:rgba(69,10,10,.40);border:1px solid rgba(239,68,68,.50)">
+<span style="flex-shrink:0;color:#f87171;display:flex;padding-top:1px">{{ iconAlert }}</span>
+<div style="display:flex;flex-direction:column;gap:2px">
+<span style="font-size:13px;font-weight:600;color:#fff">Критический режим памяти</span>
+<span style="font-size:12px;line-height:1.4;color:#d4d4d8;text-wrap:pretty">Сообщения о проблемах и багах <strong style="font-weight:700;color:#f87171">НЕ ПРИНИМАЮТСЯ</strong> при выделении менее 5 ГБ ОЗУ.</span>
+</div>
+</div>
+</sc-if>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:10px">
+<span style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#6b7280">{{ iconMonitor }} Разрешение окна при запуске</span>
+<div style="display:flex;gap:6px">
+<sc-for list="{{ resOpts }}" as="r" hint-placeholder-count="4">
+<sc-if value="{{ r.on }}" hint-placeholder-val="{{ false }}">
+<button type="button" onClick="{{ r.pick }}" style="flex:1;height:32px;border-radius:12px;background:rgba(74,222,128,.14);border:1px solid rgba(74,222,128,.45);color:#4ade80;font-variant-numeric:tabular-nums;font-size:12px;font-weight:600;cursor:pointer">{{ r.label }}</button>
+</sc-if>
+<sc-if value="{{ r.off }}" hint-placeholder-val="{{ true }}">
+<button type="button" onClick="{{ r.pick }}" style="flex:1;height:32px;border-radius:12px;background:transparent;border:1px solid rgba(255,255,255,.10);color:#9ca3af;font-variant-numeric:tabular-nums;font-size:12px;cursor:pointer;transition:all .2s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(255,255,255,.07);color:#fff">{{ r.label }}</button>
+</sc-if>
+</sc-for>
+</div>
+<div style="display:flex;align-items:center;gap:10px">
+<div style="flex:1;display:flex;align-items:center;gap:8px;padding:0 13px;height:38px;border-radius:16px;background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.05)">
+<input type="text" value="{{ resW }}" onChange="{{ setResW }}" style="flex:1;min-width:0;background:transparent;border:none;outline:none;color:#fff;font-variant-numeric:tabular-nums;font-size:13px">
+<span style="font-size:11px;color:#4b5563">W</span>
+</div>
+<span style="color:#4b5563">×</span>
+<div style="flex:1;display:flex;align-items:center;gap:8px;padding:0 13px;height:38px;border-radius:16px;background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.05)">
+<input type="text" value="{{ resH }}" onChange="{{ setResH }}" style="flex:1;min-width:0;background:transparent;border:none;outline:none;color:#fff;font-variant-numeric:tabular-nums;font-size:13px">
+<span style="font-size:11px;color:#4b5563">H</span>
+</div>
+</div>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:8px">
+<span style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#6b7280">{{ iconSliders }} Дополнительно</span>
+<sc-for list="{{ toggles }}" as="t" hint-placeholder-count="2">
+<button type="button" onClick="{{ t.flip }}" style="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:10px 14px;border-radius:16px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.05);font-family:inherit;font-size:13px;color:#d4d4d8;text-align:left;cursor:pointer;transition:all .2s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(255,255,255,.09);color:#fff">
+<span>{{ t.label }}</span>
+<sc-if value="{{ t.on }}" hint-placeholder-val="{{ false }}">
+<span style="flex-shrink:0;display:flex;align-items:center;justify-content:flex-end;width:38px;height:22px;padding:2px;border-radius:9999px;background:rgba(74,222,128,.28);border:1px solid rgba(74,222,128,.55)"><span style="width:16px;height:16px;border-radius:9999px;background:#4ade80;box-shadow:0 0 8px rgba(74,222,128,.6)"></span></span>
+</sc-if>
+<sc-if value="{{ t.off }}" hint-placeholder-val="{{ true }}">
+<span style="flex-shrink:0;display:flex;align-items:center;justify-content:flex-start;width:38px;height:22px;padding:2px;border-radius:9999px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14)"><span style="width:16px;height:16px;border-radius:9999px;background:#6b7280"></span></span>
+</sc-if>
+</button>
+</sc-for>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:8px">
+<span style="font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#6b7280">Обслуживание и исправление</span>
+<div style="display:flex;gap:8px">
+<button type="button" onClick="{{ checkFiles }}" style="flex:1;height:36px;border-radius:16px;background:rgba(74,222,128,.12);border:1px solid rgba(74,222,128,.35);color:#4ade80;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:all .2s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(74,222,128,.20);border-color:rgba(74,222,128,.60)">Проверить целостность</button>
+<button type="button" onClick="{{ askReset }}" style="flex:1;height:36px;border-radius:16px;background:rgba(239,68,68,.10);border:1px solid rgba(239,68,68,.50);color:#f87171;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:all .2s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(239,68,68,.18)">Сброс и переустановка</button>
+</div>
+<button type="button" style="height:36px;border-radius:16px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.10);color:#fff;font-family:inherit;font-size:13px;cursor:pointer;transition:all .2s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(255,255,255,.13)">Создать ярлык на рабочем столе</button>
+<sc-if value="{{ hasMaintenance }}" hint-placeholder-val="{{ false }}">
+<span style="font-size:12px;color:#4ade80">{{ maintenance }}</span>
+</sc-if>
+<sc-if value="{{ resetAsk }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;background:rgba(69,10,10,.40);border:1px solid rgba(239,68,68,.50)">
+<span style="flex:1;font-size:12px;line-height:1.4;color:#d4d4d8;text-wrap:pretty">Сборка будет удалена и скачана заново — около 2.4 ГБ. Миры и настройки останутся.</span>
+<button type="button" onClick="{{ cancelReset }}" style="height:30px;padding:0 12px;border-radius:12px;background:transparent;border:1px solid rgba(255,255,255,.14);color:#d4d4d8;font-family:inherit;font-size:12px;cursor:pointer">Отмена</button>
+<button type="button" onClick="{{ doReset }}" style="height:30px;padding:0 12px;border-radius:12px;background:rgba(239,68,68,.20);border:1px solid rgba(239,68,68,.60);color:#fff;font-family:inherit;font-size:12px;font-weight:600;cursor:pointer">Сбросить</button>
+</div>
+</sc-if>
+</section>
+
+</div>
+<footer style="display:flex;align-items:center;gap:10px;padding:14px 18px;border-top:1px solid rgba(255,255,255,.05)">
+<span style="font-variant-numeric:tabular-nums;font-size:12px;color:#4b5563">NoteBuns v5.1.3</span>
+<div style="flex:1"></div>
+<button type="button" onClick="{{ closeSettings }}" style="height:38px;padding:0 18px;border-radius:16px;background:transparent;border:1px solid rgba(255,255,255,.10);color:#d4d4d8;font-family:inherit;font-size:13px;cursor:pointer;transition:all .2s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(255,255,255,.07);color:#fff">Отмена</button>
+<button type="button" onClick="{{ saveSettings }}" style="height:38px;padding:0 18px;border-radius:16px;background:rgba(74,222,128,.16);border:1px solid rgba(74,222,128,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 0 20px rgba(74,222,128,.18);color:#fff;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:all .2s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(74,222,128,.24);border-color:rgba(74,222,128,.70)">{{ saveLabel }}</button>
+</footer>
+</div>
+</div>
+</sc-if>
+<div style="position:relative;z-index:1;height:100%;display:flex;flex-direction:column">
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.WindowChrome" title="NoteBuns" hint-size="100%,44px"></x-import>
+<div style="flex:1;min-height:0;display:flex">
+<aside style="width:174px;flex-shrink:0;display:flex;flex-direction:column;gap:14px;padding:14px 10px;background:rgba(255,255,255,.07);backdrop-filter:blur(34px) saturate(175%);border-right:1px solid rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.10);position:relative;z-index:20">
+<div style="display:flex;align-items:center;gap:8px;padding:0 4px">
+<img src="assets/images/notebuns_icon.png" alt="NoteBuns" width="26" height="26" style="display:block;width:26px;height:26px;border-radius:6px;image-rendering:pixelated">
+<span style="font-weight:700;font-size:15px;letter-spacing:-.01em;color:#fff">NoteBuns</span>
+</div>
+<nav style="display:flex;flex-direction:column;gap:2px">
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.NavItem" label="Новости" active="{{ isNews }}" onClick="{{ goNews }}" icon="{{ iconNews }}" hint-size="100%,36px"></x-import>
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.NavItem" label="Магазин" active="{{ isShop }}" onClick="{{ goShop }}" icon="{{ iconShop }}" hint-size="100%,36px"></x-import>
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.NavItem" label="Правила" active="{{ isRules }}" onClick="{{ goRules }}" icon="{{ iconTerms }}" hint-size="100%,36px"></x-import>
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.NavItem" label="Что нового" active="{{ isChangelog }}" onClick="{{ goChangelog }}" icon="{{ iconSparkles }}" hint-size="100%,36px"></x-import>
+</nav>
+<div style="flex:1;min-height:12px"></div>
+<section data-cursor="person" style="display:flex;flex-direction:column;gap:8px">
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.SectionLabel" hint-size="100%,14px">Витуберы</x-import>
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.StreamerChip" name="cinaminnie" avatar="./assets/images/cinaminnie_icon.png" live="{{ true }}" style="width:100%" hint-size="100%,32px"></x-import>
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.StreamerChip" name="meowlody_note" avatar="./assets/images/meowlody_note_icon.png" style="width:100%" hint-size="100%,32px"></x-import>
+</section>
+<section style="display:flex;flex-direction:column;gap:8px">
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.SectionLabel" hint-size="100%,14px">Сообщество</x-import>
+<div style="display:flex;gap:8px">
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.SocialButton" brand="website" label="notebuns.inflexus.world" href="https://notebuns.inflexus.world" icon="{{ iconGlobe }}" style="flex:1" hint-size="100%,36px"></x-import>
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.SocialButton" brand="discord" href="https://discord.gg/KZhbk2UeQz" style="flex:1" hint-size="100%,36px"></x-import>
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.SocialButton" brand="telegram" href="https://t.me/notebuns_minecraft" style="flex:1" hint-size="100%,36px"></x-import>
+</div>
+</section>
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.NavItem" label="Настройки" active="{{ settingsOpen }}" onClick="{{ openSettings }}" icon="{{ iconSettings }}" hint-size="100%,36px"></x-import>
+</aside>
+<div style="flex:1;min-width:0;display:flex;flex-direction:column">
+<main style="flex:1;min-height:0;display:flex;flex-direction:column;padding:24px 24px 0;overflow:hidden">
+
+<sc-if value="{{ isNews }}" hint-placeholder-val="{{ true }}">
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.NewsDeck" pages="{{ newsPages }}" height="{{ 368 }}" interval="{{ 7000 }}" hint-size="100%,368px"></x-import>
+</sc-if>
+
+<sc-if value="{{ isShopBrowse }}" hint-placeholder-val="{{ false }}">
+<section style="flex:1;min-height:0;display:flex;flex-direction:column;gap:14px;padding:16px;border-radius:20px;background:rgba(16,18,26,.55);backdrop-filter:blur(34px) saturate(175%);-webkit-backdrop-filter:blur(34px) saturate(175%);border:1px solid rgba(255,255,255,.10);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 10px 30px rgba(0,0,0,.30);animation:nb-view-in .3s cubic-bezier(.22,1,.36,1)">
+<header style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px">
+<div style="display:flex;flex-direction:column;gap:3px;min-width:0">
+<h2 style="margin:0;font-size:20px;font-weight:700;letter-spacing:-.02em;color:#fff">Магазин</h2>
+<p style="margin:0;font-size:12px;color:#9ca3af;text-wrap:pretty">Покупка проходит прямо здесь — браузер не понадобится</p>
+</div>
+<div style="display:flex;gap:6px;flex-shrink:0">
+<sc-for list="{{ cats }}" as="c" hint-placeholder-count="4">
+<sc-if value="{{ c.on }}" hint-placeholder-val="{{ false }}">
+<button type="button" onClick="{{ c.pick }}" style="height:28px;padding:0 12px;border-radius:12px;background:rgba(74,222,128,.14);border:1px solid rgba(74,222,128,.45);color:#4ade80;font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap">{{ c.name }}</button>
+</sc-if>
+<sc-if value="{{ c.off }}" hint-placeholder-val="{{ true }}">
+<button type="button" onClick="{{ c.pick }}" style="height:28px;padding:0 12px;border-radius:12px;background:transparent;border:1px solid rgba(255,255,255,.10);color:#9ca3af;font-family:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:all .2s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(255,255,255,.07);color:#fff">{{ c.name }}</button>
+</sc-if>
+</sc-for>
+</div>
+</header>
+<div style="flex:1;min-height:0;overflow-y:auto;padding-right:6px">
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">
+<sc-for list="{{ shopItems }}" as="item" hint-placeholder-count="6">
+<button type="button" onClick="{{ item.open }}" style="display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:20px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.05);box-shadow:0 8px 24px rgba(0,0,0,.35);text-align:left;font-family:inherit;cursor:pointer;transition:transform .2s cubic-bezier(.22,1,.36,1),background .2s cubic-bezier(.22,1,.36,1),border-color .2s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(255,255,255,.09);border-color:rgba(74,222,128,.40);transform:scale(1.015)">
+<div style="display:flex;align-items:center;gap:10px">
+<img src="{{ item.image }}" alt="" width="34" height="34" style="width:34px;height:34px;image-rendering:pixelated;border-radius:8px">
+<span style="font-size:10px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#f9a8d4">{{ item.tag }}</span>
+</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<span style="font-size:14px;font-weight:600;color:#fff">{{ item.title }}</span>
+<span style="font-size:12px;line-height:1.35;color:#9ca3af;text-wrap:pretty">{{ item.note }}</span>
+</div>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px">
+<span style="font-variant-numeric:tabular-nums;font-size:13px;font-weight:600;color:#f7d98a">{{ item.price }}</span>
+<span style="font-size:12px;font-weight:600;color:#4ade80">Купить</span>
+</div>
+</button>
+</sc-for>
+</div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ isCheckout }}" hint-placeholder-val="{{ false }}">
+<section style="flex:1;min-height:0;display:flex;flex-direction:column;gap:14px;padding:16px;border-radius:20px;background:rgba(16,18,26,.55);backdrop-filter:blur(34px) saturate(175%);-webkit-backdrop-filter:blur(34px) saturate(175%);border:1px solid rgba(255,255,255,.10);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 10px 30px rgba(0,0,0,.30);animation:nb-view-in .3s cubic-bezier(.22,1,.36,1)">
+<button type="button" onClick="{{ backToShop }}" style="align-self:flex-start;display:flex;align-items:center;gap:6px;height:28px;padding:0 12px 0 8px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.10);color:#d4d4d8;font-family:inherit;font-size:12px;cursor:pointer;transition:all .2s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(255,255,255,.10);color:#fff">‹ Назад в магазин</button>
+<div style="flex:1;min-height:0;overflow-y:auto;padding-right:6px;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;align-items:center;gap:14px;padding:16px;border-radius:20px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.05);box-shadow:0 8px 24px rgba(0,0,0,.35)">
+<img src="{{ checkout.image }}" alt="" width="48" height="48" style="width:48px;height:48px;image-rendering:pixelated;border-radius:10px">
+<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+<span style="font-size:16px;font-weight:600;color:#fff">{{ checkout.title }}</span>
+<span style="font-size:12px;color:#9ca3af;text-wrap:pretty">{{ checkout.note }}</span>
+</div>
+<span style="font-variant-numeric:tabular-nums;font-size:18px;font-weight:600;color:#f7d98a">{{ checkout.price }}</span>
+</div>
+<div style="display:flex;flex-direction:column;padding:4px 16px;border-radius:20px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.05)">
+<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid rgba(255,255,255,.05)">
+<span style="font-size:13px;color:#9ca3af">Никнейм</span>
+<span style="font-variant-numeric:tabular-nums;font-size:13px;color:#fff">{{ nick }}</span>
+</div>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid rgba(255,255,255,.05)">
+<span style="font-size:13px;color:#9ca3af">Оплата</span>
+<span style="font-size:13px;color:#d4d4d8">EasyDonate · карта, СБП</span>
+</div>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0">
+<span style="font-size:13px;color:#9ca3af">Выдача</span>
+<span style="font-size:13px;color:#d4d4d8">Сразу после оплаты, перезаход не нужен</span>
+</div>
+</div>
+<sc-if value="{{ payIdle }}" hint-placeholder-val="{{ true }}">
+<button type="button" onClick="{{ pay }}" style="height:44px;border-radius:16px;background:rgba(74,222,128,.16);border:1px solid rgba(74,222,128,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 0 20px rgba(74,222,128,.18);color:#fff;font-family:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:all .2s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(74,222,128,.24);border-color:rgba(74,222,128,.70)">Оплатить {{ checkout.price }}</button>
+</sc-if>
+<sc-if value="{{ payWorking }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;align-items:center;justify-content:center;gap:10px;height:44px;border-radius:16px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.10);color:#9ca3af;font-size:14px">Подтверждаем оплату...</div>
+</sc-if>
+<sc-if value="{{ payDone }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:16px;background:rgba(74,222,128,.12);border:1px solid rgba(74,222,128,.45)">
+<span style="font-size:13px;color:#d4d4d8;text-wrap:pretty"><strong style="color:#4ade80;font-weight:600">Оплачено.</strong> Покупка уже на аккаунте {{ nick }} — заходите и пользуйтесь.</span>
+</div>
+</sc-if>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ isRules }}" hint-placeholder-val="{{ false }}">
+<section style="flex:1;min-height:0;display:flex;flex-direction:column;gap:14px;padding:16px;border-radius:20px;background:rgba(16,18,26,.55);backdrop-filter:blur(34px) saturate(175%);-webkit-backdrop-filter:blur(34px) saturate(175%);border:1px solid rgba(255,255,255,.10);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 10px 30px rgba(0,0,0,.30);animation:nb-view-in .3s cubic-bezier(.22,1,.36,1)">
+<div style="display:flex;flex-direction:column;gap:3px">
+<h2 style="margin:0;font-size:20px;font-weight:700;letter-spacing:-.02em;color:#fff">Правила сервера</h2>
+<p style="margin:0;font-size:12px;color:#9ca3af">Редакция от 12 июля 2026 · заходя на сервер, вы соглашаетесь с ними</p>
+</div>
+<div style="flex:1;min-height:0;overflow-y:auto;padding-right:6px;display:flex;flex-direction:column;gap:10px">
+<div data-cursor="help" style="display:flex;gap:12px;padding:14px 16px;border-radius:16px;background:rgba(69,10,10,.40);border:1px solid rgba(239,68,68,.50)">
+<span style="flex-shrink:0;color:#f87171;display:flex;align-items:flex-start;padding-top:1px">{{ iconAlert }}</span>
+<div style="display:flex;flex-direction:column;gap:3px">
+<span style="font-size:13px;font-weight:600;color:#fff">Читы, X-Ray и любые сторонние клиенты</span>
+<span style="font-size:12px;line-height:1.4;color:#d4d4d8;text-wrap:pretty">Бан навсегда, без разбора и возврата покупок. Жалобы на такой бан <strong style="font-weight:700;color:#f87171">НЕ ПРИНИМАЮТСЯ</strong>.</span>
+</div>
+</div>
+<sc-for list="{{ rules }}" as="r" hint-placeholder-count="5">
+<div style="display:flex;gap:12px;padding:14px 16px;border-radius:16px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.05)">
+<span style="flex-shrink:0;width:22px;font-variant-numeric:tabular-nums;font-size:13px;font-weight:600;color:#4ade80">{{ r.n }}</span>
+<div style="display:flex;flex-direction:column;gap:3px">
+<span style="font-size:13px;font-weight:600;color:#fff">{{ r.title }}</span>
+<span style="font-size:12px;line-height:1.4;color:#9ca3af;text-wrap:pretty">{{ r.text }}</span>
+</div>
+</div>
+</sc-for>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ isChangelog }}" hint-placeholder-val="{{ false }}">
+<section style="flex:1;min-height:0;display:flex;flex-direction:column;gap:14px;padding:16px;border-radius:20px;background:rgba(16,18,26,.55);backdrop-filter:blur(34px) saturate(175%);-webkit-backdrop-filter:blur(34px) saturate(175%);border:1px solid rgba(255,255,255,.10);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 10px 30px rgba(0,0,0,.30);animation:nb-view-in .3s cubic-bezier(.22,1,.36,1)">
+<div style="display:flex;flex-direction:column;gap:3px">
+<h2 style="margin:0;font-size:20px;font-weight:700;letter-spacing:-.02em;color:#fff">Что нового</h2>
+<p style="margin:0;font-size:12px;color:#9ca3af">История обновлений лаунчера и сборки</p>
+</div>
+<div style="flex:1;min-height:0;overflow-y:auto;padding-right:6px;display:flex;flex-direction:column;gap:10px">
+<sc-for list="{{ releases }}" as="rel" hint-placeholder-count="3">
+<div style="display:flex;flex-direction:column;gap:8px;padding:16px;border-radius:20px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.05);box-shadow:0 8px 24px rgba(0,0,0,.35)">
+<div style="display:flex;align-items:center;gap:10px">
+<span style="font-variant-numeric:tabular-nums;font-size:14px;font-weight:600;color:#fff">{{ rel.version }}</span>
+<sc-if value="{{ rel.current }}" hint-placeholder-val="{{ false }}">
+<span style="height:20px;display:inline-flex;align-items:center;padding:0 8px;border-radius:9999px;background:rgba(74,222,128,.14);border:1px solid rgba(74,222,128,.45);font-size:11px;font-weight:600;color:#4ade80">Установлено</span>
+</sc-if>
+<span style="margin-left:auto;font-size:12px;color:#6b7280">{{ rel.date }}</span>
+</div>
+<div style="display:flex;flex-direction:column;gap:5px">
+<sc-for list="{{ rel.items }}" as="line" hint-placeholder-count="3">
+<div style="display:flex;gap:9px;align-items:flex-start">
+<span style="flex-shrink:0;width:4px;height:4px;margin-top:7px;border-radius:9999px;background:#4ade80"></span>
+<span style="font-size:12px;line-height:1.45;color:#d4d4d8;text-wrap:pretty">{{ line }}</span>
+</div>
+</sc-for>
+</div>
+</div>
+</sc-for>
+</div>
+</section>
+</sc-if>
+
+</main>
+<div style="flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:12px;padding:20px 24px 32px">
+<div style="display:flex;align-items:center;gap:10px">
+<sc-if value="{{ nickOk }}" hint-placeholder-val="{{ true }}">
+<label style="display:flex;align-items:center;gap:8px;height:34px;padding:0 14px 0 6px;border-radius:9999px;background:rgba(255,255,255,.10);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);border:1px solid rgba(74,222,128,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 2px 10px rgba(0,0,0,.28),0 0 16px rgba(74,222,128,.14)">
+<img src="{{ skinUrl }}" alt="" width="24" height="24" style="width:24px;height:24px;border-radius:7px;image-rendering:pixelated;background:rgba(0,0,0,.60)">
+<input type="text" value="{{ nick }}" onChange="{{ onNickInput }}" placeholder="Никнейм" maxlength="16" spellcheck="false" style="width:112px;background:transparent;border:none;outline:none;color:#ffffff;font-family:inherit;font-size:13px;font-weight:600;letter-spacing:-.005em">
+<span style="display:flex;color:#4ade80">{{ iconCheck }}</span>
+</label>
+</sc-if>
+<sc-if value="{{ nickBad }}" hint-placeholder-val="{{ false }}">
+<label style="display:flex;align-items:center;gap:8px;height:34px;padding:0 14px 0 6px;border-radius:9999px;background:rgba(255,255,255,.10);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);border:1px solid rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 2px 10px rgba(0,0,0,.28)">
+<span style="display:grid;place-items:center;width:24px;height:24px;border-radius:7px;background:rgba(0,0,0,.60);font-size:12px;font-weight:700;color:#f9a8d4">{{ nickLetter }}</span>
+<input type="text" value="{{ nick }}" onChange="{{ onNickInput }}" placeholder="Никнейм" maxlength="16" spellcheck="false" style="width:112px;background:transparent;border:none;outline:none;color:#ffffff;font-family:inherit;font-size:13px;font-weight:600;letter-spacing:-.005em">
+</label>
+</sc-if>
+<x-import component-from-global-scope="NoteBunsDesignSystem_e5b085.ServerStatus" state="{{ serverState }}" players="{{ players }}" hint-size="220px,34px"></x-import>
+</div>
+<div style="display:flex;flex-direction:column;align-items:center;gap:8px;width:420px">
+<button type="button" onClick="{{ play }}" style="position:relative;width:100%;height:64px;overflow:hidden;padding:0;border-radius:9999px;border:1px solid rgba(74,222,128,.45);background:rgba(255,255,255,.07);backdrop-filter:blur(34px) saturate(175%);-webkit-backdrop-filter:blur(34px) saturate(175%);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),inset 0 -1px 0 rgba(0,0,0,.22),0 12px 34px rgba(0,0,0,.34),0 0 20px rgba(74,222,128,.16);display:grid;place-items:center;cursor:pointer;user-select:none;font-family:inherit;transition:background .2s cubic-bezier(.22,1,.36,1),border-color .2s cubic-bezier(.22,1,.36,1),box-shadow .3s cubic-bezier(.22,1,.36,1),transform .12s cubic-bezier(.22,1,.36,1)" style-hover="background:rgba(255,255,255,.12);border-color:rgba(74,222,128,.75);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),inset 0 -1px 0 rgba(0,0,0,.22),0 12px 34px rgba(0,0,0,.34),0 0 28px rgba(74,222,128,.30)" style-active="transform:scale(.99);background:rgba(255,255,255,.13)">
+<sc-if value="{{ isLoading }}" hint-placeholder-val="{{ false }}">
+<span style="position:absolute;inset:0">
+<span style="position:absolute;top:0;bottom:0;left:0;width:{{ progressPct }};background:linear-gradient(180deg,rgba(134,239,172,.40),rgba(34,197,94,.34));transition:width .3s cubic-bezier(.22,1,.36,1)"></span>
+<span style="position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.18),transparent);animation:nb-shimmer 1.5s infinite linear"></span>
+</span>
+</sc-if>
+<sc-if value="{{ isLaunched }}" hint-placeholder-val="{{ false }}">
+<span style="position:absolute;inset:0;border-radius:9999px;background:rgba(74,222,128,.16);box-shadow:inset 0 0 0 1px rgba(74,222,128,.70)"></span>
+</sc-if>
+<sc-if value="{{ isBlocked }}" hint-placeholder-val="{{ false }}">
+<span style="position:absolute;inset:0;border-radius:9999px;background:rgba(9,10,15,.45);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)"></span>
+</sc-if>
+<span style="position:relative;display:inline-flex;align-items:center;gap:12px">
+<sc-if value="{{ isLaunched }}" hint-placeholder-val="{{ false }}">
+<span style="font-size:19px;font-weight:600;letter-spacing:-.005em;color:#4ade80;text-shadow:0 1px 2px rgba(0,0,0,.35)">В игре</span>
+</sc-if>
+<sc-if value="{{ notLaunched }}" hint-placeholder-val="{{ true }}">
+<span style="font-size:19px;font-weight:600;letter-spacing:-.005em;color:#ffffff;text-shadow:0 1px 2px rgba(0,0,0,.35)">{{ playLabel }}</span>
+</sc-if>
+<sc-if value="{{ isLoading }}" hint-placeholder-val="{{ false }}">
+<span style="font-variant-numeric:tabular-nums;font-feature-settings:'tnum';font-size:14px;font-weight:600;color:#86efac">{{ progressPct }}</span>
+</sc-if>
+</span>
+</button>
+<sc-if value="{{ hintReady }}" hint-placeholder-val="{{ true }}">
+<p style="margin:0;font-size:12px;font-weight:600;color:#4ade80;text-align:center">Готово к игре</p>
+</sc-if>
+<sc-if value="{{ hintWarn }}" hint-placeholder-val="{{ false }}">
+<p style="margin:0;font-size:12px;color:#fbbf24;text-align:center;text-wrap:pretty">{{ playHint }}</p>
+</sc-if>
+<sc-if value="{{ hintError }}" hint-placeholder-val="{{ false }}">
+<p style="margin:0;font-size:12px;color:#f87171;text-align:center;text-wrap:pretty">{{ playHint }}</p>
+</sc-if>
+<sc-if value="{{ hintMuted }}" hint-placeholder-val="{{ false }}">
+<p style="margin:0;font-size:12px;color:#6b7280;text-align:center;text-wrap:pretty">{{ playHint }}</p>
+</sc-if>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1048,&quot;height&quot;:688},&quot;serverState&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;online&quot;,&quot;maintenance&quot;,&quot;offline&quot;,&quot;checking&quot;],&quot;default&quot;:&quot;online&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Сервер&quot;},&quot;players&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;min&quot;:0,&quot;max&quot;:200,&quot;default&quot;:142,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Сервер&quot;},&quot;hostRotation&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;min&quot;:4,&quot;max&quot;:30,&quot;step&quot;:1,&quot;unit&quot;:&quot;с&quot;,&quot;default&quot;:9,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Фон&quot;},&quot;startSection&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;news&quot;,&quot;shop&quot;,&quot;rules&quot;,&quot;changelog&quot;],&quot;default&quot;:&quot;news&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Разделы&quot;},&quot;customCursors&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Курсоры&quot;}}">
+const SHOP = [
+  { id: "baker", title: "Пекарь", note: "Цветной ник, /home на 3 точки и доступ к печи-ускорителю.", price: "149 ₽", tag: "Привилегия", cat: "Привилегии", image: "./assets/images/bun.png" },
+  { id: "confectioner", title: "Кондитер", note: "Всё из «Пекаря», плюс /craft, /feed и 6 точек дома.", price: "349 ₽", tag: "Привилегия", cat: "Привилегии", image: "./assets/images/blocks/gold_ore.png" },
+  { id: "chef", title: "Шеф-повар", note: "Максимум: приватные регионы, /fly в лобби, свой префикс.", price: "799 ₽", tag: "Привилегия", cat: "Привилегии", image: "./assets/images/blocks/diamond_ore.png" },
+  { id: "fair", title: "Кейс «Ярмарка»", note: "Случайный набор ресурсов сезона и шанс на золотую булочку.", price: "59 ₽", tag: "Кейс", cat: "Кейсы", image: "./assets/images/blocks/emerald_ore.png" },
+  { id: "build", title: "Набор «Стройка»", note: "Полный сундук брёвен, стекла и бетона под большую постройку.", price: "99 ₽", tag: "Кейс", cat: "Кейсы", image: "./assets/images/blocks/oak_log.png" },
+  { id: "rename", title: "Смена ника", note: "Один перенос статистики и приватов на новый никнейм.", price: "49 ₽", tag: "Услуга", cat: "Разное", image: "./assets/images/blocks/obsidian.png" },
+];
+
+const CATS = ["Все", "Привилегии", "Кейсы", "Разное"];
+
+const RULES = [
+  { n: "01", title: "Уважайте друг друга", text: "Оскорбления, травля и разжигание — мут, при повторе бан. Мы читаем чат и реагируем." },
+  { n: "02", title: "Чужое не трогаем", text: "Гриф, воровство из сундуков и разбор чужих построек — бан на 30 дней и полный откат." },
+  { n: "03", title: "Один аккаунт — один игрок", text: "Передавать аккаунт нельзя: за действия с вашего ника отвечаете вы." },
+  { n: "04", title: "Берегите сервер", text: "Не строите машины на тысячи сущностей и фермы без выключателя — сервер общий, лаги тоже." },
+  { n: "05", title: "Лаунчер не закрывайте", text: "Пока вы играете, лаунчер держит сессию — иначе сервер отключит вас." },
+  { n: "06", title: "Спорные ситуации", text: "Пишите в Telegram или Discord со скриншотами и временем — мы посмотрим и вернём как было." },
+];
+
+const RELEASES = [
+  { version: "v5.1.3", date: "2 августа 2026", current: true, items: ["Магазин открывается прямо в лаунчере — без перехода в браузер.", "«Правила» и «Что нового» больше не всплывающие окна: разделы открываются в окне лаунчера.", "Кнопка «Играть» стала стеклянной, как боковая панель, с зелёной обводкой.", "Курсоры сервера подключаются из папки лаунчера."] },
+  { version: "v5.1.0", date: "18 июля 2026", items: ["Скачивание сборки ускорено примерно вдвое на медленных каналах.", "Проверка файлов по SHA-256 больше не блокирует интерфейс.", "Витуберы на фоне сменяются плавно и не мигают при запуске."] },
+  { version: "v5.0.0", date: "1 июня 2026", items: ["Полностью новое окно в стеклянном стиле.", "Свой рантайм Java — устанавливать ничего не нужно.", "Новости и эфиры прямо в лаунчере."] },
+];
+
+const RES_OPTS = ["1280×720", "1366×768", "1600×900", "1920×1080"];
+
+class Component extends DCLogic {
+  state = {
+    nick: "MilkyCloud", status: "idle", progress: 0, view: null, cat: "Все", checkout: null, pay: "idle",
+    settings: false, ram: 6144, res: "1920×1080", resW: "1920", resH: "1080",
+    fullscreen: false, reports: true, saved: false, maintenance: "", resetAsk: false,
+  };
+
+  rootEl = React.createRef();
+  cursorEl = React.createRef();
+  kind = "normal"; step = 0; acc = 0; lastTs = 0; pos = { x: -100, y: -100 };
+
+  componentDidMount() {
+    fetch("assets/cursors/cursors.json")
+      .then((r) => r.json())
+      .then((m) => { this.cmeta = m; this.applySprite(); })
+      .catch(() => {});
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  componentWillUnmount() {
+    clearInterval(this.timer); clearTimeout(this.payTimer); clearTimeout(this.saveTimer); clearTimeout(this.maintTimer);
+    cancelAnimationFrame(this.raf);
+  }
+
+  // ——— animated cursor engine · движок анимированных курсоров ———
+  kindFor(t) {
+    if (!t || !t.closest) return "normal";
+    if (this.state.status === "loading") return "working";
+    const marked = t.closest("[data-cursor]");
+    if (marked) return marked.getAttribute("data-cursor");
+    if (t.closest('button:disabled,[aria-disabled="true"]')) return "unavailable";
+    if (t.closest("input,textarea")) return t.closest('input[type="range"]') ? "link" : "text";
+    if (t.closest('a,button,[role="button"]')) return "link";
+    return "normal";
+  }
+
+  applySprite() {
+    const el = this.cursorEl.current, m = this.cmeta && this.cmeta[this.kind];
+    if (!el || !m) return;
+    el.style.backgroundImage = `url("assets/cursors/${m.file || this.kind + "-sprite.png"}")`;
+    el.style.width = m.size + "px";
+    el.style.height = m.size + "px";
+    el.style.backgroundSize = `${m.n * m.size}px ${m.size}px`;
+    this.paintFrame();
+  }
+
+  paintFrame() {
+    const el = this.cursorEl.current, m = this.cmeta && this.cmeta[this.kind];
+    if (!el || !m) return;
+    el.style.backgroundPosition = `${-(m.steps[this.step] || 0) * m.size}px 0`;
+  }
+
+  paintPos() {
+    const el = this.cursorEl.current, m = this.cmeta && this.cmeta[this.kind];
+    if (!el || !m) return;
+    el.style.transform = `translate(${this.pos.x - m.hx}px, ${this.pos.y - m.hy}px)`;
+  }
+
+  tick = (ts) => {
+    this.raf = requestAnimationFrame(this.tick);
+    const m = this.cmeta && this.cmeta[this.kind];
+    if (!m || m.steps.length < 2) return;
+    if (!this.lastTs) this.lastTs = ts;
+    this.acc += ts - this.lastTs;
+    this.lastTs = ts;
+    const d = m.durs[this.step] || 100;
+    if (this.acc >= d) { this.acc = 0; this.step = (this.step + 1) % m.steps.length; this.paintFrame(); }
+  };
+
+  onCursorMove = (e) => {
+    const root = this.rootEl.current, el = this.cursorEl.current;
+    if (!root || !el) return;
+    if ((this.props.customCursors ?? true) === false) { el.style.opacity = "0"; return; }
+    const r = root.getBoundingClientRect();
+    const scale = r.width / (root.offsetWidth || r.width) || 1;
+    this.pos = { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale };
+    const kind = this.kindFor(e.target);
+    if (kind !== this.kind && this.cmeta && this.cmeta[kind]) {
+      this.kind = kind; this.step = 0; this.acc = 0; this.applySprite();
+    }
+    el.style.opacity = "1";
+    this.paintPos();
+  };
+
+  onCursorLeave = () => { const el = this.cursorEl.current; if (el) el.style.opacity = "0"; };
+
+  validate(v) {
+    if (!v.trim()) return "";
+    if (v.length < 3) return "Минимум 3 символа";
+    if (v.length > 16) return "Максимум 16 символов";
+    if (!/^[a-zA-Z0-9_]+$/.test(v)) return "Только a–z, A–Z, 0–9 и _";
+    return "";
+  }
+
+  play = () => {
+    if (this.state.status !== "idle") return;
+    this.setState({ status: "loading", progress: 0 });
+    this.timer = setInterval(() => {
+      this.setState((s) => {
+        const next = s.progress + 4 + Math.random() * 6;
+        if (next >= 100) { clearInterval(this.timer); return { status: "launched", progress: 100 }; }
+        return { progress: next };
+      });
+    }, 220);
+  };
+
+  pay = () => {
+    this.setState({ pay: "working" });
+    this.payTimer = setTimeout(() => this.setState({ pay: "done" }), 1400);
+  };
+
+  go = (view) => () => this.setState({ view, checkout: null, pay: "idle" });
+
+  checkFiles = () => {
+    this.setState({ maintenance: "Проверяем файлы...", resetAsk: false });
+    this.maintTimer = setTimeout(() => this.setState({ maintenance: "Файлы проверены по SHA-256 — всё на месте" }), 1200);
+  };
+
+  doReset = () => {
+    this.setState({ resetAsk: false, maintenance: "Сборка удалена — она скачается заново при запуске" });
+  };
+
+  saveSettings = () => {
+    this.setState({ saved: true });
+    this.saveTimer = setTimeout(() => this.setState({ saved: false, settings: false }), 700);
+  };
+
+  icon(name, size) {
+    const NS = window.NoteBunsDesignSystem_e5b085;
+    if (!NS || !NS.Icon) return null;
+    return React.createElement(NS.Icon, { name, size });
+  }
+
+  renderVals() {
+    const { nick, status, progress, cat, checkout, pay } = this.state;
+    const view = this.state.view ?? (this.props.startSection ?? "news");
+    const err = this.validate(nick);
+    const ready = !err && nick.trim().length >= 3;
+    const img = "./assets/images/note.jpg";
+    const loading = status === "loading";
+    const launched = status === "launched";
+    const blocked = !ready && status === "idle";
+    const hint = loading ? "Скачиваем сборку — окно можно свернуть"
+      : launched ? "Не закрывайте лаунчер, пока играете — иначе сервер отключит вас"
+      : ready ? "Готово к игре"
+      : err ? err
+      : "Впишите никнейм рядом со статусом сервера · 3–16 символов, a-z, 0-9, _";
+
+    const { ram, res, resW, resH, fullscreen, reports, saved, maintenance, resetAsk } = this.state;
+    const ramLow = ram < 5120;
+
+    return {
+      nick, progress,
+      nickError: err,
+      onNickInput: (e) => this.setState({ nick: e.target.value }),
+      nickOk: ready, nickBad: !ready,
+      skinUrl: `https://minotar.net/helm/${encodeURIComponent(nick.trim() || "steve")}/48.png`,
+      nickLetter: nick.trim() ? nick.trim()[0].toUpperCase() : "?",
+      iconCheck: this.icon("check", 14),
+      hintReady: ready && status === "idle",
+      hintWarn: launched,
+      hintError: !ready && !!err,
+      hintMuted: !ready && !err && !loading ? true : loading,
+      cursorsAttr: (this.props.customCursors ?? true) ? "on" : "off",
+      rootRef: this.rootEl,
+      cursorRef: this.cursorEl,
+      onCursorMove: this.onCursorMove,
+      onCursorLeave: this.onCursorLeave,
+
+      settingsOpen: this.state.settings,
+      openSettings: () => this.setState({ settings: true }),
+      closeSettings: () => this.setState({ settings: false, resetAsk: false, maintenance: "" }),
+      stop: (e) => e.stopPropagation(),
+      ram,
+      ramLow, ramOk: !ramLow,
+      ramLabel: (ram / 1024).toFixed(ram % 1024 === 0 ? 0 : 1) + " ГБ",
+      ramPct: Math.round(((ram - 4096) / 4096) * 100) + "%",
+      setRam: (e) => this.setState({ ram: Number(e.target.value) }),
+      resOpts: RES_OPTS.map((label) => ({
+        label, on: res === label, off: res !== label,
+        pick: () => { const [w, h] = label.split("×"); this.setState({ res: label, resW: w, resH: h }); },
+      })),
+      resW, resH,
+      setResW: (e) => this.setState({ resW: e.target.value, res: "" }),
+      setResH: (e) => this.setState({ resH: e.target.value, res: "" }),
+      toggles: [
+        { label: "Полноэкранный режим", on: fullscreen, off: !fullscreen, flip: () => this.setState({ fullscreen: !fullscreen }) },
+        { label: "Отправка отчётов о крашах", on: reports, off: !reports, flip: () => this.setState({ reports: !reports }) },
+      ],
+      checkFiles: this.checkFiles,
+      askReset: () => this.setState({ resetAsk: true, maintenance: "" }),
+      cancelReset: () => this.setState({ resetAsk: false }),
+      doReset: this.doReset,
+      resetAsk,
+      maintenance, hasMaintenance: !!maintenance,
+      saveSettings: this.saveSettings,
+      saveLabel: saved ? "Сохранено" : "Сохранить",
+      iconFolder: this.icon("folder-open", 12),
+      iconCpu: this.icon("cpu", 12),
+      iconMonitor: this.icon("monitor", 12),
+      iconSliders: this.icon("sliders-horizontal", 12),
+      busyAttr: loading ? "1" : "0",
+
+      isNews: view === "news",
+      isShop: view === "shop",
+      isShopBrowse: view === "shop" && !checkout,
+      isCheckout: view === "shop" && !!checkout,
+      isRules: view === "rules",
+      isChangelog: view === "changelog",
+      goNews: this.go("news"), goShop: this.go("shop"), goRules: this.go("rules"), goChangelog: this.go("changelog"),
+
+      cats: CATS.map((name) => ({ name, on: cat === name, off: cat !== name, pick: () => this.setState({ cat: name }) })),
+      shopItems: SHOP.filter((i) => cat === "Все" || i.cat === cat).map((i) => ({
+        ...i, open: () => this.setState({ checkout: i, pay: "idle" }),
+      })),
+      checkout,
+      backToShop: () => this.setState({ checkout: null, pay: "idle" }),
+      pay: this.pay,
+      payIdle: pay === "idle", payWorking: pay === "working", payDone: pay === "done",
+
+      rules: RULES,
+      releases: RELEASES,
+
+      play: this.play,
+      isLoading: loading,
+      isLaunched: launched,
+      notLaunched: !launched,
+      isBlocked: blocked,
+      progressPct: Math.round(progress) + "%",
+      playLabel: loading ? "Загрузка" : ready ? "Играть" : "Введите никнейм",
+      hasHint: !!hint,
+      playHint: hint,
+
+      serverState: this.props.serverState ?? "online",
+      players: this.props.players ?? 142,
+      rotation: (this.props.hostRotation ?? 9) * 1000,
+      hosts: [
+        { name: "cinaminnie", avatar: "./assets/images/cinaminnie_icon.png", backdrop: "./assets/images/cinaminnie_background.png", position: "right center" },
+        { name: "meowlody_note", avatar: "./assets/images/meowlody_note_icon.png", backdrop: "./assets/images/meowlody_note_background.png", position: "center" },
+      ],
+      newsPages: [
+        { title: "Открыт третий сезон NoteBuns", description: "Свежая карта, обновлённая сборка модов и новая пекарня в центре спавна.", image: img, date: "28 июля", tag: "Обновление" },
+        [
+          { title: "Стрим в 20:00", description: "cinaminnie достраивает ратушу на главной площади.", image: img, date: "29 июля", tag: "Эфир" },
+          { title: "Мод на выпечку", description: "Печём булочки прямо в игре — рецепты уже в сборке.", image: img, date: "27 июля", tag: "Моды" },
+        ],
+        { title: "Ивент выходного дня: ярмарка", description: "Приносите ресурсы, ставьте прилавки, торгуйте. Победителю — золотая булочка.", image: img, date: "1 августа", tag: "Ивент" },
+        [
+          { title: "Стройка метро", description: "Соединяем спавн с деревней на севере. Нужны рельсы и руки.", image: img, date: "2 августа", tag: "Стройка" },
+          { title: "Новые скины в магазине", description: "Котики, пекари и один очень подозрительный кролик.", image: img, date: "31 июля", tag: "Магазин" },
+        ],
+        { title: "Технические работы в ночь на вторник", description: "С 03:00 до 05:00 по МСК сервер будет недоступен — переезжаем на новое железо.", image: img, date: "3 августа", tag: "Сервер" },
+      ],
+      iconNews: this.icon("newspaper", 16),
+      iconShop: this.icon("shopping-bag", 16),
+      iconSparkles: this.icon("sparkles", 16),
+      iconTerms: this.icon("file-text", 16),
+      iconSettings: this.icon("settings", 16),
+      iconGlobe: this.icon("globe", 17),
+      iconAlert: this.icon("triangle-alert", 17),
+    };
+  }
+}
+</script>
+</body>
+</html>

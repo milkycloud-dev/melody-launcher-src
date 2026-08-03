@@ -70,10 +70,20 @@ export default function PlaySplashOverlay() {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
 
-      // Точка выброса — кнопка «Играть» в левой панели.
-      // Launch point — the "Play" button in the left panel.
-      const originX = canvas.width * 0.18;
-      const originY = canvas.height * 0.80;
+      // Точка выброса — центр кнопки «Играть».
+      //
+      // Раньше координаты были долями окна и указывали на левую панель, где
+      // кнопка стояла в старом макете. Теперь она внизу по центру, и точка
+      // берётся у самой кнопки: доли пришлось бы подгонять заново при каждой
+      // правке вёрстки.
+      const button = document.querySelector("[data-splash-origin]");
+      let originX = canvas.width * 0.5;
+      let originY = canvas.height * 0.86;
+      if (button) {
+        const box = button.getBoundingClientRect();
+        originX = box.left + box.width / 2;
+        originY = box.top + box.height / 2;
+      }
 
       // Скорость выброса берём от высоты окна, а не константой: иначе на
       // высоком экране дуга получалась низкой, а на низком алмазы улетали

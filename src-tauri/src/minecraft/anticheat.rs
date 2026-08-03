@@ -361,13 +361,69 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
                         // SHA-256 would be recomputed for every mod every 5
                         // seconds. A file untouched since the last check is
                         // skipped on metadata alone.
-                        let mut tampered = false;
+                        // Расхождение содержимого файла СБОРКИ во время игры —
+                        // повод починить сборку, а не обвинять игрока.
+                        //
+                        // Жалобы приходили именно на это: античит забирал мод,
+                        // который пришёл с сервера и до того работал. Причина
+                        // почти всегда одна — на диске лежит не та версия, что в
+                        // индексе: обновление докачалось наполовину, зеркала
+                        // разошлись, файл побился.
+                        //
+                        // Удалять его посреди сессии бессмысленно вдвойне. JVM
+                        // держит jar открытым: подменённый файл в эту игру уже
+                        // не загрузится, а удаление чаще всего не проходит —
+                        // и игрок получает «сторонний файл заблокирован» и
+                        // закрытую игру за то, чего не делал.
+                        //
+                        // Поэтому здесь только запись в журнал. Файл приводится
+                        // в порядок при следующем запуске, где сверка со сборкой
+                        // и докачка и происходят — до старта JVM, когда файл
+                        // ещё свободен.
+                        //
+                        // Чужие файлы это не касается: незнакомый мод по-прежнему
+                        // удаляется и поднимает тревогу, потому что его в сборке
+                        // нет вовсе.
+                        //
+                        // A content mismatch of a PACK file during a session is a
+                        // reason to repair the pack, not to accuse the player.
+                        //
+                        // This is exactly what the complaints were about: the
+                        // anti-cheat took away a mod that came from the server
+                        // and had worked until then. The cause is nearly always
+                        // the same — the version on disk is not the one in the
+                        // index: a half-finished update, mirrors out of step, a
+                        // damaged file.
+                        //
+                        // Deleting it mid-session is doubly pointless. The JVM
+                        // holds the jar open: a swapped file will not be loaded
+                        // in this session anyway, and the deletion usually fails
+                        // — leaving the player with "a foreign file is locked"
+                        // and a closed game over something they did not do.
+                        //
+                        // So this only writes to the log. The file is put right
+                        // on the next launch, where verification against the pack
+                        // and re-download already happen — before the JVM starts,
+                        // while the file is still free.
+                        //
+                        // Foreign files are untouched by this: an unfamiliar mod
+                        // is still removed and still raises an alarm, because it
+                        // is not part of the pack at all.
                         if allowed {
                             let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
                             let key = normalize_ram_path(&rel_path);
                             if verified_mtimes.get(&key) != mtime.as_ref() {
                                 match verify_known_content(&rel_path, &path).await {
-                                    ContentVerdict::Mismatch => tampered = true,
+                                    ContentVerdict::Mismatch => {
+                                        tracing::warn!(
+                                            "[AntiCheat] {} не совпадает со сборкой — \
+                                             будет восстановлен при следующем запуске",
+                                            rel_path
+                                        );
+                                        if let Some(m) = mtime {
+                                            verified_mtimes.insert(key, m);
+                                        }
+                                    }
                                     ContentVerdict::Match | ContentVerdict::Unknown => {
                                         if let Some(m) = mtime {
                                             verified_mtimes.insert(key, m);
@@ -377,13 +433,8 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
                             }
                         }
 
-                        if !allowed || tampered {
-                            tracing::error!(
-                                "[AntiCheat] {} в {}: {}",
-                                if tampered { "Подмена содержимого" } else { "Вредоносный файл" },
-                                dir_name,
-                                file_name
-                            );
+                        if !allowed {
+                            tracing::error!("[AntiCheat] Вредоносный файл в {}: {}", dir_name, file_name);
                             let remove_res = if path.is_dir() {
                                 std::fs::remove_dir_all(&path)
                             } else {
@@ -393,8 +444,6 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
 
                             let reason = if path.exists() || remove_res.is_err() {
                                 "Сторонний файл заблокирован системой и не может быть удален"
-                            } else if tampered {
-                                "Содержимое файла сборки подменено во время игры"
                             } else {
                                 "Обнаружен сторонний модификатор/ресурспак во время игры"
                             };
