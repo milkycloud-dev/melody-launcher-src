@@ -1287,19 +1287,21 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     let remote = crate::launcher::config::get_remote_config(app.clone());
     {
         let host = if remote.server_host.trim().is_empty() {
-            "auth.inflexus.world".to_string()
+            "play.inflexus.world".to_string()
         } else {
             remote.server_host.trim().to_string()
         };
         let port = if remote.server_port == 0 { 25565 } else { remote.server_port };
+        let address = format!("{}:{}", host, port);
         minecraft::lockmod::apply(
             &game_dir,
             &minecraft::lockmod::LockSettings {
                 enabled: true,
-                address: format!("{}:{}", host, port),
+                address: address.clone(),
                 name: "NoteBuns".to_string(),
             },
         );
+        minecraft::lockmod::write_servers_dat(&game_dir, &address, "NoteBuns");
     }
 
     // Требование живого плагина защиты. При включённой скрытой настройке игру
@@ -2064,6 +2066,8 @@ fn main() {
             // Пользовательские настройки / User settings
             crate::launcher::config::get_config,
             crate::launcher::config::save_config,
+            crate::launcher::config::is_notice_accepted,
+            crate::launcher::config::mark_notice_accepted,
             // Серверные настройки / Server settings (read-only)
             crate::launcher::config::get_remote_config,
             crate::launcher::config::fetch_remote_settings,

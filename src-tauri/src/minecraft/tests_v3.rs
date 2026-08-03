@@ -769,9 +769,13 @@ fn user_owned_fallback_covers_client_mod_preferences() {
     assert!(is_user_owned("config/iris.properties", &empty));
     // Настройки рендера / Renderer settings
     assert!(is_user_owned("config/sodium-options.json", &empty));
-    // Список серверов и ванильные настройки / Server list and vanilla settings
-    assert!(is_user_owned("servers.dat", &empty));
+    // Ванильные настройки / Vanilla settings
     assert!(is_user_owned("options.txt", &empty));
+    // servers.dat больше НЕ пользовательский: лаунчер сам сеет его адресом
+    // play.inflexus.world, поэтому он не должен попадать в страховку.
+    // servers.dat is no longer user-owned: the launcher seeds it with the
+    // play.inflexus.world address, so it must not be in the safety net.
+    assert!(!is_user_owned("servers.dat", &empty));
 
     // Разделители и регистр не должны обходить страховку
     // Separators and case must not bypass the safety net

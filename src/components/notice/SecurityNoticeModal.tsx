@@ -68,6 +68,7 @@ const SecurityNoticeModal = ({ open, notice, mode, onClose }: Props) => {
       await invoke("save_config", {
         config: { ...config, security_notice_accepted: true },
       });
+      await invoke("mark_notice_accepted");
       onClose();
     } catch (err) {
       // Не удалось записать — окно закрывать нельзя, иначе игрок пройдёт

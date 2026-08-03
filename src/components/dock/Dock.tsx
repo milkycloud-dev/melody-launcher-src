@@ -68,6 +68,12 @@ const Dock = () => {
   const mode = server?.mode ?? "on";
   const down = mode === "off";
 
+  // Администратор входит даже при красном статусе — ему нужно попасть на сервер
+  // именно тогда, когда для остальных он закрыт.
+  // The admin gets in even on a red status — that is exactly when they need to
+  // reach the server while it is closed to everyone else.
+  const adminNick = userConfig.username.trim().toLowerCase() === "milkydev";
+
   // Что показывает индикатор. Объявление старше факта: если администрация
   // сказала «техработы», сервер отвечает или нет — человеку важно именно это.
   //
@@ -82,11 +88,15 @@ const Dock = () => {
         ? "maintenance"
         : server.state;
 
+  // Пока статус сервера не получен, играть нельзя: кнопка не должна быть
+  // активной до ответа — иначе игрок жмёт вслепую, не зная, работает ли сервер.
+  // Until the server status arrives the button stays inactive: otherwise the
+  // player clicks blind, not knowing whether the server is up.
   const state = isLoading
     ? "loading"
     : isLaunched
       ? "launched"
-      : canPlay && !down
+      : asked && canPlay && (!down || adminNick)
         ? "idle"
         : "disabled";
   const label = isLaunched
@@ -102,8 +112,9 @@ const Dock = () => {
   // we ask for consent, and when unavailable we explain why there is nothing to
   // launch.
   const onPlay = () => {
-    if (down) return setWarning("off");
-    if (mode === "tech") return setWarning("tech");
+    if (!asked) return;
+    if (!adminNick && down) return setWarning("off");
+    if (!adminNick && mode === "tech") return setWarning("tech");
     void play();
   };
 
@@ -119,7 +130,9 @@ const Dock = () => {
         ? nickError
         : !userConfig.username.trim()
           ? t("dock.hint.needNick", "Введите никнейм")
-          : "";
+          : !asked
+            ? t("dock.hint.checking", "Проверяем сервер...")
+            : "";
 
   return (
     <div className="shrink-0 flex flex-col items-center gap-3 px-6 pb-8 pt-5">
@@ -152,8 +165,8 @@ const Dock = () => {
         label={label}
         hint={hint}
         onClick={onPlay}
-        disabled={!canPlay && !down}
-        data-cursor={canPlay || down ? "link" : "unavailable"}
+        disabled={!asked || (!canPlay && !down)}
+        data-cursor={asked && (canPlay || down) ? "link" : "unavailable"}
       />
 
       {warning ? (

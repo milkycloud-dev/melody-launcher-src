@@ -29,6 +29,15 @@
 
 use futures::future::join_all;
 use reqwest::Client;
+use std::time::Duration;
+
+/// Предел на один запрос к зеркалу для мелких файлов (индекс, настройки, новости).
+///
+/// У общего клиента таймаут ответа — 10 минут: он рассчитан на большие загрузки.
+/// Для манифеста это слишком: одно зеркало, которое приняло соединение и молчит,
+/// держало лаунчер на «получении списка файлов» до десяти минут. Здесь запрос
+/// обрывается быстро, и опрос переходит к следующему зеркалу.
+const MIRROR_REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Зеркала настроек. GitHub первым: он не зависит от нашей инфраструктуры и
 /// переживёт отключение любого из серверов.
@@ -122,16 +131,25 @@ pub async fn fetch_first_available(
         let full = format!("{}{}t={}", url, separator, cache_buster);
         let original = url.clone();
         async move {
-            match client.get(&full).send().await {
-                Ok(resp) if resp.status().is_success() => {
-                    resp.text().await.ok().map(|body| (original, body))
+            let attempt = async {
+                match client.get(&full).send().await {
+                    Ok(resp) if resp.status().is_success() => {
+                        resp.text().await.ok().map(|body| (original.clone(), body))
+                    }
+                    Ok(resp) => {
+                        tracing::debug!("[Mirrors] {} вернул {}", original, resp.status());
+                        None
+                    }
+                    Err(e) => {
+                        tracing::debug!("[Mirrors] {} недоступен: {}", original, e);
+                        None
+                    }
                 }
-                Ok(resp) => {
-                    tracing::debug!("[Mirrors] {} вернул {}", original, resp.status());
-                    None
-                }
-                Err(e) => {
-                    tracing::debug!("[Mirrors] {} недоступен: {}", original, e);
+            };
+            match tokio::time::timeout(MIRROR_REQUEST_TIMEOUT, attempt).await {
+                Ok(result) => result,
+                Err(_) => {
+                    tracing::debug!("[Mirrors] {} не ответил за {:?}", url, MIRROR_REQUEST_TIMEOUT);
                     None
                 }
             }

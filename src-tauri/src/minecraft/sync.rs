@@ -129,7 +129,6 @@ pub const PROTECTED_PATHS: &[&str] = &[
     "options.txt",
     "logs",
     "crash-reports",
-    "servers.dat",
 ];
 
 /// Записи верхнего уровня, которыми распоряжаются игра и лаунчер.
@@ -273,11 +272,10 @@ pub fn is_protected(rel: &str) -> bool {
 /// per-file rather than by the `config/` directory — voice chat, for example,
 /// keeps a client file and a server file side by side.
 pub const USER_OWNED_FALLBACK: &[&str] = &[
-    // Ванильные настройки: клавиши, графика, звук, список серверов
-    // Vanilla settings: keybinds, graphics, sound, server list
+    // Ванильные настройки: клавиши, графика, звук
+    // Vanilla settings: keybinds, graphics, sound
     "options.txt",
     "optionsof.txt",
-    "servers.dat",
     // Голосовой чат (Simple Voice Chat): микрофон, громкость, режим передачи
     // Voice chat (Simple Voice Chat): microphone, volume, transmission mode
     "config/voicechat/voicechat-client.properties",

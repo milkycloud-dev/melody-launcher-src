@@ -445,6 +445,39 @@ fn get_remote_config_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Отметка о принятии правил — отдельным файлом на устройстве.
+///
+/// Флаг в config.json терялся: портативная сборка кладёт конфиг рядом с собой,
+/// сброс возвращает значения по умолчанию, а порча файла заставляет отдать
+/// defaults — и правила всплывали снова. Отдельный маркер в общей папке
+/// приложения переживает и переустановку, и сброс, и запрашивается один раз.
+fn notice_marker_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let mut path = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    path.push(".notice_accepted");
+    Ok(path)
+}
+
+#[tauri::command]
+pub fn is_notice_accepted(app: AppHandle) -> bool {
+    if notice_marker_path(&app).map(|p| p.exists()).unwrap_or(false) {
+        return true;
+    }
+    // Совместимость: у принявших до появления маркера стоит флаг в config.json.
+    // Переносим его в маркер, чтобы дальше опираться только на файл.
+    if get_config(app.clone()).security_notice_accepted {
+        let _ = mark_notice_accepted(app);
+        return true;
+    }
+    false
+}
+
+#[tauri::command]
+pub fn mark_notice_accepted(app: AppHandle) -> Result<(), String> {
+    let path = notice_marker_path(&app)?;
+    fs::write(&path, b"1").map_err(|e| e.to_string())
+}
+
 // =============================================================================
 // Tauri-команды / Tauri commands
 // =============================================================================

@@ -33,8 +33,7 @@ import SecurityNoticeModal, {
 } from "./components/notice/SecurityNoticeModal";
 import { useRemoteConfig } from "./context/RemoteConfigContext";
 
-const APP_VERSION = "6.0.0";
-const NOTICE_SEEN = "notebuns.notice.seen";
+const APP_VERSION = "6.0.1";
 
 function App() {
   // Открываем изначально скрытое окно только после завершения монтирования React элементов
@@ -111,21 +110,19 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
-    invoke<{ security_notice_accepted?: boolean }>("get_config")
-      .then(async (cfg) => {
-        // Уже принявшему игроку текст не нужен — лишний сетевой запрос на
-        // каждом запуске не делаем.
-        // A player who already accepted needs no text — we skip the extra
-        // network request on every start.
-        if (cfg.security_notice_accepted) return;
-        if (localStorage.getItem(NOTICE_SEEN) === "1") return;
+    invoke<boolean>("is_notice_accepted")
+      .then(async (accepted) => {
+        // Отметка о принятии живёт файлом на устройстве и переживает обновление
+        // и сброс — принявшему текст больше не показываем.
+        // The acceptance marker is a device file surviving updates and resets —
+        // an accepted player is not shown the text again.
+        if (accepted) return;
 
         const loaded = await invoke<SecurityNotice>("fetch_security_notice");
         // enabled:false — выключатель на стороне сервера, окно не показываем.
         // enabled:false is the server-side kill switch, the window stays hidden.
         if (!loaded?.enabled) return;
 
-        localStorage.setItem(NOTICE_SEEN, "1");
         setNotice(loaded);
         setNoticeMode("consent");
         setNoticeOpen(true);

@@ -1,9 +1,25 @@
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
 
 const JAR: &[u8] = include_bytes!("../../assets/NoteBunsLock.jar");
-const JAR_NAME: &str = "notebuns_lock.jar";
+pub const JAR_NAME: &str = "notebuns_lock.jar";
 const CONFIG_NAME: &str = "notebuns_lock.json";
+pub const JAR_REL_PATH: &str = "mods/notebuns_lock.jar";
+
+static JAR_SHA256: OnceLock<String> = OnceLock::new();
+
+/// SHA-256 и размер вшитого мода. Античит держит их в индексе постоянно: файл
+/// разрешён, но подмена содержимого во время игры ловится как рассинхрон.
+pub fn fingerprint() -> (String, u64) {
+    let digest = JAR_SHA256.get_or_init(|| {
+        let mut hasher = Sha256::new();
+        hasher.update(JAR);
+        format!("{:x}", hasher.finalize())
+    });
+    (digest.clone(), JAR.len() as u64)
+}
 
 pub struct LockSettings {
     pub enabled: bool,
@@ -71,6 +87,41 @@ pub fn remove(game_dir: &Path) {
     let _ = fs::remove_file(&config_path);
 }
 
+fn nbt_string(out: &mut Vec<u8>, name: &str, value: &str) {
+    out.push(0x08);
+    out.extend_from_slice(&(name.len() as u16).to_be_bytes());
+    out.extend_from_slice(name.as_bytes());
+    out.extend_from_slice(&(value.len() as u16).to_be_bytes());
+    out.extend_from_slice(value.as_bytes());
+}
+
+/// Пишет servers.dat со единственным сервером, чтобы он был в списке для
+/// повторного входа. Формат — несжатый NBT, как его пишет сам клиент.
+pub fn write_servers_dat(game_dir: &Path, address: &str, name: &str) {
+    let mut entry = Vec::new();
+    nbt_string(&mut entry, "ip", address);
+    nbt_string(&mut entry, "name", name);
+    entry.push(0x00);
+
+    let mut root = Vec::new();
+    root.push(0x0A);
+    root.extend_from_slice(&0u16.to_be_bytes());
+    root.push(0x09);
+    root.extend_from_slice(&(b"servers".len() as u16).to_be_bytes());
+    root.extend_from_slice(b"servers");
+    root.push(0x0A);
+    root.extend_from_slice(&1i32.to_be_bytes());
+    root.extend_from_slice(&entry);
+    root.push(0x00);
+
+    let path = game_dir.join("servers.dat");
+    if let Err(e) = fs::write(&path, &root) {
+        tracing::warn!("[Lock] servers.dat не записан: {}", e);
+    } else {
+        tracing::info!("[Lock] servers.dat: {} -> {}", name, address);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +148,29 @@ mod tests {
         assert!(!jar.exists());
         assert!(!cfg.exists());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fingerprint_matches_embedded_jar() {
+        let (sha, size) = fingerprint();
+        assert_eq!(JAR.len() as u64, size);
+        let mut hasher = Sha256::new();
+        hasher.update(JAR);
+        assert_eq!(format!("{:x}", hasher.finalize()), sha);
+    }
+
+    #[test]
+    fn servers_dat_holds_play_address() {
+        let dir = std::env::temp_dir().join(format!("notebuns_srv_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        write_servers_dat(&dir, "play.inflexus.world:25565", "NoteBuns");
+        let bytes = fs::read(dir.join("servers.dat")).unwrap();
+        assert_eq!(bytes[0], 0x0A);
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("play.inflexus.world:25565"));
+        assert!(text.contains("servers"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

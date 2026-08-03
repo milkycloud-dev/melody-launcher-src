@@ -112,6 +112,8 @@ pub fn update_allowed_ram_index(index: &IndexV3) {
         }
     }
 
+    insert_lock_mod(&mut allowed);
+
     let with_hash = allowed.by_path.len();
     if let Ok(mut lock) = ALLOWED_RAM_INDEX.write() {
         *lock = Some(allowed);
@@ -120,6 +122,20 @@ pub fn update_allowed_ram_index(index: &IndexV3) {
         "[AntiCheat] In-Memory RAM Index обновлён: {} файлов со сверкой содержимого",
         with_hash
     );
+}
+
+/// Вшитый мод авто-подключения всегда в индексе — с эталонным хэшем.
+///
+/// Файл пишется лаунчером в mods/ перед запуском и отсутствует в серверном
+/// манифесте, поэтому перестройка индекса из манифеста выбрасывала его и античит
+/// жаловался. Его отпечаток берётся из самой сборки: файл разрешён, но подмена
+/// на другой jar под тем же именем во время игры ловится как рассинхрон.
+fn insert_lock_mod(allowed: &mut AllowedIndex) {
+    let (sha256, size) = crate::minecraft::lockmod::fingerprint();
+    allowed
+        .by_path
+        .insert(crate::minecraft::lockmod::JAR_REL_PATH.to_string(), ExpectedFile { sha256, size });
+    allowed.names.insert(crate::minecraft::lockmod::JAR_NAME.to_lowercase());
 }
 
 /// Добавление разрешенного локального файла в RAM индекс (например, ресурспак/шейдер при старте)
@@ -415,6 +431,19 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
                             if verified_mtimes.get(&key) != mtime.as_ref() {
                                 match verify_known_content(&rel_path, &path).await {
                                     ContentVerdict::Mismatch => {
+                                        // Мод авто-подключения — исключение из
+                                        // мягкого правила. Он вшит в лаунчер, а
+                                        // не качается с сервера, поэтому у него
+                                        // нет оправданий недокачки или разошедшихся
+                                        // зеркал: несовпадение означает подмену.
+                                        if key == crate::minecraft::lockmod::JAR_REL_PATH {
+                                            trigger_anticheat_ban(
+                                                &app, active_pid, username, file_name,
+                                                "Подмена защищённого файла подключения",
+                                            )
+                                            .await;
+                                            break;
+                                        }
                                         tracing::warn!(
                                             "[AntiCheat] {} не совпадает со сборкой — \
                                              будет восстановлен при следующем запуске",
