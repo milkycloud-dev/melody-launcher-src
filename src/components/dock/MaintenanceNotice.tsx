@@ -28,10 +28,14 @@ import { useRemoteConfig } from "../../context/RemoteConfigContext";
 import { useUiText } from "../../context/UiTextContext";
 
 type Props = {
-  mode: "tech" | "off";
+  /// tech — жёлтый: работы объявлены, зайти можно на свой риск.
+  /// off — красный: администрация закрыла вход, запускать нечего.
+  /// unreachable — сервер или плагин защиты не отвечают вовсе.
+  mode: "tech" | "off" | "unreachable";
   /// Пояснение от администрации, если она его написала.
   /// The note from the administration, if they wrote one.
   note?: string;
+  /// Есть только у жёлтого статуса: осознанный запуск во время работ.
   onAccept?: () => void;
   onClose: () => void;
 };
@@ -40,6 +44,7 @@ const MaintenanceNotice = ({ mode, note, onAccept, onClose }: Props) => {
   const { config } = useRemoteConfig();
   const { t, link } = useUiText();
   const tech = mode === "tech";
+  const unreachable = mode === "unreachable";
   const accent = tech ? "245,158,11" : "239,68,68";
 
   return (
@@ -64,14 +69,16 @@ const MaintenanceNotice = ({ mode, note, onAccept, onClose }: Props) => {
               borderBottom: `1px solid rgba(${accent},.22)`,
             }}
           >
-            <span className="text-2xl">{tech ? "🛠" : "⛔"}</span>
+            <span className="text-2xl">{tech ? "🛠" : unreachable ? "🛜" : "⛔"}</span>
             <h2
               className="font-bold text-lg tracking-tight"
               style={{ color: `rgb(${accent})` }}
             >
               {tech
                 ? t("maint.tech.title", "На сервере идут технические работы")
-                : t("maint.off.title", "Сервер недоступен")}
+                : unreachable
+                  ? t("maint.unreachable.title", "Игровой сервер не отвечает")
+                  : t("maint.off.title", "Вход закрыт администрацией")}
             </h2>
           </div>
 
@@ -90,12 +97,30 @@ const MaintenanceNotice = ({ mode, note, onAccept, onClose }: Props) => {
                     + "работы закончатся.")}
                 </p>
               </>
+            ) : unreachable ? (
+              <>
+                <p>
+                  {t("maint.unreachable.body",
+                    "Лаунчер не смог связаться с игровым сервером и не знает, "
+                    + "принимает ли тот игроков. Пока связи нет, вход закрыт.")}
+                </p>
+                <p>
+                  {t("maint.unreachable.hint",
+                    "Проверьте подключение к интернету. Если пользуетесь VPN — он "
+                    + "может мешать: попробуйте отключить его или сменить сервер.")}
+                </p>
+                <p className="text-gray-400">
+                  {t("maint.unreachable.retry",
+                    "Лаунчер продолжает проверять связь сам — как только сервер "
+                    + "ответит, кнопка станет активной.")}
+                </p>
+              </>
             ) : (
               <>
                 <p>
                   {t("maint.off.body",
-                    "Идут технические работы, сервер сейчас не принимает игроков. "
-                    + "Запускать игру бессмысленно — подключиться не получится.")}
+                    "Администрация закрыла вход на сервер. Запускать игру "
+                    + "бессмысленно — подключиться не получится.")}
                 </p>
                 <p className="text-gray-400">
                   {t("maint.off.where", "Подробности и сроки — в Discord сервера.")}

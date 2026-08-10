@@ -31,7 +31,6 @@ use std::collections::HashMap;
 /// infrastructure and survives the loss of any of our servers.
 pub const UI_MIRRORS: &[&str] = &[
     "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/config-v6.json",
-    "https://download.milkycloud.online:2556/config-v6.json",
     "https://download.inflexus.world/config-v6.json",
 ];
 

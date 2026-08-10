@@ -124,12 +124,6 @@ pub fn update_allowed_ram_index(index: &IndexV3) {
     );
 }
 
-/// Вшитый мод авто-подключения всегда в индексе — с эталонным хэшем.
-///
-/// Файл пишется лаунчером в mods/ перед запуском и отсутствует в серверном
-/// манифесте, поэтому перестройка индекса из манифеста выбрасывала его и античит
-/// жаловался. Его отпечаток берётся из самой сборки: файл разрешён, но подмена
-/// на другой jar под тем же именем во время игры ловится как рассинхрон.
 fn insert_lock_mod(allowed: &mut AllowedIndex) {
     let (sha256, size) = crate::minecraft::lockmod::fingerprint();
     allowed
@@ -431,11 +425,6 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
                             if verified_mtimes.get(&key) != mtime.as_ref() {
                                 match verify_known_content(&rel_path, &path).await {
                                     ContentVerdict::Mismatch => {
-                                        // Мод авто-подключения — исключение из
-                                        // мягкого правила. Он вшит в лаунчер, а
-                                        // не качается с сервера, поэтому у него
-                                        // нет оправданий недокачки или разошедшихся
-                                        // зеркал: несовпадение означает подмену.
                                         if key == crate::minecraft::lockmod::JAR_REL_PATH {
                                             trigger_anticheat_ban(
                                                 &app, active_pid, username, file_name,

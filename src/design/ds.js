@@ -2132,6 +2132,13 @@ function StreamerChip({
       padding: "4px 10px 4px 4px",
       borderRadius: "var(--radius-pill)",
       cursor: "pointer",
+      // Плашка «СТРИМ» появляется только у того, кто в эфире, и вместе с ником
+      // перестаёт влезать в отведённую ширину. Без обрезки она вылезала за
+      // рамку; minWidth разрешает нику сжаться до многоточия.
+      minWidth: 0,
+      maxWidth: "100%",
+      overflow: "hidden",
+      boxSizing: "border-box",
       background: live ? hover ? "var(--twitch-600)" : "rgba(100,65,165,.90)" : hover ? "var(--veil-black-30)" : "var(--veil-black-20)",
       border: `1px solid ${live ? "rgba(192,132,252,.50)" : "var(--border-subtle)"}`,
       boxShadow: live ? "var(--glow-live)" : "none",
@@ -2146,6 +2153,8 @@ function StreamerChip({
     style: {
       width: 24,
       height: 24,
+      minWidth: 24,
+      flexShrink: 0,
       borderRadius: "var(--radius-pill)",
       objectFit: "cover",
       display: "block"
@@ -2153,7 +2162,11 @@ function StreamerChip({
   }), /*#__PURE__*/React.createElement("span", {
     style: {
       font: "var(--type-label)",
-      color: "var(--text-strong)"
+      color: "var(--text-strong)",
+      minWidth: 0,
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      whiteSpace: "nowrap"
     }
   }, name), loading ? /*#__PURE__*/React.createElement("span", {
     style: {
@@ -2165,7 +2178,9 @@ function StreamerChip({
       display: "inline-flex",
       alignItems: "center",
       gap: 5,
-      marginLeft: 2
+      marginLeft: "auto",
+      paddingLeft: 6,
+      flexShrink: 0
     }
   }, /*#__PURE__*/React.createElement("span", {
     style: {

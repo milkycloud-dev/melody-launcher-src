@@ -51,7 +51,6 @@ type ChangelogFile = {
 const CHANGELOG_FALLBACK = [
   "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/changelog.json",
   "https://download.inflexus.world/changelog.json",
-  "https://download.milkycloud.online:2556/changelog.json",
 ];
 
 type Props = {

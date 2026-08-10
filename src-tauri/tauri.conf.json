@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "NoteBuns",
-  "version": "6.0.1",
+  "version": "6.0.2",
   "identifier": "com.inflexus.notebuns",
   "build": {
     "beforeBuildCommand": "npm run build",
@@ -26,9 +26,6 @@
         "theme": "Dark"
       }
     ],
-    "trayIcon": {
-      "iconPath": "icons/32x32.png"
-    },
     "security": {
       "csp": null
     }

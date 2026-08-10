@@ -33,7 +33,7 @@ import SecurityNoticeModal, {
 } from "./components/notice/SecurityNoticeModal";
 import { useRemoteConfig } from "./context/RemoteConfigContext";
 
-const APP_VERSION = "6.0.1";
+const APP_VERSION = "6.0.2";
 
 function App() {
   // Открываем изначально скрытое окно только после завершения монтирования React элементов
@@ -112,10 +112,6 @@ function App() {
   useEffect(() => {
     invoke<boolean>("is_notice_accepted")
       .then(async (accepted) => {
-        // Отметка о принятии живёт файлом на устройстве и переживает обновление
-        // и сброс — принявшему текст больше не показываем.
-        // The acceptance marker is a device file surviving updates and resets —
-        // an accepted player is not shown the text again.
         if (accepted) return;
 
         const loaded = await invoke<SecurityNotice>("fetch_security_notice");

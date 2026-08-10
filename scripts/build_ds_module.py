@@ -304,6 +304,25 @@ def main():
     else:
         print("  внимание: подпись пункта меню не найдена")
 
+    # Плашка «СТРИМ» не должна вылезать за рамку.
+    #
+    # Чип витубера — inline-flex без обрезки. Пока человек не в эфире, всё
+    # влезает; со плашкой ширины не хватает, и она вылезала за пределы кнопки.
+    old_chip = ('      borderRadius: "var(--radius-pill)",\n'
+                '      cursor: "pointer",\n'
+                '      background: live ?')
+    new_chip = ('      borderRadius: "var(--radius-pill)",\n'
+                '      cursor: "pointer",\n'
+                '      minWidth: 0,\n'
+                '      maxWidth: "100%",\n'
+                '      overflow: "hidden",\n'
+                '      boxSizing: "border-box",\n'
+                '      background: live ?')
+    if old_chip in body:
+        body = body.replace(old_chip, new_chip, 1)
+    else:
+        print("  внимание: чип витубера не найден")
+
     # Реестр вместо window: имя пространства содержит хеш выгрузки, поэтому
     # ищем его выражением, а не подставляем строкой.
     body, n = re.subn(

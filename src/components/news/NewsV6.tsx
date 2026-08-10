@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { NewsDeck } from "../../design/ds";
 import { openExternalSafely } from "../../utils/safeOpen";
+import NewsFullModal, { type NewsFull } from "./NewsFullModal";
 import { useUiText } from "../../context/UiTextContext";
 
 export type NewsCard = {
@@ -119,6 +120,7 @@ const NewsV6 = () => {
   const { news, loading } = useNewsV6();
   const { t } = useUiText();
   const pages = useMemo(() => buildPages(news.cards), [news.cards]);
+  const [full, setFull] = useState<NewsFull | null>(null);
 
   if (!loading && pages.length === 0) {
     return (
@@ -129,14 +131,32 @@ const NewsV6 = () => {
   }
 
   return (
-    <NewsDeck
-      pages={pages}
-      height="fill"
-      interval={7000}
-      onOpen={(item: Slide) => {
-        if (item?.link) openExternalSafely(item.link);
-      }}
-    />
+    <>
+      <NewsDeck
+        pages={pages}
+        height="fill"
+        interval={7000}
+        onOpen={(item: Slide) => {
+          if (!item) return;
+          // Ссылка есть — уходим по ней, её и ждут. Ссылки нет — карточка всё
+          // равно должна открываться: текст в ней обрезан, и прочитать его
+          // целиком иначе негде.
+          if (item.link) {
+            openExternalSafely(item.link);
+            return;
+          }
+          setFull({
+            title: item.title,
+            description: item.description,
+            image: item.image,
+            date: item.date,
+            tag: item.tag,
+            link: "",
+          });
+        }}
+      />
+      <NewsFullModal news={full} onClose={() => setFull(null)} />
+    </>
   );
 };
 

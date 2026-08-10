@@ -1,8 +1,21 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::AppHandle;
 
+/// Значок уже создан.
+///
+/// Одинаковый идентификатор Tauri не считает поводом отказать — второй вызов
+/// добавил бы в трей второй значок. Именно так у игроков и появилась пара:
+/// один создавался объявлением в tauri.conf.json, второй здесь. Объявление
+/// убрано, а этот замок закрывает повтор со стороны кода.
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
+    if INSTALLED.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+
     let open = MenuItem::with_id(app, "tray_open", "Открыть лаунчер", true, None::<&str>)?;
     let hide = MenuItem::with_id(app, "tray_hide", "Свернуть в трей", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;

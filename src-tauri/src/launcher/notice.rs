@@ -26,7 +26,6 @@ use serde::{Deserialize, Serialize};
 /// infrastructure and survives the loss of any of our servers.
 const NOTICE_MIRRORS: &[&str] = &[
     "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/GDPR.json",
-    "https://download.milkycloud.online:2556/GDPR.json",
     "https://download.inflexus.world/GDPR.json",
 ];
 

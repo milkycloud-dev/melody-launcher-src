@@ -10,7 +10,6 @@ use std::time::Duration;
 const STATUS_SOURCES: &[&str] = &[
     "https://auth.inflexus.world/api/v1/server",
     "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/server-status.json",
-    "https://download.milkycloud.online:2556/server-status.json",
     "https://download.inflexus.world/server-status.json",
 ];
 

@@ -10,8 +10,6 @@ pub const JAR_REL_PATH: &str = "mods/notebuns_lock.jar";
 
 static JAR_SHA256: OnceLock<String> = OnceLock::new();
 
-/// SHA-256 и размер вшитого мода. Античит держит их в индексе постоянно: файл
-/// разрешён, но подмена содержимого во время игры ловится как рассинхрон.
 pub fn fingerprint() -> (String, u64) {
     let digest = JAR_SHA256.get_or_init(|| {
         let mut hasher = Sha256::new();

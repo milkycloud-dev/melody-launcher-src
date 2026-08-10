@@ -1302,6 +1302,14 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             },
         );
         minecraft::lockmod::write_servers_dat(&game_dir, &address, "NoteBuns");
+
+        // Карта и закладки хранятся модами по адресу сервера. После переезда
+        // игрок видел пустую карту и потерянные закладки: данные остались под
+        // прежним адресом. Переносим их под текущий, пока новых ещё нет.
+        let carried = minecraft::migrate::carry_over_server_data(&game_dir, &host);
+        if carried > 0 {
+            tracing::info!("Перенесено папок модов под новый адрес: {}", carried);
+        }
     }
 
     // Требование живого плагина защиты. При включённой скрытой настройке игру

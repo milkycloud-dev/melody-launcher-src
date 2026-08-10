@@ -3,14 +3,13 @@ use std::time::Duration;
 
 const NEWS_MIRRORS: &[&str] = &[
     "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/news-v6.json",
-    "https://download.milkycloud.online:2556/news-v6.json",
     "https://download.inflexus.world/news-v6.json",
 ];
 
-const PUBLISH_ENDPOINT: &str = "https://download.milkycloud.online:2556/api/news/publish";
+const PUBLISH_ENDPOINT: &str = "https://api.inflexus.world/api/news/publish";
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(90);
 
-const UPLOAD_ENDPOINT: &str = "https://news-from-launcher.milkycloud.online:2557/api/pics/upload";
+const UPLOAD_ENDPOINT: &str = "https://api.inflexus.world/api/pics/upload";
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const UPLOAD_MAX_BYTES: u64 = 6 * 1024 * 1024;
 

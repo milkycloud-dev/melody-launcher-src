@@ -200,3 +200,134 @@ pub async fn run_local_migration<R: tauri::Runtime>(
     crate::emit_launch(app, "Миграция подготовлена, сверка с сервером...", 50);
     Ok(())
 }
+
+/// Прежние адреса сервера, под которыми моды сохраняли данные игрока.
+///
+/// Xaero и JEI раскладывают карту, точки и закладки по папкам с адресом
+/// сервера в имени. После переезда адрес сменился, моды завели пустые папки, и
+/// у игрока «сбросились» исследованные территории и закладки — хотя всё
+/// осталось на диске под старым именем.
+const PREVIOUS_HOSTS: &[&str] = &["auth.inflexus.world"];
+
+fn rename_if_absent(from: &Path, to: &Path) -> bool {
+    if !from.is_dir() || to.exists() {
+        return false;
+    }
+    if let Some(parent) = to.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::rename(from, to) {
+        Ok(()) => {
+            tracing::info!("Перенос данных мода: {:?} -> {:?}", from, to);
+            true
+        }
+        Err(e) => {
+            tracing::warn!("Не удалось перенести {:?}: {}", from, e);
+            false
+        }
+    }
+}
+
+/// Переносит данные модов со старого адреса сервера на текущий.
+///
+/// Работает только когда папки нового адреса ещё нет: если игрок уже наиграл
+/// что-то на новом адресе, его данные важнее старых и не перетираются.
+pub fn carry_over_server_data(game_dir: &Path, host: &str) -> usize {
+    if host.is_empty() {
+        return 0;
+    }
+    let mut moved = 0;
+
+    for old in PREVIOUS_HOSTS {
+        if *old == host {
+            continue;
+        }
+
+        // Xaero: имя папки содержит адрес — Multiplayer_<адрес>.
+        for root in ["XaeroWorldMap", "XaeroWaypoints"] {
+            let base = game_dir.join(root);
+            let Ok(entries) = std::fs::read_dir(&base) else { continue };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if !name.contains(old) {
+                    continue;
+                }
+                let target = base.join(name.replace(old, host));
+                if rename_if_absent(&entry.path(), &target) {
+                    moved += 1;
+                }
+            }
+        }
+
+        // JEI: закладки и история поиска лежат под config/jei/world/<адрес>.
+        let jei = game_dir.join("config").join("jei").join("world");
+        if let Ok(entries) = std::fs::read_dir(&jei) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.contains(old) {
+                    let target = jei.join(name.replace(old, host));
+                    if rename_if_absent(&entry.path(), &target) {
+                        moved += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    moved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn carries_data_from_previous_host() {
+        let dir = std::env::temp_dir().join(format!("nb_carry_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let old_map = dir.join("XaeroWorldMap").join("Multiplayer_auth.inflexus.world");
+        std::fs::create_dir_all(&old_map).unwrap();
+        std::fs::write(old_map.join("region.zip"), b"map").unwrap();
+
+        let old_jei = dir.join("config").join("jei").join("world")
+            .join("server_auth.inflexus.world");
+        std::fs::create_dir_all(&old_jei).unwrap();
+        std::fs::write(old_jei.join("bookmarks.json"), b"[]").unwrap();
+
+        let moved = carry_over_server_data(&dir, "play.inflexus.world");
+        assert_eq!(moved, 2);
+
+        let new_map = dir.join("XaeroWorldMap").join("Multiplayer_play.inflexus.world");
+        assert!(new_map.join("region.zip").exists());
+        assert!(!old_map.exists());
+
+        let new_jei = dir.join("config").join("jei").join("world")
+            .join("server_play.inflexus.world");
+        assert!(new_jei.join("bookmarks.json").exists());
+
+        // Повторный запуск ничего не портит и не дублирует.
+        assert_eq!(carry_over_server_data(&dir, "play.inflexus.world"), 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keeps_existing_new_host_data() {
+        let dir = std::env::temp_dir().join(format!("nb_keep_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let base = dir.join("XaeroWorldMap");
+        let old = base.join("Multiplayer_auth.inflexus.world");
+        let new = base.join("Multiplayer_play.inflexus.world");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(old.join("a.txt"), b"old").unwrap();
+        std::fs::write(new.join("a.txt"), b"new").unwrap();
+
+        assert_eq!(carry_over_server_data(&dir, "play.inflexus.world"), 0);
+        assert_eq!(std::fs::read(new.join("a.txt")).unwrap(), b"new");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

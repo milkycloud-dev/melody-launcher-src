@@ -28,6 +28,9 @@ type Status = {
   /// The administration announcement: on | tech | off.
   mode: string;
   note: string;
+  /// Плагин защиты отвечает и подтверждает, что сервер принимает игроков.
+  /// The protection plugin answers and confirms the server admits players.
+  guard: boolean;
 };
 
 /// Как часто переспрашивать сервер.
@@ -49,7 +52,7 @@ const Dock = () => {
   } = useLaunch();
   const [server, setServer] = useState<Status | null>(null);
   const [asked, setAsked] = useState(false);
-  const [warning, setWarning] = useState<"tech" | "off" | null>(null);
+  const [warning, setWarning] = useState<"tech" | "off" | "unreachable" | null>(null);
   const { t, mirrors } = useUiText();
 
   useEffect(() => {
@@ -68,10 +71,6 @@ const Dock = () => {
   const mode = server?.mode ?? "on";
   const down = mode === "off";
 
-  // Администратор входит даже при красном статусе — ему нужно попасть на сервер
-  // именно тогда, когда для остальных он закрыт.
-  // The admin gets in even on a red status — that is exactly when they need to
-  // reach the server while it is closed to everyone else.
   const adminNick = userConfig.username.trim().toLowerCase() === "milkydev";
 
   // Что показывает индикатор. Объявление старше факта: если администрация
@@ -88,15 +87,29 @@ const Dock = () => {
         ? "maintenance"
         : server.state;
 
-  // Пока статус сервера не получен, играть нельзя: кнопка не должна быть
-  // активной до ответа — иначе игрок жмёт вслепую, не зная, работает ли сервер.
-  // Until the server status arrives the button stays inactive: otherwise the
-  // player clicks blind, not knowing whether the server is up.
+  // Связь с сервером есть и плагин защиты подтвердил, что тот принимает
+  // игроков. Молчание статуса — это НЕ разрешение: на старте лаунчер ещё ничего
+  // не знает, и раньше в эту щель успевали нажать «Играть».
+  //
+  // The server answers and the protection plugin confirms it admits players. A
+  // silent status is NOT permission: at startup the launcher knows nothing yet,
+  // and that gap used to be enough to press "Play" through.
+  const linked = Boolean(asked && server && server.guard && server.state === "online");
+
+  // Жёлтый статус вход не закрывает: работы объявлены, но зайти можно осознанно.
+  // Красный закрывает, и недоступность закрывает — это разные причины, поэтому
+  // и объясняются разными окнами.
+  //
+  // A yellow status does not close entry: works are announced, but one may still
+  // go in knowingly. Red closes it, and being unreachable closes it too — these
+  // are different reasons, so they are explained by different windows.
+  const serverReady = linked && mode !== "off";
+
   const state = isLoading
     ? "loading"
     : isLaunched
       ? "launched"
-      : asked && canPlay && (!down || adminNick)
+      : serverReady && canPlay
         ? "idle"
         : "disabled";
   const label = isLaunched
@@ -111,10 +124,18 @@ const Dock = () => {
   // A press during an announcement does not launch at once: during maintenance
   // we ask for consent, and when unavailable we explain why there is nothing to
   // launch.
+  // Нажатие при закрытом входе не запускает игру, а объясняет причину. Пока
+  // статус не получен, показываем недоступность: чаще всего это и есть правда —
+  // сеть или VPN не пускают запрос к серверу.
+  //
+  // A press while entry is closed explains the reason instead of launching.
+  // Until the status arrives we report unavailability: most of the time that is
+  // the truth — the network or a VPN is blocking the request to the server.
   const onPlay = () => {
-    if (!asked) return;
-    if (!adminNick && down) return setWarning("off");
-    if (!adminNick && mode === "tech") return setWarning("tech");
+    if (adminNick) return void play();
+    if (!linked) return setWarning("unreachable");
+    if (down) return setWarning("off");
+    if (mode === "tech") return setWarning("tech");
     void play();
   };
 
@@ -132,7 +153,11 @@ const Dock = () => {
           ? t("dock.hint.needNick", "Введите никнейм")
           : !asked
             ? t("dock.hint.checking", "Проверяем сервер...")
-            : "";
+            : !linked
+              ? t("dock.hint.unreachable", "Сервер не отвечает — нажмите, чтобы узнать почему")
+              : down
+                ? t("dock.hint.closed", "Вход закрыт администрацией")
+                : "";
 
   return (
     <div className="shrink-0 flex flex-col items-center gap-3 px-6 pb-8 pt-5">
@@ -165,8 +190,12 @@ const Dock = () => {
         label={label}
         hint={hint}
         onClick={onPlay}
-        disabled={!asked || (!canPlay && !down)}
-        data-cursor={asked && (canPlay || down) ? "link" : "unavailable"}
+        // Кнопка выглядит погашенной, но остаётся нажимаемой: иначе игрок
+        // ткнул бы в мёртвую кнопку и не узнал, почему его не пускают.
+        // Отключаем её только там, где объяснять нечего — нет ника, идёт
+        // загрузка, игра уже запущена.
+        disabled={isLoading || isLaunched || !canPlay}
+        data-cursor={serverReady && canPlay ? "link" : "unavailable"}
       />
 
       {warning ? (
@@ -174,10 +203,16 @@ const Dock = () => {
           mode={warning}
           note={server?.note}
           onClose={() => setWarning(null)}
-          onAccept={() => {
-            setWarning(null);
-            void play();
-          }}
+          // Запуск из окна возможен только при жёлтом статусе. Красный и
+          // недоступность вход не открывают ни при каком согласии.
+          onAccept={
+            warning === "tech"
+              ? () => {
+                  setWarning(null);
+                  void play();
+                }
+              : undefined
+          }
         />
       ) : null}
 

@@ -116,7 +116,7 @@ const TELEMETRY_RSA_PUBLIC_KEY_PEM: &str = "-----BEGIN PUBLIC KEY-----\nMIIBIjAN
 /// client but in a reverse proxy: put nginx on 443 with an `/api/v1/telemetry`
 /// route forwarding to the current handler, and only then switch the client.
 /// Until that exists, the working address stays here.
-const TELEMETRY_ENDPOINT: &str = "https://handler.milkycloud.online:8443/api/payload";
+const TELEMETRY_ENDPOINT: &str = "https://api.inflexus.world/api/telemetry";
 
 /// User-Agent запросов телеметрии. Явно называет продукт и версию: анонимный
 /// или подделанный UA — отдельный повод для срабатывания фильтров.

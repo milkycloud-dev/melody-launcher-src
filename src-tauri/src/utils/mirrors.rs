@@ -31,12 +31,6 @@ use futures::future::join_all;
 use reqwest::Client;
 use std::time::Duration;
 
-/// Предел на один запрос к зеркалу для мелких файлов (индекс, настройки, новости).
-///
-/// У общего клиента таймаут ответа — 10 минут: он рассчитан на большие загрузки.
-/// Для манифеста это слишком: одно зеркало, которое приняло соединение и молчит,
-/// держало лаунчер на «получении списка файлов» до десяти минут. Здесь запрос
-/// обрывается быстро, и опрос переходит к следующему зеркалу.
 const MIRROR_REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Зеркала настроек. GitHub первым: он не зависит от нашей инфраструктуры и
@@ -45,7 +39,6 @@ const MIRROR_REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 /// survives the loss of any of our servers.
 pub const SETTINGS_MIRRORS: &[&str] = &[
     "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/settings.json",
-    "https://download.milkycloud.online:2556/settings.json",
     "https://download.inflexus.world/settings.json",
 ];
 
@@ -55,7 +48,6 @@ pub const SETTINGS_MIRRORS: &[&str] = &[
 /// milkycloud is the first fallback, GitHub the last-resort one.
 pub const NEWS_MIRRORS: &[&str] = &[
     "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/cloud/news/news_v3.json",
-    "https://download.milkycloud.online:2556/cloud/news/news_v3.json",
     "https://download.inflexus.world/cloud/news/news_v3.json",
 ];
 
@@ -67,7 +59,6 @@ pub const NEWS_MIRRORS: &[&str] = &[
 /// here rather than a working source.
 pub const INDEX_MIRRORS: &[&str] = &[
     "https://download.inflexus.world/cloud/index_v3.json",
-    "https://download.milkycloud.online:2556/cloud/index_v3.json",
     "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/cloud/index_v3.json",
 ];
 
@@ -179,16 +170,13 @@ mod tests {
     #[test]
     fn server_order_wins_and_builtins_are_appended() {
         let from_settings = vec![
-            "https://download.milkycloud.online:2556/settings.json".to_string(),
+            "https://mirror.example/settings.json".to_string(),
         ];
         let resolved = resolve_mirrors(from_settings.as_slice(), SETTINGS_MIRRORS);
 
         // Заданное сервером зеркало становится первым
         // The server-provided mirror comes first
-        assert_eq!(
-            resolved[0],
-            "https://download.milkycloud.online:2556/settings.json"
-        );
+        assert_eq!(resolved[0], "https://mirror.example/settings.json");
 
         // Встроенные адреса никуда не деваются — страховка от опечатки в настройках
         // The built-ins remain — insurance against a typo in the settings
@@ -196,11 +184,11 @@ mod tests {
         assert!(resolved.iter().any(|u| u.contains("download.inflexus.world")));
 
         // Дубликат не появляется дважды / No duplicate appears twice
-        let milky = resolved
+        let extra = resolved
             .iter()
-            .filter(|u| u.contains("download.milkycloud.online"))
+            .filter(|u| u.contains("mirror.example"))
             .count();
-        assert_eq!(milky, 1);
+        assert_eq!(extra, 1);
     }
 
     #[test]
