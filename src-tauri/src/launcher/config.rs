@@ -902,6 +902,27 @@ mod tests {
     }
 
     #[test]
+    fn network_stack_switch_reaches_the_launch_command() {
+        use crate::minecraft::net_stack::{parse_ipv4_mode, prefer_ipv4_flag, Ipv4Mode, PREFER_IPV4_FLAG};
+
+        let config = remote_config_from_live(&live_from(
+            r#"{"settings": {"jvm_ipv4": "off"}}"#,
+        ));
+        assert_eq!(config.jvm_ipv4, "off");
+        assert_eq!(parse_ipv4_mode(&config.jvm_ipv4), Ipv4Mode::ForceOff);
+        assert_eq!(prefer_ipv4_flag(&config.jvm_ipv4), None);
+
+        let silent = remote_config_from_live(&live_from(r#"{"settings": {}}"#));
+        assert!(silent.jvm_ipv4.is_empty());
+        assert_eq!(parse_ipv4_mode(&silent.jvm_ipv4), Ipv4Mode::Auto);
+        assert_eq!(
+            prefer_ipv4_flag(&silent.jvm_ipv4),
+            Some(PREFER_IPV4_FLAG.to_string()),
+            "молчание настроек не должно снимать флаг на машине с IPv4"
+        );
+    }
+
+    #[test]
     fn missing_sections_fall_back_to_defaults() {
         let config = remote_config_from_live(&live_from(r#"{"ui":{"a":"b"}}"#));
         let plain = RemoteConfig::default();
