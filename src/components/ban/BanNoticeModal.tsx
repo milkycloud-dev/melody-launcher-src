@@ -1,48 +1,25 @@
 // =============================================================================
-// Блокировка доступа / Access block
+// Подробности блокировки / Ban details
 // =============================================================================
 //
-// Показывается, когда сервер отказал из-за блокировки — при открытии лаунчера,
-// при запуске игры или прямо во время игры, если бан выдали только что.
+// Окно объясняет блокировку, но ничего не запрещает: сам запрет живёт на кнопке
+// «Играть», которая при бане становится красной и не запускает игру.
 //
-// Окно НЕ закрывается: пока блокировка действует, лаунчер не должен выглядеть
-// работоспособным. Закрываемое окно игрок просто закроет и будет считать, что
-// лаунчер сломан, когда «Играть» ничего не делает.
+// Раньше здесь стояло неубиваемое окно с единственной кнопкой «Закрыть
+// лаунчер». Оно решало не ту задачу: заблокирован вход в игру, а не программа —
+// человеку по-прежнему нужны новости, настройки и срок окончания бана, за
+// которым он вернётся ещё не раз.
 //
 // Подробности — причина, кто выдал, до когда — приходят из LiteBans через
 // сервер. Без них игрок идёт выяснять это в чат, а модератор отвечает то же
 // самое вручную.
-//
-// Shown when the server refuses because of a block — at launcher start, at game
-// launch, or during play if the ban was just issued.
-//
-// The window does NOT close: while the block is in force the launcher must not
-// look operational. A dismissible window simply gets dismissed, and the player
-// concludes the launcher is broken when "Play" does nothing.
-//
-// The details — reason, who issued it, until when — come from LiteBans through
-// the server. Without them the player goes to ask in chat and a moderator
-// repeats the same answer by hand.
 // =============================================================================
 
-import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
-import { exit } from "@tauri-apps/plugin-process";
 import { Portal } from "../Portal";
-
-type BanInfo = {
-  status?: string;
-  nicks?: string;
-  reason?: string;
-  actor?: string;
-  /** Метка времени окончания в миллисекундах; пусто — бессрочно. */
-  date_end?: string;
-  permanent?: number;
-};
+import type { BanInfo } from "../../context/LaunchContext";
 
 /** Человеческая дата из метки времени LiteBans. */
-function formatEnd(raw?: string): string {
+export function formatBanEnd(raw?: string): string {
   if (!raw) return "";
   const ms = Number(raw);
   if (!Number.isFinite(ms) || ms <= 0) return "";
@@ -55,60 +32,40 @@ function formatEnd(raw?: string): string {
   });
 }
 
-const HwidBanModal = () => {
-  const [info, setInfo] = useState<BanInfo | null>(null);
+/** Короткая дата для надписи на кнопке. */
+export function formatBanEndShort(raw?: string): string {
+  if (!raw) return "";
+  const ms = Number(raw);
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  return new Date(ms).toLocaleDateString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}
 
-  useEffect(() => {
-    const un = listen<string>("hwid-banned", (e) => {
-      try {
-        setInfo(JSON.parse(e.payload) as BanInfo);
-      } catch {
-        // Сервер мог ответить не разбираемым телом — окно всё равно нужно.
-        setInfo({ nicks: e.payload });
-      }
-    });
-    return () => {
-      un.then((f) => f()).catch(() => { });
-    };
-  }, []);
+export function isPermanentBan(info: BanInfo | null): boolean {
+  if (!info) return false;
+  return info.permanent === 1 || !info.date_end;
+}
 
-  // Проверка при ОТКРЫТИИ лаунчера, а не только при нажатии «Играть».
-  //
-  // Иначе заблокированный игрок узнавал бы о блокировке лишь после того, как
-  // дождался загрузки и упёрся в отказ у самой двери.
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const cfg = await invoke<{ username?: string }>("get_config");
-        const found = await invoke<BanInfo | null>("check_device_ban", {
-          nick: cfg.username || "",
-        });
-        // null означает «не заблокировано» либо «сервер не ответил».
-        // Недоступный сервер не повод объявлять человека забаненным.
-        if (!cancelled && found) setInfo(found);
-      } catch {
-        // Молча: решение всё равно принимает сервер.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+type Props = {
+  info: BanInfo;
+  onClose: () => void;
+};
 
-  if (!info) return null;
-
-  const permanent = info.permanent === 1 || !info.date_end;
-  const until = formatEnd(info.date_end);
+const BanNoticeModal = ({ info, onClose }: Props) => {
+  const permanent = isPermanentBan(info);
+  const until = formatBanEnd(info.date_end);
   const byDevice = info.status === "hwid_banned" || info.status === "ip_banned";
 
   return (
     <Portal>
-      <div className="fixed inset-0 z-[10001] flex items-center justify-center bg-black/95 backdrop-blur-md p-4">
+      <div className="fixed inset-0 z-[10001] flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
         <div
           role="alertdialog"
           aria-modal="true"
-          aria-label="Доступ заблокирован"
+          aria-label="Доступ к игре заблокирован"
           className="w-[34rem] max-w-full rounded-2xl bg-[#1A1214] border-2 border-red-500/60 shadow-[0_0_90px_rgba(239,68,68,0.4)] overflow-hidden"
         >
           <div className="bg-red-500/[0.14] px-7 py-6 border-b border-red-500/25">
@@ -162,17 +119,18 @@ const HwidBanModal = () => {
             </div>
 
             <p className="text-[12px] leading-[1.6] text-gray-500">
-              Если блокировку снимут, доступ восстановится автоматически в
-              течение минуты.
+              Лаунчером пользоваться можно — заблокирован только вход в игру.
+              Если блокировку снимут, кнопка «Играть» станет обычной в течение
+              минуты.
             </p>
           </div>
 
           <div className="px-7 py-4 border-t border-white/[0.07] flex justify-end">
             <button
-              onClick={() => exit(0)}
+              onClick={onClose}
               className="px-6 py-2.5 rounded-xl text-xs font-bold bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-200 transition-all cursor-pointer"
             >
-              Закрыть лаунчер
+              Понятно
             </button>
           </div>
         </div>
@@ -181,4 +139,4 @@ const HwidBanModal = () => {
   );
 };
 
-export default HwidBanModal;
+export default BanNoticeModal;

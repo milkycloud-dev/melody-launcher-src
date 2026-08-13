@@ -9,6 +9,7 @@ pub mod gate;
 pub mod server_ping;
 pub mod session_probe;
 pub mod launch;
+pub mod net_stack;
 pub mod lockmod;
 pub mod migrate;
 pub mod relocate;

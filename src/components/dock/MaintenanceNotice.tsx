@@ -35,7 +35,9 @@ type Props = {
   /// Пояснение от администрации, если она его написала.
   /// The note from the administration, if they wrote one.
   note?: string;
-  /// Есть только у жёлтого статуса: осознанный запуск во время работ.
+  /// Есть только у жёлтого статуса и только когда запускать вообще есть что:
+  /// осознанный запуск во время работ. У красного и у недоступности запуска из
+  /// окна нет вовсе — в это время игра и не должна стартовать.
   onAccept?: () => void;
   onClose: () => void;
 };
@@ -148,18 +150,25 @@ const MaintenanceNotice = ({ mode, note, onAccept, onClose }: Props) => {
                   onClick={onClose}
                   className="flex-1 py-3 rounded-2xl text-[13px] text-gray-300 border border-white/10 hover:bg-white/5 transition-colors cursor-pointer"
                 >
-                  {t("maint.tech.decline", "Не сейчас")}
+                  {onAccept
+                    ? t("maint.tech.decline", "Не сейчас")
+                    : t("common.close", "Закрыть")}
                 </button>
-                <button
-                  onClick={onAccept}
-                  className="flex-1 py-3 rounded-2xl text-[13px] font-semibold text-white cursor-pointer transition-colors"
-                  style={{
-                    background: `rgba(${accent},.18)`,
-                    border: `1px solid rgba(${accent},.50)`,
-                  }}
-                >
-                  {t("maint.tech.accept", "Понимаю, запустить")}
-                </button>
+                {/* Кнопки запуска нет, когда запускать нечего: игра уже идёт
+                    или сборка ещё готовится. Мёртвая кнопка на её месте
+                    выглядела рабочей и молча ничего не делала. */}
+                {onAccept ? (
+                  <button
+                    onClick={onAccept}
+                    className="flex-1 py-3 rounded-2xl text-[13px] font-semibold text-white cursor-pointer transition-colors"
+                    style={{
+                      background: `rgba(${accent},.18)`,
+                      border: `1px solid rgba(${accent},.50)`,
+                    }}
+                  >
+                    {t("maint.tech.accept", "Понимаю, запустить")}
+                  </button>
+                ) : null}
               </>
             ) : (
               <>

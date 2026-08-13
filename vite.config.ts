@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -61,5 +61,10 @@ export default defineConfig({
     target: ["es2021", "chrome100", "safari13"],
     sourcemap: false, // Отключаем sourcemaps для релиза / Disable sourcemaps for release
     assetsDir: "assets",
+  },
+  test: {
+    environment: "jsdom",
+    globals: true,
+    include: ["src/**/*.test.tsx", "src/**/*.test.ts"],
   },
 });

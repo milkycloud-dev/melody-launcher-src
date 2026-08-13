@@ -69,6 +69,21 @@ pub struct UiText {
     pub settings: HashMap<String, serde_json::Value>,
 }
 
+impl From<crate::launcher::live::Live> for UiText {
+    fn from(live: crate::launcher::live::Live) -> Self {
+        let mut settings = live.settings;
+        settings.extend(live.conditions);
+        UiText {
+            version: live.revision,
+            strings: live.ui,
+            links: live.links,
+            endpoints: live.endpoints,
+            mirrors: live.mirrors,
+            settings,
+        }
+    }
+}
+
 /// Загружает тексты с зеркал.
 ///
 /// Ошибок не возвращает: недоступный файл значит «менять нечего», и лаунчер
@@ -82,6 +97,16 @@ pub struct UiText {
 /// blank interface when the connection drops — is exactly what to avoid.
 #[tauri::command]
 pub async fn fetch_ui_text(mirrors: Vec<String>) -> UiText {
+    // Единый файл читается первым и, если он есть, отменяет старый: два
+    // источника одних и тех же настроек и создавали расхождения.
+    if let Some(live) = crate::launcher::live::fetch_live(&mirrors).await {
+        let ui: UiText = live.into();
+        if let Some(gate) = ui.endpoints.get("gate") {
+            crate::minecraft::gate::set_gate_base(gate);
+        }
+        return ui;
+    }
+
     let client = match crate::utils::fetchmanifest::build_client() {
         Ok(c) => c,
         Err(e) => {

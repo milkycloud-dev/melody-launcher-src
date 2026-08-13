@@ -54,7 +54,7 @@ type NavEntry = { id: Section; label: string; icon: string };
 /// `id`. A template `nav.${id}` looked shorter, but such a key cannot be found
 /// in the source — so it never reached the strings file, meaning an entry could
 /// not be renamed from the server.
-const APP_VERSION = "6.0.2";
+const APP_VERSION = "6.0.3";
 
 const navEntries = (t: (k: string, f: string) => string): NavEntry[] => [
   { id: "news", label: t("nav.news", "Новости"), icon: "newspaper" },

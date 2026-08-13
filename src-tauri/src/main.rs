@@ -31,9 +31,98 @@ use tauri::{
 #[allow(unused_imports)]
 use std::os::windows::process::CommandExt;
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 pub static ACTIVE_MINECRAFT_PID: AtomicU32 = AtomicU32::new(0);
+
+/// Идёт ли прямо сейчас подготовка запуска.
+///
+/// Отдельно от PID игры: между нажатием и стартом JVM проходят минуты
+/// синхронизации, и всё это время процесса игры ещё нет, а второй проход по тем
+/// же файлам уже способен их испортить.
+static LAUNCH_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+/// Пропуск на один проход пайплайна. Освобождается сам на любом выходе —
+/// включая ранний возврат по ошибке, где `store(false)` легко забыть.
+struct LaunchSlot;
+
+impl LaunchSlot {
+    fn take() -> Option<Self> {
+        LAUNCH_IN_PROGRESS
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| LaunchSlot)
+    }
+}
+
+impl Drop for LaunchSlot {
+    fn drop(&mut self) {
+        LAUNCH_IN_PROGRESS.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Жив ли процесс игры, за которым мы следим.
+///
+/// Записанный PID сам по себе не доказательство: наблюдающая задача может выйти
+/// раньше, чем обнулит его, и тогда номер остался бы висеть до перезапуска
+/// лаунчера, навсегда запретив запуск. Поэтому номер проверяется у системы, а
+/// мёртвый — стирается.
+pub fn game_is_running() -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+    let pid = ACTIVE_MINECRAFT_PID.load(Ordering::SeqCst);
+    if pid == 0 {
+        return false;
+    }
+
+    let mut system = System::new();
+    let watched = Pid::from_u32(pid);
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[watched]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+
+    if system.process(watched).is_some() {
+        true
+    } else {
+        ACTIVE_MINECRAFT_PID.store(0, Ordering::SeqCst);
+        false
+    }
+}
+
+/// Идёт ли игра, запущенная мимо этого запуска лаунчера.
+///
+/// Свой номер процесса живёт только в памяти: если лаунчер перезапускали, пока
+/// игра шла — обновлением или руками, — новый запуск о ней ничего не знает и
+/// идёт писать в файлы, которые она держит. Поэтому спрашиваем систему: есть ли
+/// java, работающая в нашей игровой папке.
+fn foreign_game_running(app: &AppHandle) -> bool {
+    let config = crate::launcher::config::get_config(app.clone());
+    let game_dir = config.get_absolute_game_dir(app);
+    match minecraft::session_probe::find_running_game(&game_dir) {
+        Some(pid) => {
+            tracing::warn!("[Launch] Игра уже работает мимо этой сессии (PID {})", pid);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Почему второй запуск невозможен, если он невозможен.
+///
+/// Второй проход пайплайна пишет в те же файлы сборки, которые держит открытыми
+/// работающая JVM. Запись падает с «Отказано в доступе», и игрок видел жалобу на
+/// права там, где на самом деле нельзя запускать игру дважды.
+fn second_launch_refusal(game_running: bool, launch_busy: bool) -> Option<&'static str> {
+    if game_running {
+        return Some("Игра уже запущена. Закройте её, прежде чем запускать снова.");
+    }
+    if launch_busy {
+        return Some("Запуск уже идёт — дождитесь его окончания.");
+    }
+    None
+}
 
 /// Завершает процесс игры и его потомков.
 ///
@@ -348,6 +437,63 @@ pub fn stash_to_tray(app: &AppHandle) {
 #[tauri::command]
 fn get_last_error() -> String {
     get_last_error_value()
+}
+
+/// Что лаунчер знает о своей способности обновиться.
+///
+/// Отдельно от самой проверки обновления: та отвечает «есть ли новая версия», а
+/// эта — «сможем ли мы вообще её получить». Разница важна для игрока, у которого
+/// доступ к GitHub закрыт: он годами сидит на старой сборке и не понимает, что
+/// обновления просто не доезжают.
+#[derive(serde::Serialize, Clone, Default)]
+pub struct UpdateAccess {
+    /// GitHub отвечает. Файл обновления лежит только там.
+    pub github: bool,
+    /// Версию выпуска удалось узнать (с GitHub или с нашего зеркала).
+    pub known: bool,
+    pub latest: String,
+    pub current: String,
+    /// Известная версия строго новее установленной.
+    pub newer: bool,
+    /// Короткая причина отказа — для журнала и окна.
+    pub detail: String,
+}
+
+/// Проверяет, дойдёт ли до игрока обновление.
+#[tauri::command]
+async fn check_update_access(app: AppHandle) -> UpdateAccess {
+    let current = app.package_info().version.to_string();
+
+    // Обе проверки идут разом, а не по очереди. Порознь на мёртвой связи они
+    // складывают свои ожидания, и окно появляется через минуту с лишним — когда
+    // человек уже нажал «Играть» и решил, что лаунчер сломался.
+    let ((github, detail), release) = tokio::join!(
+        utils::fetchmanifest::probe_github(),
+        utils::fetchmanifest::fetch_github_release()
+    );
+
+    let latest = release
+        .map(|r| {
+            r.tag_name
+                .trim_start_matches(|c| c == 'v' || c == 'V')
+                .trim()
+                .to_string()
+        })
+        .unwrap_or_default();
+
+    let newer = !latest.is_empty() && is_newer_version(&latest, &current);
+    if !github {
+        tracing::warn!("[Update] GitHub недоступен: {}", detail);
+    }
+
+    UpdateAccess {
+        github,
+        known: !latest.is_empty(),
+        latest,
+        current,
+        newer,
+        detail,
+    }
 }
 
 /// Проверить наличие обновления лаунчера через GitHub API.
@@ -845,6 +991,15 @@ async fn do_launcher_update(app: AppHandle) -> Result<(), String> {
 /// и показывает их пользователю, а также возвращает окно лаунчера обратно в случае падения игры.
 #[tauri::command]
 async fn start_game(app: AppHandle) -> Result<(), String> {
+    // Пропуск берётся до всего остального и живёт до конца команды.
+    let slot = LaunchSlot::take();
+    let running = game_is_running() || foreign_game_running(&app);
+    if let Some(reason) = second_launch_refusal(running, slot.is_none()) {
+        tracing::warn!("[Launch] Повторный запуск отклонён: {}", reason);
+        show_main_window(&app);
+        return Err(reason.to_string());
+    }
+
     match execute_launch_pipeline(&app).await {
         Ok(_) => Ok(()),
         Err(e) => {
@@ -1167,6 +1322,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         config.height,
         config.fullscreen,
         &remote_config.java_args,
+        &remote_config.jvm_ipv4,
     )
     .map_err(|e| set_client_error(format!("Ошибка построения команды: {}", e)))?;
 
@@ -1573,9 +1729,16 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     }
 
                     // Проверяем, не была ли игра принудительно убита античитом
+                    // Окно краша не показываем, но о конце игры сказать обязаны:
+                    // без этого лаунчер навсегда оставался в состоянии «В игре»
+                    // и следующий запуск был невозможен без перезапуска.
                     if crate::minecraft::anticheat::KILLED_BY_ANTICHEAT.swap(false, Ordering::SeqCst) {
                         tracing::info!("Игра закрыта античитом — пропуск стандартного окна краша.");
                         show_main_window(&app_handle);
+                        let _ = app_handle.emit(
+                            "game-closed",
+                            GameClosedEvent { crashed: false, exit_code },
+                        );
                         break;
                     }
 
@@ -1606,6 +1769,19 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 
                             if !intact {
                                 tracing::error!("[AntiCheat] Подмена модов/ресурсов! Игра принудительно убита.");
+                                // Выход отсюда шёл мимо всей уборки: номер
+                                // процесса оставался занятым, событие о конце
+                                // игры не уходило, и лаунчер до перезапуска
+                                // считал, что игра идёт.
+                                ACTIVE_MINECRAFT_PID.store(0, Ordering::SeqCst);
+                                crate::minecraft::anticheat::KILLED_BY_ANTICHEAT
+                                    .store(false, Ordering::SeqCst);
+                                minecraft::lockmod::remove(&game_dir_clone);
+                                show_main_window(&app_handle);
+                                let _ = app_handle.emit(
+                                    "game-closed",
+                                    GameClosedEvent { crashed: false, exit_code: None },
+                                );
                                 break;
                             }
                         }
@@ -2070,6 +2246,7 @@ fn main() {
             launcher::news::publish_news_v6,
             launcher::news::upload_news_image,
             check_launcher_update,
+            check_update_access,
             do_launcher_update,
             // Пользовательские настройки / User settings
             crate::launcher::config::get_config,
@@ -2091,4 +2268,78 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod launch_guard_tests {
+    use super::*;
+
+    /// Номер активного процесса — один на всю программу, а тесты идут
+    /// параллельно: без общей очереди они перебивали бы друг другу состояние.
+    static PID_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Работающая игра держит файлы сборки открытыми. Второй проход пайплайна
+    /// падал на записи в них и показывал игроку «Недостаточно прав» — жалобу,
+    /// по которой причину не найти.
+    #[test]
+    fn running_game_refuses_second_launch() {
+        let reason = second_launch_refusal(true, false).expect("отказ обязателен");
+        assert!(reason.contains("уже запущена"));
+    }
+
+    #[test]
+    fn ongoing_preparation_refuses_second_launch() {
+        let reason = second_launch_refusal(false, true).expect("отказ обязателен");
+        assert!(reason.contains("Запуск уже идёт"));
+    }
+
+    /// Игра важнее подготовки: обе причины сразу — говорим про игру, потому что
+    /// закрыть надо именно её.
+    #[test]
+    fn running_game_outranks_preparation() {
+        assert!(second_launch_refusal(true, true).unwrap().contains("уже запущена"));
+    }
+
+    #[test]
+    fn idle_launcher_starts_the_game() {
+        assert!(second_launch_refusal(false, false).is_none());
+    }
+
+    /// Пропуск занят ровно одним проходом и освобождается сам на выходе из
+    /// области видимости — включая ранний возврат по ошибке.
+    #[test]
+    fn slot_is_exclusive_and_self_releasing() {
+        {
+            let first = LaunchSlot::take();
+            assert!(first.is_some());
+            assert!(LaunchSlot::take().is_none());
+        }
+        let after = LaunchSlot::take();
+        assert!(after.is_some());
+    }
+
+    /// Мёртвый номер процесса не должен запирать запуск навсегда: номер, за
+    /// которым нет процесса, стирается при первой же проверке. Обе проверки
+    /// живут в одном тесте — статик один на весь процесс, и врозь они бы
+    /// перебивали друг другу состояние.
+    #[test]
+    fn pid_check_survives_a_stale_number() {
+        let _queue = PID_TEST_LOCK.lock().unwrap();
+        ACTIVE_MINECRAFT_PID.store(0, Ordering::SeqCst);
+        assert!(!game_is_running());
+
+        ACTIVE_MINECRAFT_PID.store(u32::MAX - 1, Ordering::SeqCst);
+        assert!(!game_is_running());
+        assert_eq!(ACTIVE_MINECRAFT_PID.load(Ordering::SeqCst), 0);
+    }
+
+    /// Свой же процесс жив всегда — на нём видно, что проверка не отвечает
+    /// «мертво» на что угодно.
+    #[test]
+    fn living_pid_counts_as_running() {
+        let _queue = PID_TEST_LOCK.lock().unwrap();
+        ACTIVE_MINECRAFT_PID.store(std::process::id(), Ordering::SeqCst);
+        assert!(game_is_running());
+        ACTIVE_MINECRAFT_PID.store(0, Ordering::SeqCst);
+    }
 }

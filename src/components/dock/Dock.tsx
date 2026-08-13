@@ -12,13 +12,15 @@
 // about it too.
 // =============================================================================
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { PlayButton, ServerStatus } from "../../design/ds";
 import NicknamePill from "./NicknamePill";
 import { useLaunch } from "../../context/LaunchContext";
 import { useUiText } from "../../context/UiTextContext";
+import { useUpdateAccess } from "../../context/UpdateAccessContext";
 import MaintenanceNotice from "./MaintenanceNotice";
+import { formatBanEndShort, isPermanentBan } from "../ban/BanNoticeModal";
 
 type Status = {
   state: string;
@@ -49,29 +51,42 @@ const POLL_MS = 30_000;
 const Dock = () => {
   const {
     userConfig, nickError, isLoading, isLaunched, canPlay, progress, setNick, play,
+    ban, openBanNotice,
   } = useLaunch();
   const [server, setServer] = useState<Status | null>(null);
   const [asked, setAsked] = useState(false);
   const [warning, setWarning] = useState<"tech" | "off" | "unreachable" | null>(null);
   const { t, mirrors } = useUiText();
 
+  // Пока лаунчер не получил свои данные — настройки и сведения о версии, — игра
+  // не запускается ни при каких условиях. Обойти проверку, нажав «Играть»
+  // быстрее, чем она закончится, было бы ровно тем же, чем она и создана
+  // предотвращать.
+  const { state: accessState, dataReady, openNotice: openAccessNotice } = useUpdateAccess();
+  const checkingAccess = accessState === "checking";
+
+  const askStatus = useCallback(async (): Promise<Status | null> => {
+    try {
+      return await invoke<Status>("server_status", { sources: mirrors("status") });
+    } catch {
+      return null;
+    }
+  }, [mirrors]);
+
   useEffect(() => {
     let alive = true;
     const ask = () => {
-      invoke<Status>("server_status", { sources: mirrors("status") })
+      askStatus()
         .then((s) => { if (alive) setServer(s); })
-        .catch(() => { if (alive) setServer(null); })
         .finally(() => { if (alive) setAsked(true); });
     };
     ask();
     const id = setInterval(ask, POLL_MS);
     return () => { alive = false; clearInterval(id); };
-  }, [mirrors]);
+  }, [askStatus]);
 
   const mode = server?.mode ?? "on";
   const down = mode === "off";
-
-  const adminNick = userConfig.username.trim().toLowerCase() === "milkydev";
 
   // Что показывает индикатор. Объявление старше факта: если администрация
   // сказала «техработы», сервер отвечает или нет — человеку важно именно это.
@@ -105,18 +120,31 @@ const Dock = () => {
   // are different reasons, so they are explained by different windows.
   const serverReady = linked && mode !== "off";
 
-  const state = isLoading
-    ? "loading"
-    : isLaunched
-      ? "launched"
-      : serverReady && canPlay
-        ? "idle"
-        : "disabled";
-  const label = isLaunched
-    ? t("dock.play.launched", "В игре")
+  // Бан гасит только запуск игры: лаунчер остаётся рабочим, а кнопка говорит,
+  // до какого числа ждать, вместо того чтобы гонять человека в чат.
+  const banned = Boolean(ban);
+  const banUntil = isPermanentBan(ban)
+    ? t("dock.play.banForever", "никогда")
+    : formatBanEndShort(ban?.date_end);
+
+  const state = banned
+    ? "banned"
     : isLoading
-      ? t("dock.play.loading", "Загрузка")
-      : t("dock.play.idle", "Играть");
+      ? "loading"
+      : isLaunched
+        ? "launched"
+        : serverReady && canPlay && dataReady
+          ? "idle"
+          : "disabled";
+  const label = banned
+    ? `${t("dock.play.ban", "Бан")} · ${t("dock.play.banUntil", "истекает")} ${banUntil || "—"}`
+    : isLaunched
+      ? t("dock.play.launched", "В игре")
+      : isLoading
+        ? t("dock.play.loading", "Загрузка")
+        : checkingAccess
+          ? t("dock.play.checking", "Проверка")
+          : t("dock.play.idle", "Играть");
 
   // Нажатие при объявлении не запускает игру сразу: на техработах спрашиваем
   // согласие, при недоступности — объясняем, почему запускать нечего.
@@ -131,11 +159,29 @@ const Dock = () => {
   // A press while entry is closed explains the reason instead of launching.
   // Until the status arrives we report unavailability: most of the time that is
   // the truth — the network or a VPN is blocking the request to the server.
-  const onPlay = () => {
-    if (adminNick) return void play();
-    if (!linked) return setWarning("unreachable");
-    if (down) return setWarning("off");
-    if (mode === "tech") return setWarning("tech");
+  // Состояние перечитывается ПЕРЕД решением, а не берётся из опроса раз в
+  // полминуты. Объявление могли включить только что, и человек должен увидеть
+  // предупреждение, а не запустить игру в разгар работ.
+  //
+  // Объявление старше достижимости: во время работ плагин может не отвечать
+  // «принимаю игроков», и без этого порядка вместо жёлтого окна показывалось
+  // «сервер не отвечает».
+  const onPlay = async () => {
+    if (banned) return openBanNotice();
+    // Проверка ещё идёт — запускать нечего: настроек и сведений о версии у
+    // лаунчера пока нет.
+    if (checkingAccess) return;
+    // Данных нет вовсе — вместо запуска показываем, почему.
+    if (!dataReady) return openAccessNotice();
+
+    const fresh = await askStatus();
+    if (fresh) setServer(fresh);
+    const freshMode = fresh?.mode ?? mode;
+    const reachable = Boolean(fresh && fresh.guard && fresh.state === "online");
+
+    if (freshMode === "off") return setWarning("off");
+    if (freshMode === "tech") return setWarning("tech");
+    if (!reachable) return setWarning("unreachable");
     void play();
   };
 
@@ -143,21 +189,47 @@ const Dock = () => {
   // человеку нужно знать следующий шаг, а не список.
   // The hint under the button names the nearest obstacle rather than all of
   // them: a person needs the next step, not a list.
-  const hint = isLaunched
-    ? t("dock.hint.keepOpen", "Не закрывайте лаунчер, пока играете — иначе сервер отключит вас")
-    : isLoading
-      ? progress?.status || t("dock.hint.preparing", "Готовим сборку")
-      : nickError
-        ? nickError
-        : !userConfig.username.trim()
-          ? t("dock.hint.needNick", "Введите никнейм")
-          : !asked
-            ? t("dock.hint.checking", "Проверяем сервер...")
-            : !linked
-              ? t("dock.hint.unreachable", "Сервер не отвечает — нажмите, чтобы узнать почему")
-              : down
-                ? t("dock.hint.closed", "Вход закрыт администрацией")
-                : "";
+  const hint = banned
+    ? t("dock.hint.banned", "Играть нельзя — нажмите, чтобы посмотреть причину и срок")
+    : isLaunched
+      ? t("dock.hint.keepOpen", "Не закрывайте лаунчер, пока играете — иначе сервер отключит вас")
+      : isLoading
+        ? progress?.status || t("dock.hint.preparing", "Готовим сборку")
+        : checkingAccess
+          ? t("dock.hint.checkingUpdates", "Проверяем связь с сервером обновлений...")
+          : !dataReady
+            ? t("dock.hint.noData", "Данные не получены — нажмите, чтобы узнать почему")
+            : nickError
+          ? nickError
+          : !userConfig.username.trim()
+            ? t("dock.hint.needNick", "Введите никнейм")
+            : !asked
+              ? t("dock.hint.checking", "Проверяем сервер...")
+              : !linked
+                ? t("dock.hint.unreachable", "Сервер не отвечает — нажмите, чтобы узнать почему")
+                : down
+                  ? t("dock.hint.closed", "Вход закрыт администрацией — нажмите для подробностей")
+                  : mode === "tech"
+                    ? t("dock.hint.tech", "Идут технические работы — нажмите для подробностей")
+                    : "";
+
+  // Подсказка — не просто текст: там, где есть что объяснить, по ней можно
+  // нажать. Раньше она предлагала нажать, но нажималась только кнопка.
+  const onHintClick = banned
+    ? openBanNotice
+    : checkingAccess
+      ? undefined
+      : !dataReady
+        ? openAccessNotice
+        : isLaunched || isLoading || !asked || nickError || !userConfig.username.trim()
+      ? undefined
+      : !linked
+        ? () => setWarning("unreachable")
+        : down
+          ? () => setWarning("off")
+          : mode === "tech"
+            ? () => setWarning("tech")
+            : undefined;
 
   return (
     <div className="shrink-0 flex flex-col items-center gap-3 px-6 pb-8 pt-5">
@@ -178,7 +250,13 @@ const Dock = () => {
           state={indicator}
           players={server?.players}
           max={server?.max}
-          onClick={mode === "on" ? undefined : () => setWarning(mode as "tech" | "off")}
+          onClick={
+            asked && !linked
+              ? () => setWarning("unreachable")
+              : mode === "on"
+                ? undefined
+                : () => setWarning(mode as "tech" | "off")
+          }
         />
       </div>
 
@@ -189,13 +267,17 @@ const Dock = () => {
         progress={progress?.progress ?? 0}
         label={label}
         hint={hint}
+        onHintClick={onHintClick}
         onClick={onPlay}
         // Кнопка выглядит погашенной, но остаётся нажимаемой: иначе игрок
         // ткнул бы в мёртвую кнопку и не узнал, почему его не пускают.
         // Отключаем её только там, где объяснять нечего — нет ника, идёт
         // загрузка, игра уже запущена.
-        disabled={isLoading || isLaunched || !canPlay}
-        data-cursor={serverReady && canPlay ? "link" : "unavailable"}
+        // Кнопка мертва там, где объяснять нечего: идёт загрузка, игра уже
+        // запущена, нет ника — или проверка связи ещё не закончилась. В
+        // последнем случае нажимать просто рано, а не бесполезно.
+        disabled={!banned && (isLoading || isLaunched || checkingAccess || !canPlay)}
+        data-cursor={serverReady && canPlay && dataReady ? "link" : "unavailable"}
       />
 
       {warning ? (
@@ -204,9 +286,15 @@ const Dock = () => {
           note={server?.note}
           onClose={() => setWarning(null)}
           // Запуск из окна возможен только при жёлтом статусе. Красный и
-          // недоступность вход не открывают ни при каком согласии.
+          // недоступность вход не открывают ни при каком согласии и ни для
+          // кого: в это время игра запускаться не должна, а кнопка обхода
+          // ровно этому и мешала.
+          //
+          // Во время самой игры окно остаётся объяснением и ничего не
+          // запускает: второй проход по файлам сборки ломал запись в занятые
+          // JVM файлы и заканчивался жалобой на нехватку прав.
           onAccept={
-            warning === "tech"
+            warning === "tech" && !banned && !isLaunched && !isLoading
               ? () => {
                   setWarning(null);
                   void play();

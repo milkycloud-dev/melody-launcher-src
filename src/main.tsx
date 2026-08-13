@@ -4,6 +4,7 @@ import App from "./App";
 import { RemoteConfigProvider } from "./context/RemoteConfigContext";
 import { LaunchProvider } from "./context/LaunchContext";
 import { UiTextProvider } from "./context/UiTextContext";
+import { UpdateAccessProvider } from "./context/UpdateAccessContext";
 
 // Точка входа в React приложение / Entry point for the React application
 // Оборачиваем всё приложение в провайдер серверных настроек, чтобы шапка,
@@ -15,7 +16,11 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <RemoteConfigProvider>
       <UiTextProvider>
         <LaunchProvider>
-          <App />
+          {/* Проверка связи с сервером обновлений выше App: её ответ нужен и
+              главному экрану для окна, и нижней панели для кнопки «Играть». */}
+          <UpdateAccessProvider>
+            <App />
+          </UpdateAccessProvider>
         </LaunchProvider>
       </UiTextProvider>
     </RemoteConfigProvider>

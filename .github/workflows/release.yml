@@ -52,6 +52,14 @@ jobs:
       - name: Install NPM dependencies
         run: npm ci
 
+      # Тесты гоняются один раз, на Windows: они не зависят от платформы, а
+      # выпуск ломать должны до того, как соберётся установщик.
+      - name: Run tests
+        if: matrix.os == 'windows-latest'
+        run: |
+          npm test
+          cargo test --manifest-path src-tauri/Cargo.toml
+
       - name: Import Windows code signing certificate
         if: matrix.os == 'windows-latest'
         shell: pwsh

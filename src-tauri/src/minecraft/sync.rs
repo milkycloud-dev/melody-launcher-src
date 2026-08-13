@@ -862,6 +862,52 @@ pub async fn build_sync_plan(
 // Главная функция синхронизации V3 / Main V3 synchronization function
 // =============================================================================
 
+const STALE_REMOVE_ATTEMPTS: usize = 3;
+const STALE_RETRY_DELAY_MS: u64 = 400;
+
+async fn remove_stale_file(path: &Path) -> bool {
+    for attempt in 0..STALE_REMOVE_ATTEMPTS {
+        let outcome = if path.is_dir() {
+            fs::remove_dir_all(path).await
+        } else {
+            fs::remove_file(path).await
+        };
+        match outcome {
+            Ok(()) => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(e) => {
+                tracing::debug!(
+                    "[Sync] Попытка {} удалить {:?} не удалась: {}",
+                    attempt + 1,
+                    path.file_name().unwrap_or_default(),
+                    e
+                );
+                if attempt + 1 < STALE_REMOVE_ATTEMPTS {
+                    tokio::time::sleep(std::time::Duration::from_millis(STALE_RETRY_DELAY_MS))
+                        .await;
+                }
+            }
+        }
+    }
+    move_aside_for_next_launch(path).await
+}
+
+async fn move_aside_for_next_launch(path: &Path) -> bool {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("stale");
+    let parked = path.with_file_name(format!("{}.{}.tmp", name, stamp));
+    match fs::rename(path, &parked).await {
+        Ok(()) => {
+            tracing::info!("[Sync] {} занят — отложен до следующего запуска", name);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 pub async fn sync_v3<R: tauri::Runtime>(
     game_dir: &Path,
     index: &IndexV3,
@@ -956,28 +1002,18 @@ pub async fn sync_v3<R: tauri::Runtime>(
     if !plan.to_delete.is_empty() {
         progress.emit_status("Очистка устаревших файлов...");
         for p in &plan.to_delete {
-            let is_mod = p.to_string_lossy().replace('\\', "/").contains("/mods/");
-            let remove_res = if p.is_dir() {
-                fs::remove_dir_all(p).await
-            } else {
-                fs::remove_file(p).await
-            };
-
-            if p.exists() || remove_res.is_err() {
-                if is_mod {
-                    let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("мод");
-                    crate::minecraft::anticheat::trigger_anticheat_ban(
-                        app,
-                        0,
-                        "Player",
-                        file_name,
-                        "Не удалось удалить заблокированный файл мода. Закройте сторонние программы.",
-                    ).await;
-                    return Err(format!(
-                        "Запуск заблокирован: не удалось удалить заблокированный файл мода ({}). Закройте посторонние программы и повторите запуск.",
-                        file_name
-                    ));
-                }
+            if remove_stale_file(p).await {
+                continue;
+            }
+            if p.to_string_lossy().replace('\\', "/").contains("/mods/") {
+                let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("мод");
+                tracing::warn!("[Sync] Устаревший мод занят и не удаляется: {}", file_name);
+                return Err(format!(
+                    "Файл сборки {} занят другой программой и не может быть обновлён. \
+                     Закройте игру, лаунчер-обновлятор или антивирусную проверку и \
+                     повторите запуск.",
+                    file_name
+                ));
             }
         }
     }
@@ -1063,4 +1099,93 @@ pub async fn download_missing_vanilla_libraries<R: tauri::Runtime>(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn missing_file_counts_as_removed() {
+        let dir = std::env::temp_dir().join(format!("nb_stale_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ghost = dir.join("never_existed.jar");
+
+        assert!(remove_stale_file(&ghost).await);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn existing_file_is_removed() {
+        let dir = std::env::temp_dir().join(format!("nb_stale_ok_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let victim = dir.join("old_mod.jar");
+        std::fs::write(&victim, b"stale").unwrap();
+
+        assert!(remove_stale_file(&victim).await);
+        assert!(!victim.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Сценарий: устаревшим оказался целый каталог, а не файл.
+    #[tokio::test]
+    async fn stale_directory_is_removed() {
+        let dir = std::env::temp_dir().join(format!("nb_stale_dir_{}", std::process::id()));
+        let doomed = dir.join("old_pack");
+        std::fs::create_dir_all(doomed.join("assets")).unwrap();
+        std::fs::write(doomed.join("assets/pack.mcmeta"), b"{}").unwrap();
+
+        assert!(remove_stale_file(&doomed).await);
+        assert!(!doomed.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Сценарий: отложенный файл должен убраться сам на следующем запуске —
+    /// иначе `.tmp` копились бы в mods/ вечно.
+    #[tokio::test]
+    async fn parked_file_is_planned_for_deletion_next_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path();
+        std::fs::create_dir_all(game.join("mods")).unwrap();
+        let parked = game.join("mods/aero_cam_sync-1.3.4.jar.1770000000.tmp");
+        std::fs::write(&parked, "занятый мод".as_bytes()).unwrap();
+
+        let index: IndexV3 = serde_json::from_value(serde_json::json!({
+            "base_url": "https://example.invalid/",
+            "managed_dirs": ["mods"],
+            "files": {}
+        }))
+        .unwrap();
+
+        let cache = tokio::sync::Mutex::new(HashCache::load(game).await);
+        let plan = build_sync_plan(game, &index, &cache).await;
+
+        assert!(
+            plan.to_delete.iter().any(|p| p == &parked),
+            "отложенный файл не попал в план очистки"
+        );
+    }
+
+    #[tokio::test]
+    async fn parked_file_is_renamed_to_tmp() {
+        let dir = std::env::temp_dir().join(format!("nb_park_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let busy = dir.join("busy_mod.jar");
+        std::fs::write(&busy, b"busy").unwrap();
+
+        assert!(move_aside_for_next_launch(&busy).await);
+        assert!(!busy.exists());
+
+        let parked: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(parked.iter().any(|n| n.starts_with("busy_mod.jar.") && n.ends_with(".tmp")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

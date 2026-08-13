@@ -11,7 +11,7 @@
 //     Displaying the update modal (via GitHub API)
 // =============================================================================
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
@@ -21,11 +21,14 @@ import LaunchModals from "./components/launch/LaunchModals";
 import NewsV6 from "./components/news/NewsV6";
 import ShopPanel from "./components/shop/ShopPanel";
 import OfflineNotice from "./components/net/OfflineNotice";
+import UpdateAccessNotice from "./components/net/UpdateAccessNotice";
+import UpdatedToast from "./components/update/UpdatedToast";
+import { markVersionSeen } from "./utils/updateAccess";
+import { useUpdateAccess } from "./context/UpdateAccessContext";
 import NewsEditor from "./components/news/NewsEditor";
 import ChangelogModal from "./components/changelog/ChangelogModal";
 import PlaySplashOverlay from "./components/splash/PlaySplashOverlay";
 import AntiCheatBanModal from "./components/anticheat/AntiCheatBanModal";
-import HwidBanModal from "./components/ban/HwidBanModal";
 import KickNoticeModal from "./components/ban/KickNoticeModal";
 import VtuberBackdrop from "./components/backdrop/VtuberBackdrop";
 import SecurityNoticeModal, {
@@ -33,7 +36,8 @@ import SecurityNoticeModal, {
 } from "./components/notice/SecurityNoticeModal";
 import { useRemoteConfig } from "./context/RemoteConfigContext";
 
-const APP_VERSION = "6.0.2";
+const APP_VERSION = "6.0.3";
+
 
 function App() {
   // Открываем изначально скрытое окно только после завершения монтирования React элементов
@@ -92,6 +96,13 @@ function App() {
 
   useEffect(() => {
     const hosts = ["cinaminnie", "meowlody_note"];
+    // Отладочный показ эфира: посмотреть, как выглядит чип с ником и точкой, не
+    // дожидаясь настоящего стрима. В релизной сборке условие — ложная
+    // константа, и весь блок из неё вырезается.
+    if (import.meta.env.DEV && import.meta.env.VITE_SIM_LIVE) {
+      setLiveHosts(hosts);
+      return;
+    }
     const tick = () => {
       invoke<Record<string, boolean>>("check_broadcast", { logins: hosts })
         .then((map) => setLiveHosts(hosts.filter((h) => map?.[h])))
@@ -101,6 +112,24 @@ function App() {
     const id = setInterval(tick, 120000);
     return () => clearInterval(id);
   }, []);
+
+  // Сообщение об обновлении. Отметка перезаписывается сразу после чтения,
+  // поэтому следующий запуск сравнивает версию саму с собой и молчит — обещание
+  // «ровно один раз» держится именно на этом.
+  //
+  // Ждём ответа о принятом уведомлении: он отличает нового человека от того,
+  // кто просто обновился со сборки, ещё не умевшей ставить отметку.
+  const [updatedTo, setUpdatedTo] = useState("");
+  const closeUpdatedToast = useCallback(() => setUpdatedTo(""), []);
+  const markVersion = useCallback((knownUser: boolean) => {
+    const announce = markVersionSeen(localStorage, APP_VERSION, knownUser);
+    if (announce) setUpdatedTo(announce);
+  }, []);
+
+  // Проверка связи с сервером обновлений живёт в общем состоянии: её ответ
+  // нужен и здесь для окна, и нижней панели для кнопки «Играть».
+  const { access, state: accessState, checking: accessChecking, noticeOpen: accessNoticeOpen, recheck, closeNotice } =
+    useUpdateAccess();
 
   useEffect(() => {
     invoke<boolean>("is_news_editor")
@@ -112,6 +141,8 @@ function App() {
   useEffect(() => {
     invoke<boolean>("is_notice_accepted")
       .then(async (accepted) => {
+        // Принятое уведомление означает, что лаунчер у человека не первый раз.
+        markVersion(Boolean(accepted));
         if (accepted) return;
 
         const loaded = await invoke<SecurityNotice>("fetch_security_notice");
@@ -123,8 +154,10 @@ function App() {
         setNoticeMode("consent");
         setNoticeOpen(true);
       })
-      .catch(() => { });
-  }, []);
+      // Ответа нет — отметку всё равно ставим, иначе следующий запуск объявил
+      // бы обновлением обычный старт.
+      .catch(() => markVersion(false));
+  }, [markVersion]);
 
   // Открытие по кнопке «Условия использования» в боковом меню.
   //
@@ -174,9 +207,29 @@ function App() {
           underneath in case the host artwork did not load. */}
       <VtuberBackdrop />
       <OfflineNotice />
+      {updatedTo ? (
+        <UpdatedToast
+          version={updatedTo}
+          onWhatsNew={() => {
+            setUpdatedTo("");
+            setChangelogOpen(true);
+          }}
+          onClose={closeUpdatedToast}
+        />
+      ) : null}
+      {/* Окно об уведомлении о данных важнее: оно спрашивает согласие, и два
+          диалога поверх друг друга человек читать не станет. */}
+      {accessNoticeOpen && access && !noticeOpen ? (
+        <UpdateAccessNotice
+          access={access}
+          mode={accessState === "blocked" ? "blocked" : "fallback"}
+          checking={accessChecking}
+          onRetry={recheck}
+          onClose={closeNotice}
+        />
+      ) : null}
       <PlaySplashOverlay />
       <AntiCheatBanModal />
-      <HwidBanModal />
       <KickNoticeModal />
       <SecurityNoticeModal
         open={noticeOpen}

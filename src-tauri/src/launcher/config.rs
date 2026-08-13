@@ -350,6 +350,22 @@ pub struct RemoteConfig {
     #[serde(default)]
     pub java_args: String,
 
+    /// Выбор сетевого стека JVM: `auto` (по умолчанию), `on`, `off`.
+    ///
+    /// `auto` ставит `-Djava.net.preferIPv4Stack=true`, если у машины есть
+    /// исходящий IPv4-адрес, и снимает флаг, если его нет. Переключатель нужен
+    /// на случай, когда у части игроков верна ровно противоположная настройка:
+    /// поправка приезжает файлом настроек, без выпуска новой сборки.
+    ///
+    /// JVM network stack choice: `auto` (default), `on`, `off`.
+    ///
+    /// `auto` adds `-Djava.net.preferIPv4Stack=true` when the machine has an
+    /// outgoing IPv4 address and drops the flag when it has none. The switch
+    /// exists because for some players the opposite setting is the correct one:
+    /// the fix then ships as a settings file rather than a new build.
+    #[serde(default)]
+    pub jvm_ipv4: String,
+
     // =========================================================================
     // Зеркала источников / Source mirrors
     // =========================================================================
@@ -413,6 +429,7 @@ impl Default for RemoteConfig {
             launcher_bg: "".to_string(),
             launcher_logo: "".to_string(),
             java_args: "".to_string(),
+            jvm_ipv4: "".to_string(),
             // Пустые списки: встроенные зеркала подставит resolve_mirrors.
             // Empty lists: resolve_mirrors supplies the built-in mirrors.
             gate_base: String::new(),
@@ -657,6 +674,58 @@ const REMOTE_SETTINGS_PRIMARY: &str =
 const REMOTE_SETTINGS_FALLBACK: &str =
     "https://download.inflexus.world/settings.json";
 
+/// Собирает серверные настройки из live.json.
+///
+/// Ключи раскладываются по тем же именам, что и в старом settings.json, поэтому
+/// структура RemoteConfig не меняется, а недостающее берётся из значений по
+/// умолчанию.
+fn remote_config_from_live(live: &crate::launcher::live::Live) -> RemoteConfig {
+    let mut map = serde_json::Map::new();
+
+    for (key, value) in live.settings.iter().chain(live.conditions.iter()) {
+        map.insert(key.clone(), value.clone());
+    }
+
+    for (from, to) in [
+        ("telegram", "link_telegram"),
+        ("discord", "link_discord"),
+        ("shop", "link_shop"),
+        ("news", "link_news"),
+    ] {
+        if let Some(url) = live.links.get(from) {
+            map.insert(to.to_string(), serde_json::Value::String(url.clone()));
+        }
+    }
+    if !map.contains_key("link_news") {
+        if let Some(url) = live.links.get("telegram") {
+            map.insert("link_news".to_string(), serde_json::Value::String(url.clone()));
+        }
+    }
+
+    if let Some(gate) = live.endpoints.get("gate") {
+        map.insert("gate_base".to_string(), serde_json::Value::String(gate.clone()));
+    }
+
+    let self_mirrors = live.mirror_list("live");
+    for (list, field) in [
+        (self_mirrors.clone(), "settings_mirrors"),
+        (self_mirrors, "ui_mirrors"),
+        (live.mirror_list("news"), "news_mirrors"),
+        (live.mirror_list("index"), "index_mirrors"),
+    ] {
+        if !list.is_empty() {
+            map.insert(
+                field.to_string(),
+                serde_json::Value::Array(
+                    list.into_iter().map(serde_json::Value::String).collect(),
+                ),
+            );
+        }
+    }
+
+    serde_json::from_value::<RemoteConfig>(serde_json::Value::Object(map)).unwrap_or_default()
+}
+
 /// Накладывает раздел settings единого конфига поверх старого settings.json.
 ///
 /// Старый файл остаётся источником для сборок до 5.1.3 и потому продолжает
@@ -709,6 +778,20 @@ pub async fn fetch_remote_settings(app: AppHandle) -> Result<RemoteConfig, Strin
         .map_err(|e| format!("HTTP client error: {}", e))?;
 
     let ts = crate::utils::mirrors::cache_buster();
+
+    // Единый live.json — первый и единственный, когда он доступен. Старая пара
+    // файлов читается только если его нет, поэтому спорить им не с чем.
+    {
+        let cached = get_remote_config(app.clone());
+        if let Some(live) = crate::launcher::live::fetch_live(&cached.settings_mirrors).await {
+            let config = remote_config_from_live(&live);
+            crate::minecraft::gate::set_gate_base(&config.gate_base);
+            if let Ok(path) = get_remote_config_path(&app) {
+                let _ = write_json_atomic(&path, &config);
+            }
+            return Ok(config);
+        }
+    }
 
     // Зеркала берутся из уже сохранённых настроек: если сервер в прошлый раз
     // сообщил новый адрес, он будет опрошен и в этот раз — даже когда GitHub
@@ -774,4 +857,58 @@ pub async fn fetch_remote_settings(app: AppHandle) -> Result<RemoteConfig, Strin
     }
 
     Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::launcher::live::Live;
+
+    fn live_from(json: &str) -> Live {
+        serde_json::from_str::<Live>(json).unwrap()
+    }
+
+    #[test]
+    fn live_fills_links_gate_and_mirrors() {
+        let live = live_from(
+            r#"{
+                "settings": { "enable_news": false, "java_args": "-Xmx{RAM}m" },
+                "conditions": { "lock_to_server": true, "require_env_telemetry": true },
+                "endpoints": { "gate": "https://auth.example" },
+                "links": { "discord": "https://d", "telegram": "https://t", "shop": "https://s" },
+                "mirrors": {
+                    "live": ["https://a/live.json"],
+                    "news": ["https://a/news.json"],
+                    "index": ["https://a/index.json"]
+                }
+            }"#,
+        );
+
+        let config = remote_config_from_live(&live);
+
+        assert_eq!(config.gate_base, "https://auth.example");
+        assert_eq!(config.link_discord, "https://d");
+        assert_eq!(config.link_telegram, "https://t");
+        assert_eq!(config.link_shop, "https://s");
+        assert_eq!(config.link_news, "https://t");
+        assert!(!config.enable_news);
+        assert!(config.lock_to_server);
+        assert!(config.require_env_telemetry);
+        assert_eq!(config.java_args, "-Xmx{RAM}m");
+        assert_eq!(config.settings_mirrors, vec!["https://a/live.json".to_string()]);
+        assert_eq!(config.ui_mirrors, vec!["https://a/live.json".to_string()]);
+        assert_eq!(config.news_mirrors, vec!["https://a/news.json".to_string()]);
+        assert_eq!(config.index_mirrors, vec!["https://a/index.json".to_string()]);
+    }
+
+    #[test]
+    fn missing_sections_fall_back_to_defaults() {
+        let config = remote_config_from_live(&live_from(r#"{"ui":{"a":"b"}}"#));
+        let plain = RemoteConfig::default();
+
+        assert_eq!(config.link_discord, plain.link_discord);
+        assert_eq!(config.enable_news, plain.enable_news);
+        assert!(config.settings_mirrors.is_empty());
+        assert!(config.gate_base.is_empty());
+    }
 }

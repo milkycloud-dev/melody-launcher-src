@@ -83,6 +83,48 @@ export function validateUsername(value: string): string {
   return "";
 }
 
+export type BanInfo = {
+  status?: string;
+  nicks?: string;
+  reason?: string;
+  actor?: string;
+  /** Метка времени окончания в миллисекундах; пусто — бессрочно. */
+  date_end?: string;
+  permanent?: number;
+};
+
+/// Поддельная блокировка для ручной проверки: как выглядит кнопка и что запуск
+/// действительно закрыт.
+///
+/// Существует только в отладочном запуске и только при VITE_SIM_BAN=1 (или
+/// =forever для бессрочной). В релизной сборке `import.meta.env.DEV` — ложная
+/// константа, и весь блок вырезается вместе с данными, поэтому подделать
+/// состояние в собранном лаунчере нечем. Поддельный бан может только запретить
+/// запуск, разрешить он ничего не может.
+const SIM_BAN_MODE = import.meta.env.DEV ? import.meta.env.VITE_SIM_BAN : undefined;
+
+const SIMULATED_BAN: BanInfo | null = SIM_BAN_MODE
+  ? {
+      status: "hwid_banned",
+      nicks: "TestPlayer",
+      reason: "Проверка вида и запрета запуска",
+      actor: "milkydev",
+      date_end:
+        SIM_BAN_MODE === "forever"
+          ? undefined
+          : String(Date.now() + 3 * 24 * 60 * 60 * 1000),
+      permanent: SIM_BAN_MODE === "forever" ? 1 : 0,
+    }
+  : null;
+
+/// Как часто переспрашивать блокировку: её могут снять, и кнопка должна ожить
+/// сама, без перезапуска лаунчера.
+const BAN_RECHECK_MS = 60_000;
+
+/// Пауза перед проверкой после правки ника. Без неё запрос уходил на каждое
+/// нажатие клавиши, и сервер отвечал «слишком много попыток».
+const BAN_CHECK_DEBOUNCE_MS = 800;
+
 type LaunchValue = {
   status: LaunchStatus;
   progress: LaunchEvent | null;
@@ -94,6 +136,10 @@ type LaunchValue = {
   isLaunched: boolean;
   errorModal: string;
   crashModal: boolean;
+  ban: BanInfo | null;
+  banNoticeOpen: boolean;
+  openBanNotice: () => void;
+  closeBanNotice: () => void;
   setErrorModal: (v: string) => void;
   setCrashModal: (v: boolean) => void;
   setNick: (v: string) => void;
@@ -111,6 +157,8 @@ export const LaunchProvider = ({ children }: { children: ReactNode }) => {
   const [nickError, setNickError] = useState("");
   const [errorModal, setErrorModal] = useState("");
   const [crashModal, setCrashModal] = useState(false);
+  const [ban, setBan] = useState<BanInfo | null>(SIMULATED_BAN);
+  const [banNoticeOpen, setBanNoticeOpen] = useState(false);
 
   const reloadConfig = useCallback(() => {
     invoke<UserConfig>("get_config")
@@ -151,12 +199,44 @@ export const LaunchProvider = ({ children }: { children: ReactNode }) => {
       if (e.payload?.crashed) setCrashModal(true);
     });
 
+    const unBanned = listen<string>("hwid-banned", (e) => {
+      let parsed: BanInfo;
+      try {
+        parsed = JSON.parse(e.payload) as BanInfo;
+      } catch {
+        parsed = { nicks: e.payload };
+      }
+      setBan(parsed);
+      setBanNoticeOpen(true);
+    });
+
     return () => {
       unProgress.then((f) => f());
       unError.then((f) => f());
       unClosed.then((f) => f());
+      unBanned.then((f) => f());
     };
   }, [reloadConfig]);
+
+  // Молчание сервера баном не считается: null означает и «не заблокирован», и
+  // «не дозвонились», а объявлять человека забаненным из-за обрыва связи нельзя.
+  useEffect(() => {
+    if (SIMULATED_BAN) return;
+    let alive = true;
+    const nick = userConfig.username.trim();
+    const ask = () => {
+      invoke<BanInfo | null>("check_device_ban", { nick })
+        .then((found) => { if (alive) setBan(found ?? null); })
+        .catch(() => { });
+    };
+    const firstAsk = setTimeout(ask, BAN_CHECK_DEBOUNCE_MS);
+    const id = setInterval(ask, BAN_RECHECK_MS);
+    return () => {
+      alive = false;
+      clearTimeout(firstAsk);
+      clearInterval(id);
+    };
+  }, [userConfig.username]);
 
   const setNick = useCallback(
     (value: string) => {
@@ -178,6 +258,19 @@ export const LaunchProvider = ({ children }: { children: ReactNode }) => {
   );
 
   const play = useCallback(async () => {
+    if (ban) {
+      setBanNoticeOpen(true);
+      return;
+    }
+    // Повторный запуск при уже идущей подготовке или работающей игре пишет в те
+    // же файлы сборки, которые держит открытыми JVM. Запись падала с «Отказано в
+    // доступе», и игрок получал жалобу на права вместо отказа по существу.
+    //
+    // A repeated launch while the preparation is running or the game is up
+    // writes into the same pack files the JVM holds open. The write failed with
+    // "access denied", and the player got a complaint about permissions instead
+    // of a refusal on the merits.
+    if (status === "loading" || status === "launched") return;
     const err = validateUsername(userConfig.username);
     if (err || !userConfig.username.trim()) {
       setErrorModal(err || "Введите никнейм перед запуском");
@@ -193,7 +286,10 @@ export const LaunchProvider = ({ children }: { children: ReactNode }) => {
       setStatus("idle");
       setProgress(null);
     }
-  }, [userConfig.username]);
+  }, [userConfig.username, ban, status]);
+
+  const openBanNotice = useCallback(() => setBanNoticeOpen(true), []);
+  const closeBanNotice = useCallback(() => setBanNoticeOpen(false), []);
 
   const quit = useCallback(async () => {
     try {
@@ -215,9 +311,13 @@ export const LaunchProvider = ({ children }: { children: ReactNode }) => {
       nickValid,
       isLoading,
       isLaunched,
-      canPlay: !isLoading && !isLaunched && nickValid,
+      canPlay: !isLoading && !isLaunched && nickValid && !ban,
       errorModal,
       crashModal,
+      ban,
+      banNoticeOpen,
+      openBanNotice,
+      closeBanNotice,
       setErrorModal,
       setCrashModal,
       setNick,
@@ -225,7 +325,8 @@ export const LaunchProvider = ({ children }: { children: ReactNode }) => {
       play,
       quit,
     };
-  }, [status, progress, userConfig, nickError, errorModal, crashModal,
+  }, [status, progress, userConfig, nickError, errorModal, crashModal, ban,
+      banNoticeOpen, openBanNotice, closeBanNotice,
       setNick, reloadConfig, play, quit]);
 
   return <LaunchCtx.Provider value={value}>{children}</LaunchCtx.Provider>;

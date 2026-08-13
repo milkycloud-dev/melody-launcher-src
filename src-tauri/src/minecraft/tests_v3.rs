@@ -867,8 +867,12 @@ fn neither_update_path_downgrades_a_newer_build() {
 #[tokio::test]
 async fn anticheat_detects_content_swap_of_allowed_file() {
     use crate::minecraft::anticheat::{
-        update_allowed_ram_index, verify_known_content, ContentVerdict,
+        update_allowed_ram_index, verify_known_content, ContentVerdict, RAM_INDEX_TEST_LOCK,
     };
+
+    // Индекс общий на процесс: без очереди соседний тест подменяет сборку
+    // посреди проверки.
+    let _guard = RAM_INDEX_TEST_LOCK.lock().unwrap();
 
     let tmp = tempfile::tempdir().unwrap();
     let game = tmp.path();
@@ -1473,7 +1477,10 @@ fn reset_removes_only_what_the_game_owns() {
 async fn pack_files_stay_recognised_as_ours_even_when_their_content_differs() {
     use crate::minecraft::anticheat::{
         is_allowed_in_ram, update_allowed_ram_index, verify_known_content, ContentVerdict,
+        RAM_INDEX_TEST_LOCK,
     };
+
+    let _guard = RAM_INDEX_TEST_LOCK.lock().unwrap();
 
     let tmp = tempfile::tempdir().unwrap();
     let game = tmp.path();

@@ -84,10 +84,15 @@ export const UiTextProvider = ({ children }: { children: ReactNode }) => {
   // новостей: сменить адрес файла можно, не трогая лаунчер.
   // The mirror list comes from the server settings, the same way as for the
   // news: the file address can be changed without touching the launcher.
-  const configMirrors = useMemo(
-    () => (Array.isArray(config.config_mirrors) ? config.config_mirrors : []),
-    [config.config_mirrors],
-  );
+  // Поле называется ui_mirrors — так его присылает сервер. Раньше здесь читался
+  // config_mirrors, которого в серверных настройках нет вовсе, поэтому список
+  // всегда оказывался пустым и переезд файла не доезжал до лаунчера.
+  const configMirrors = useMemo(() => {
+    if (Array.isArray(config.ui_mirrors) && config.ui_mirrors.length) {
+      return config.ui_mirrors;
+    }
+    return Array.isArray(config.config_mirrors) ? config.config_mirrors : [];
+  }, [config.ui_mirrors, config.config_mirrors]);
 
   useEffect(() => {
     let alive = true;

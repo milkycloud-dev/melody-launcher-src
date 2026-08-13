@@ -1480,6 +1480,7 @@ function PlayButton({
   progress = 0,
   label,
   hint,
+  onHintClick,
   width = 420,
   height = 64,
   onClick,
@@ -1491,18 +1492,28 @@ function PlayButton({
   const [press, setPress] = React.useState(false);
   const busy = state === "loading";
   const live = state === "launched";
-  const off = disabled || state === "disabled";
+  const blocked = state === "banned";
+  // Погашенный вид и мёртвая кнопка — разные вещи. state="disabled" только
+  // гасит внешний вид: нажатие в этот момент как раз и объясняет, почему играть
+  // нельзя. Не нажимается кнопка лишь тогда, когда объяснять нечего, и об этом
+  // говорит проп disabled.
+  const off = (disabled || state === "disabled") && !blocked;
+  const inert = disabled && !blocked;
   const pct = Math.min(100, Math.max(0, progress));
   const captions = {
     idle: "Играть",
     loading: "Загрузка",
     launched: "В игре",
+    banned: "Бан",
     disabled: "Введите никнейм"
   };
   const caption = label || captions[off ? "disabled" : state] || captions.idle;
-  const material = off ? "var(--glass-thin)" : live ? "rgba(74,222,128,.16)" : press ? "var(--glass-thick)" : hover ? "rgba(255,255,255,.17)" : "var(--glass-regular)";
-  const ring = off ? "var(--glass-hairline)" : live ? "rgba(74,222,128,.40)" : hover ? "var(--glass-hairline-strong)" : "var(--glass-hairline)";
-  const depth = off ? "var(--glass-shadow-control)" : `0 12px 34px rgba(0,0,0,.34)${hover && !busy ? ",0 0 0 6px rgba(255,255,255,.05)" : ""}`;
+  // Вид «в игре» и «забанен» идут ПЕРЕД погашенным: обе кнопки нажимать
+  // нельзя, но выглядеть они должны по-своему. Раньше запущенная игра красила
+  // кнопку в общий серый, потому что запуск в этот момент запрещён.
+  const material = live ? "linear-gradient(180deg,rgba(52,211,110,.92),rgba(22,163,74,.96))" : blocked ? `linear-gradient(180deg,rgba(239,68,68,${hover ? ".42" : ".34"}),rgba(185,28,28,${hover ? ".50" : ".42"}))` : off ? "var(--glass-thin)" : press ? "var(--glass-thick)" : hover ? "rgba(255,255,255,.17)" : "var(--glass-regular)";
+  const ring = live ? "rgba(134,239,172,.85)" : blocked ? "rgba(248,113,113,.70)" : off ? "var(--glass-hairline)" : hover ? "var(--glass-hairline-strong)" : "var(--glass-hairline)";
+  const depth = live ? "0 12px 34px rgba(0,0,0,.34),0 0 34px rgba(34,197,94,.55)" : blocked ? "0 12px 34px rgba(0,0,0,.34),0 0 28px rgba(239,68,68,.34)" : off ? "var(--glass-shadow-control)" : `0 12px 34px rgba(0,0,0,.34)${hover && !busy ? ",0 0 0 6px rgba(255,255,255,.05)" : ""}`;
   return /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
@@ -1514,8 +1525,8 @@ function PlayButton({
     }
   }, /*#__PURE__*/React.createElement("button", _extends({
     type: "button",
-    disabled: off,
-    onClick: off ? undefined : onClick,
+    disabled: inert,
+    onClick: inert ? undefined : onClick,
     onMouseEnter: () => setHover(true),
     onMouseLeave: () => {
       setHover(false);
@@ -1535,7 +1546,7 @@ function PlayButton({
       backdropFilter: "var(--glass-blur)",
       WebkitBackdropFilter: "var(--glass-blur)",
       boxShadow: `var(--glass-specular),var(--glass-shade),${depth}`,
-      cursor: off ? "not-allowed" : "pointer",
+      cursor: inert ? "not-allowed" : "pointer",
       transform: press && !off ? "scale(.99)" : "none",
       transition: "background var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out)",
       display: "grid",
@@ -1577,8 +1588,8 @@ function PlayButton({
       fontWeight: "var(--weight-semibold)",
       fontSize: "var(--text-xl)",
       letterSpacing: "-.005em",
-      color: off ? "var(--text-disabled)" : live ? "var(--green-400)" : "var(--text-strong)",
-      textShadow: off ? "none" : "0 1px 2px rgba(0,0,0,.35)"
+      color: live ? "#062B14" : blocked ? "#FFE4E4" : off ? "var(--text-disabled)" : "var(--text-strong)",
+      textShadow: live ? "0 1px 2px rgba(255,255,255,.28)" : off ? "none" : "0 1px 2px rgba(0,0,0,.35)"
     }
   }, caption), busy && /*#__PURE__*/React.createElement("span", {
     style: {
@@ -1588,13 +1599,22 @@ function PlayButton({
       fontWeight: "var(--weight-semibold)",
       color: "var(--sky-200)"
     }
-  }, Math.round(pct), "%"))), hint && /*#__PURE__*/React.createElement("p", {
+  }, Math.round(pct), "%"))), hint && /*#__PURE__*/React.createElement(onHintClick ? "button" : "p", {
+    type: onHintClick ? "button" : undefined,
+    onClick: onHintClick,
     style: {
       margin: 0,
+      padding: onHintClick ? "2px 10px" : 0,
+      border: "none",
+      borderRadius: onHintClick ? "var(--radius-pill)" : 0,
+      background: "transparent",
       font: "var(--type-caption)",
-      color: live ? "var(--text-warning)" : "var(--text-faint)",
+      color: blocked ? "#FCA5A5" : live ? "var(--text-warning)" : "var(--text-faint)",
       textAlign: "center",
-      maxWidth: width
+      maxWidth: width,
+      cursor: onHintClick ? "pointer" : "default",
+      textDecoration: onHintClick ? "underline dotted" : "none",
+      textUnderlineOffset: "3px"
     }
   }, hint));
 }
@@ -2123,16 +2143,17 @@ function StreamerChip({
   return /*#__PURE__*/React.createElement("button", _extends({
     type: "button",
     onClick: onClick,
+    title: live ? `${name} — в эфире` : name,
     onMouseEnter: () => setHover(true),
     onMouseLeave: () => setHover(false),
     style: {
       display: "inline-flex",
       alignItems: "center",
       gap: "var(--space-3)",
-      padding: "4px 10px 4px 4px",
+      padding: "4px 8px 4px 4px",
       borderRadius: "var(--radius-pill)",
       cursor: "pointer",
-      // Плашка «СТРИМ» появляется только у того, кто в эфире, и вместе с ником
+      // Отметка эфира появляется только у того, кто в эфире, и вместе с ником
       // перестаёт влезать в отведённую ширину. Без обрезки она вылезала за
       // рамку; minWidth разрешает нику сжаться до многоточия.
       minWidth: 0,
@@ -2174,24 +2195,18 @@ function StreamerChip({
       color: "var(--text-muted)"
     }
   }, "...") : live ? /*#__PURE__*/React.createElement("span", {
+    // \u0421\u043B\u043E\u0432\u043E \u00AB\u042D\u0444\u0438\u0440\u00BB \u0441\u0442\u043E\u044F\u043B\u043E \u0437\u0434\u0435\u0441\u044C \u0438 \u0437\u0430\u043D\u0438\u043C\u0430\u043B\u043E \u0442\u0440\u0435\u0442\u044C \u0448\u0438\u0440\u0438\u043D\u044B \u0447\u0438\u043F\u0430: \u043D\u0438\u043A \u0434\u043B\u0438\u043D\u043E\u0439 \u0441
+    // meowlody_note \u043D\u0435 \u043F\u043E\u043C\u0435\u0449\u0430\u043B\u0441\u044F \u0438 \u043E\u0431\u0440\u0435\u0437\u0430\u043B\u0441\u044F \u043C\u043D\u043E\u0433\u043E\u0442\u043E\u0447\u0438\u0435\u043C. \u0427\u0442\u043E \u0447\u0435\u043B\u043E\u0432\u0435\u043A \u0432 \u044D\u0444\u0438\u0440\u0435,
+    // \u0438 \u0442\u0430\u043A \u0432\u0438\u0434\u043D\u043E \u043F\u043E \u0444\u0438\u043E\u043B\u0435\u0442\u043E\u0432\u043E\u0439 \u043F\u043E\u0434\u0441\u0432\u0435\u0442\u043A\u0435 \u0438 \u043F\u0443\u043B\u044C\u0441\u0438\u0440\u0443\u044E\u0449\u0435\u0439 \u0442\u043E\u0447\u043A\u0435 \u2014 \u0430 \u0432\u043E\u0442 \u043A\u0442\u043E
+    // \u0438\u043C\u0435\u043D\u043D\u043E, \u0431\u0435\u0437 \u043D\u0438\u043A\u0430 \u0443\u0437\u043D\u0430\u0442\u044C \u0431\u044B\u043B\u043E \u043D\u0435\u043B\u044C\u0437\u044F.
     style: {
       display: "inline-flex",
       alignItems: "center",
-      gap: 5,
       marginLeft: "auto",
       paddingLeft: 6,
       flexShrink: 0
     }
   }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      font: "var(--type-caption)",
-      fontSize: "var(--text-2xs)",
-      fontWeight: "var(--weight-bold)",
-      textTransform: "uppercase",
-      letterSpacing: "var(--tracking-wide)",
-      color: "var(--green-400)"
-    }
-  }, "\u042D\u0444\u0438\u0440"), /*#__PURE__*/React.createElement("span", {
     style: {
       position: "relative",
       display: "grid",
@@ -2222,7 +2237,9 @@ function StreamerChip({
       height: 7,
       borderRadius: "var(--radius-pill)",
       background: "rgba(107,114,128,.80)",
-      marginLeft: 2
+      marginLeft: "auto",
+      marginRight: 1,
+      flexShrink: 0
     }
   }));
 }

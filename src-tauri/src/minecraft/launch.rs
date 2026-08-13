@@ -70,6 +70,7 @@ pub fn build_launch_command(
     height: u32,
     fullscreen: bool,
     _java_args: &str,
+    jvm_ipv4_setting: &str,
 ) -> Result<Vec<String>> {
     // Определяем текущую ОС для применения правильных правил (rules) из JSON-манифеста
     // Determine the current OS to apply the correct rules from the JSON manifest
@@ -352,7 +353,6 @@ pub fn build_launch_command(
         "-Dcom.sun.jndi.cosnaming.object.trustURLCodebase=false".into(),
         "-Dlog4j2.formatMsgNoLookups=true".into(), // Защита Log4Shell
         "-Djava.awt.headless=false".into(),
-        "-Djava.net.preferIPv4Stack=true".into(),
         "-Dcom.sun.management.jmxremote=false".into(), // Отключение JMX удаленного управления
         format!("-Dminecraft.client.jar={}", path_to_string(&client_jar)),
         "-Dfml.ignoreInvalidMinecraftCertificates=true".into(),
@@ -361,6 +361,10 @@ pub fn build_launch_command(
         format!("-Djava.library.path={}", path_to_string(&natives_dir)),
         format!("-Dorg.lwjgl.librarypath={}", path_to_string(&natives_dir)),
     ]);
+
+    if let Some(flag) = crate::minecraft::net_stack::prefer_ipv4_flag(jvm_ipv4_setting) {
+        jvm_args.push(flag);
+    }
 
     // Добавляем Module Path аргументы для NeoForge
     // Add Module Path arguments for NeoForge
@@ -741,4 +745,24 @@ fn should_include(
 
 fn path_to_string(path: &Path) -> String {
     path.to_str().unwrap_or("").to_string()
+}
+
+#[cfg(test)]
+mod jvm_flag_tests {
+    use crate::minecraft::net_stack::{prefer_ipv4_flag, PREFER_IPV4_FLAG};
+
+    #[test]
+    fn command_builder_never_hardcodes_the_stack_flag() {
+        let source = include_str!("launch.rs");
+        assert!(
+            !source.contains("\"-Djava.net.preferIPv4Stack=true\""),
+            "флаг стека должен приходить только из net_stack::prefer_ipv4_flag"
+        );
+        assert!(source.contains("net_stack::prefer_ipv4_flag(jvm_ipv4_setting)"));
+    }
+
+    #[test]
+    fn default_setting_keeps_the_flag_on_a_machine_with_ipv4() {
+        assert_eq!(prefer_ipv4_flag(""), Some(PREFER_IPV4_FLAG.to_string()));
+    }
 }

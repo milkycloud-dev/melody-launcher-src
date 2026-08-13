@@ -23,6 +23,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { FaCopy, FaDiscord } from "react-icons/fa6";
 import Modal from "../modal/Modal";
 import SettingsModal from "../settings/SettingsModal";
+import BanNoticeModal from "../ban/BanNoticeModal";
 import { Portal } from "../Portal";
 import { useLaunch } from "../../context/LaunchContext";
 import { useRemoteConfig } from "../../context/RemoteConfigContext";
@@ -35,7 +36,10 @@ type Props = {
 };
 
 const LaunchModals = ({ settingsOpen, onSettingsClose }: Props) => {
-  const { errorModal, setErrorModal, crashModal, setCrashModal, reloadConfig } = useLaunch();
+  const {
+    errorModal, setErrorModal, crashModal, setCrashModal, reloadConfig,
+    ban, banNoticeOpen, closeBanNotice,
+  } = useLaunch();
   const { config } = useRemoteConfig();
   const [copied, setCopied] = useState(false);
 
@@ -54,6 +58,10 @@ const LaunchModals = ({ settingsOpen, onSettingsClose }: Props) => {
       />
 
       <Modal open={!!errorModal} message={errorModal} onClose={() => setErrorModal("")} />
+
+      {ban && banNoticeOpen ? (
+        <BanNoticeModal info={ban} onClose={closeBanNotice} />
+      ) : null}
 
       {crashModal && (
         <Portal>
