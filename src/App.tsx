@@ -36,7 +36,7 @@ import SecurityNoticeModal, {
 } from "./components/notice/SecurityNoticeModal";
 import { useRemoteConfig } from "./context/RemoteConfigContext";
 
-const APP_VERSION = "6.0.3";
+const APP_VERSION = "6.0.4";
 
 
 function App() {

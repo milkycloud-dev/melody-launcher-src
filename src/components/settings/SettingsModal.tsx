@@ -62,7 +62,7 @@ const PRESETS = [
 // Fixed RAM values (MB): hard floor 4096 — nothing lower, neither auto nor
 // manual; optimal 6144-8192; auto-default 5120 (< 16 GB system RAM) or
 // 6144 (>= 16 GB)
-const APP_VERSION = "6.0.3";
+const APP_VERSION = "6.0.4";
 const RAM_MIN = 3584;
 const RAM_MAX = 12288;
 const RAM_DEFAULT = 5120;
