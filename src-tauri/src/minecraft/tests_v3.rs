@@ -1553,4 +1553,153 @@ fn jvm_heap_flags_follow_the_chosen_memory() {
 
 fn _assert_path_helpers(_p: &Path) {}
 
+fn canonical_servers_dat() -> Vec<u8> {
+    let dir = std::env::temp_dir().join(format!("nb_servers_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::minecraft::lockmod::write_servers_dat(&dir, "play.inflexus.world:25565", "NoteBuns");
+    let bytes = std::fs::read(dir.join("servers.dat")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    bytes
+}
+
+fn poisoned_servers_dat() -> Vec<u8> {
+    let mut nbt = |name: &str, value: &str, out: &mut Vec<u8>| {
+        out.push(0x08);
+        out.extend_from_slice(&(name.len() as u16).to_be_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&(value.len() as u16).to_be_bytes());
+        out.extend_from_slice(value.as_bytes());
+    };
+    let mut entries = Vec::new();
+    nbt("ip", "play.inflexus.world:25565", &mut entries);
+    nbt("name", "NoteBuns", &mut entries);
+    entries.push(0x00);
+    nbt("ip", "212.41.30.76:25565", &mut entries);
+    nbt("name", "212.41.30.76:25565", &mut entries);
+    entries.push(0x00);
+
+    let mut root = vec![0x0A, 0x00, 0x00, 0x09];
+    root.extend_from_slice(&(b"servers".len() as u16).to_be_bytes());
+    root.extend_from_slice(b"servers");
+    root.push(0x0A);
+    root.extend_from_slice(&2i32.to_be_bytes());
+    root.extend_from_slice(&entries);
+    root.push(0x00);
+    root
+}
+
+/// Список серверов, который лаунчер пишет перед стартом, обязан совпадать с
+/// файлом, разложенным в сборке: иначе каждый запуск качал бы его заново.
+#[test]
+fn servers_dat_matches_the_copy_published_in_the_pack() {
+    assert_eq!(
+        sha256_hex(&canonical_servers_dat()),
+        "85208acad313224e7c06b9188e6f9979e93ced5be906658e1b5ec7ee06a8bc90",
+        "содержимое servers.dat разошлось с опубликованным в сборке"
+    );
+}
+
+#[test]
+fn stale_server_entry_is_not_treated_as_the_players_own() {
+    assert!(!is_user_owned("servers.dat", &[]));
+    assert!(!is_user_owned("servers.dat", &["options.txt".to_string()]));
+}
+
+/// Второй рубеж после сборки: даже если игроку достался список с выключенным
+/// сервером, запись перед стартом оставляет ровно одну запись.
+#[test]
+fn launch_write_replaces_a_poisoned_server_list() {
+    let dir = std::env::temp_dir().join(format!("nb_poison_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("servers.dat"), poisoned_servers_dat()).unwrap();
+
+    crate::minecraft::lockmod::write_servers_dat(&dir, "play.inflexus.world:25565", "NoteBuns");
+
+    let bytes = std::fs::read(dir.join("servers.dat")).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(!text.contains("212.41.30.76"), "выключенный сервер остался в списке");
+    assert!(text.contains("play.inflexus.world:25565"));
+    assert_eq!(
+        bytes[14..18],
+        1i32.to_be_bytes(),
+        "в списке должна остаться ровно одна запись"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Живая проверка: индекс сборки действительно раздаёт servers.dat, его хэш
+/// совпадает с тем, что пишет лаунчер, а испорченный список попадает в закачку.
+/// Запуск: cargo test -- --ignored pack_index
+#[tokio::test]
+#[ignore]
+async fn pack_index_serves_servers_dat_and_replaces_a_stale_list() {
+    let index = fetch_index_v3().await.expect("индекс сборки не получен");
+
+    let meta = index
+        .files
+        .get("servers.dat")
+        .expect("servers.dat нет в индексе сборки");
+    assert_eq!(meta.sha256, sha256_hex(&canonical_servers_dat()));
+    assert!(!is_user_owned("servers.dat", &index.user_owned));
+
+    let dir = std::env::temp_dir().join(format!("nb_pack_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("servers.dat"), poisoned_servers_dat()).unwrap();
+
+    let cache = tokio::sync::Mutex::new(HashCache::default());
+    let plan = build_sync_plan(&dir, &index, &cache).await;
+    assert!(
+        plan.to_download.iter().any(|p| p == "servers.dat"),
+        "устаревший список серверов не попал в закачку"
+    );
+
+    std::fs::write(dir.join("servers.dat"), canonical_servers_dat()).unwrap();
+    let cache = tokio::sync::Mutex::new(HashCache::default());
+    let plan = build_sync_plan(&dir, &index, &cache).await;
+    assert!(
+        !plan.to_download.iter().any(|p| p == "servers.dat"),
+        "правильный список серверов качается заново без нужды"
+    );
+
+    let client = crate::utils::fetchmanifest::build_client().unwrap();
+
+    let served = client
+        .get(format!("{}servers.dat", index.base_url))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert_eq!(
+        served.as_ref(),
+        canonical_servers_dat().as_slice(),
+        "сборка отдаёт не тот список серверов, который пишет лаунчер"
+    );
+
+    for rel in [
+        "config/fancymenu/customization/disconnected_screen_layout.txt",
+        "fancymenu_data/last_world.fmdata",
+    ] {
+        assert!(index.files.contains_key(rel), "{rel} пропал из индекса");
+        let body = client
+            .get(format!("{}{}", index.base_url, rel))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(
+            !body.contains("212.41.30.76"),
+            "{rel} всё ещё указывает на выключенный сервер"
+        );
+        assert!(body.contains("play.inflexus.world"));
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 
