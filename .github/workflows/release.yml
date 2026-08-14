@@ -261,8 +261,15 @@ jobs:
             --jq '{tag_name: .tag_name, assets: [.assets[] | {name: .name, browser_download_url: .browser_download_url}]}' \
             > /tmp/latest.json
 
-          SHA=$(gh api "repos/$PUBLIC_REPO/contents/latest.json" --jq '.sha')
-          jq -n --arg m "latest.json: $TAG" --arg c "$(base64 -w0 /tmp/latest.json)" --arg s "$SHA" \
-            '{message: $m, content: $c, sha: $s}' > /tmp/latest_put.json
-          gh api -X PUT "repos/$PUBLIC_REPO/contents/latest.json" --input /tmp/latest_put.json --jq '.commit.sha'
-          echo "latest.json updated to $TAG"
+          for REPO in "$PUBLIC_REPO" "$PRIVATE_REPO"; do
+            SHA=$(gh api "repos/$REPO/contents/latest.json" --jq '.sha' 2>/dev/null || true)
+            if [ -n "$SHA" ]; then
+              jq -n --arg m "latest.json: $TAG" --arg c "$(base64 -w0 /tmp/latest.json)" --arg s "$SHA" \
+                '{message: $m, content: $c, sha: $s}' > /tmp/latest_put.json
+            else
+              jq -n --arg m "latest.json: $TAG" --arg c "$(base64 -w0 /tmp/latest.json)" \
+                '{message: $m, content: $c}' > /tmp/latest_put.json
+            fi
+            gh api -X PUT "repos/$REPO/contents/latest.json" --input /tmp/latest_put.json --jq '.commit.sha'
+            echo "latest.json in $REPO updated to $TAG"
+          done
