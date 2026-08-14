@@ -249,3 +249,20 @@ jobs:
             --notes-file /tmp/release_body.md
 
           echo "Successfully mirrored $TAG to $PUBLIC_REPO"
+
+          # latest.json — запасной источник сведений о выпуске для тех, кому
+          # api.github.com недоступен. Пока его обновляли руками, он отставал на
+          # два выпуска, и такие игроки не узнавали об обновлении вообще.
+          #
+          # latest.json is the fallback release feed for players who cannot reach
+          # api.github.com. While it was updated by hand it fell two releases
+          # behind, and those players never learned an update existed.
+          gh api "repos/$PRIVATE_REPO/releases/tags/$TAG" \
+            --jq '{tag_name: .tag_name, assets: [.assets[] | {name: .name, browser_download_url: .browser_download_url}]}' \
+            > /tmp/latest.json
+
+          SHA=$(gh api "repos/$PUBLIC_REPO/contents/latest.json" --jq '.sha')
+          jq -n --arg m "latest.json: $TAG" --arg c "$(base64 -w0 /tmp/latest.json)" --arg s "$SHA" \
+            '{message: $m, content: $c, sha: $s}' > /tmp/latest_put.json
+          gh api -X PUT "repos/$PUBLIC_REPO/contents/latest.json" --input /tmp/latest_put.json --jq '.commit.sha'
+          echo "latest.json updated to $TAG"
