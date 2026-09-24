@@ -1,4 +1,4 @@
-# windows-runs — админские утилиты / Admin tools
+# windows-runs: админские утилиты / Admin tools
 
 Служебные скрипты для Windows: управление вайтлистом античита и запуск лаунчера
 в режиме тестирования.
@@ -8,7 +8,7 @@ launcher in testing mode.
 
 ---
 
-## `notebuns-admin.bat` — вайтлист античита / Anti-cheat whitelist
+## `notebuns-admin.bat`: вайтлист античита / Anti-cheat whitelist
 
 Интерактивная консоль. При запуске подключается к серверу раздачи
 (`94.26.249.202`), показывает текущий список и позволяет его менять.
@@ -20,8 +20,8 @@ Interactive console. On startup it connects to the download server
 
 | Пункт меню | Действие |
 |---|---|
-| `1` | Добавить ник — античит полностью отключается для этого игрока |
-| `2` | Удалить ник — античит снова включается |
+| `1` | Добавить ник: античит полностью отключается для этого игрока |
+| `2` | Удалить ник: античит снова включается |
 | `3` | Добавить ресурспак по SHA-256 |
 | `4` | Удалить ресурспак |
 | `5` | Продлить срок действия подписи |
@@ -30,11 +30,11 @@ Interactive console. On startup it connects to the download server
 | `q` | Выход |
 
 **Первый запуск.** Скрипт спросит хост, пользователя и пароль. По желанию
-реквизиты сохраняются в `server.local.json` рядом со скриптом — этот файл
+реквизиты сохраняются в `server.local.json` рядом со скриптом. Этот файл
 внесён в `.gitignore` и **никогда не должен попадать в репозиторий**.
 
 **First run.** The script asks for host, user and password. Credentials can
-optionally be saved to `server.local.json` next to the script — that file is
+optionally be saved to `server.local.json` next to the script. That file is
 in `.gitignore` and **must never be committed**.
 
 Требуется Python 3 и библиотека `paramiko` (устанавливается автоматически).
@@ -42,18 +42,18 @@ Requires Python 3 and `paramiko` (installed automatically).
 
 ### Как это защищено / How this is secured
 
-Вайтлист — это канал **обхода** античита, поэтому он подписан:
+Вайтлист работает как канал **обхода** античита, поэтому он подписан:
 
 * Приватный ключ Ed25519 лежит только на сервере:
   `/etc/notebuns/keys/whitelist_ed25519_private.key` (`chmod 600`, только root).
-  Утилита не подписывает файл сама — она вызывает серверный скрипт
+  Утилита не подписывает файл сама: она вызывает серверный скрипт
   `/usr/local/bin/notebuns_whitelist.py`, который и ставит подпись.
 * Публичный ключ вшит в лаунчер (`src-tauri/src/minecraft/whitelist.rs`).
 * Лаунчер проверяет подпись перед применением. Подменить вайтлист локально
-  (через `hosts`, локальный прокси, правку файла на диске) **невозможно** —
+  (через `hosts`, локальный прокси, правку файла на диске) **невозможно**:
   подпись не сойдётся и список будет отвергнут.
 * У подписи есть срок действия (по умолчанию 30 дней). Просроченный вайтлист
-  отвергается — это защита от повторного проигрывания старой версии, в которой
+  отвергается. Это защита от повторного проигрывания старой версии, в которой
   ник ещё был разрешён.
 * При любой ошибке (нет сети, битая подпись, истёк срок) вайтлист считается
   **пустым**, то есть античит работает в полную силу. Fail-closed.
@@ -62,7 +62,7 @@ The whitelist is an anti-cheat **bypass** channel, so it is signed. The Ed25519
 private key lives only on the server (`chmod 600`, root only); the launcher
 verifies the signature with an embedded public key and rejects any forgery.
 The signature expires (30 days by default) to prevent rollback replay. On any
-error the whitelist is treated as empty — the anti-cheat stays fully enforced.
+error the whitelist is treated as empty and the anti-cheat stays fully enforced.
 
 ### Ротация ключа / Key rotation
 
@@ -76,7 +76,7 @@ Order matters: old clients will not accept a whitelist signed with the new key.
 
 ---
 
-## `dev-test.bat` — режим тестирования / Testing mode
+## `dev-test.bat`: режим тестирования / Testing mode
 
 Полный прогон проверок, затем запуск лаунчера в dev-режиме.
 
@@ -91,10 +91,10 @@ dev-test.bat --no-run   только проверки / checks only
 **Что проверяется / What is checked**
 
 1. Node.js и Rust/Cargo в `PATH`
-2. `node_modules` (при отсутствии — `npm install`)
+2. `node_modules` (если их нет, `npm install`)
 3. TypeScript: `npx tsc --noEmit`
-4. Тесты Rust: `cargo test` — delta-sync, миграция, перенос папки, RAM,
-   и проверка подписи вайтлиста античита
+4. Тесты Rust: `cargo test` (delta-sync, миграция, перенос папки, RAM
+   и проверка подписи вайтлиста античита)
 5. Сборка фронтенда: `npm run build`
 6. Запуск: `npx tauri dev` на `http://localhost:14320`
 
