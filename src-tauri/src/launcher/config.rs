@@ -5,10 +5,10 @@
 // Конфигурация разделена на ДВА независимых файла:
 // The configuration is split into TWO independent files:
 //
-// 1. UserConfig (config.json) — настройки, которые пользователь может менять:
+// 1. UserConfig (config.json): настройки, которые пользователь может менять:
 //    User-editable settings: username, memory, resolution, game directory, etc.
 //
-// 2. RemoteConfig (remote_settings.json) — серверные настройки, read-only:
+// 2. RemoteConfig (remote_settings.json): серверные настройки, read-only:
 //    Server-controlled settings (read-only for user): links, backgrounds, logos.
 //    Загружаются автоматически при запуске лаунчера через fetch_remote_settings().
 //    Downloaded automatically on launcher start via fetch_remote_settings().
@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
 // =============================================================================
-// UserConfig — пользовательские настройки / User-editable settings
+// UserConfig: пользовательские настройки / User-editable settings
 // =============================================================================
 // Сохраняется в config.json в директории конфигурации приложения.
 // Saved to config.json in the application's configuration directory.
@@ -94,7 +94,7 @@ pub struct UserConfig {
     /// Ярлык на рабочем столе уже создавали.
     ///
     /// Отметка нужна именно в конфиге, а не по наличию файла. Проверка файла
-    /// означала, что удалённый игроком ярлык возвращается при каждом запуске —
+    /// означала, что удалённый игроком ярлык возвращается при каждом запуске,
     /// на это и жаловались. Удаление ярлыка это решение игрока, и уважать его
     /// можно только запомнив, что предложение уже было сделано.
     ///
@@ -102,7 +102,7 @@ pub struct UserConfig {
     ///
     /// The flag belongs in the config rather than being inferred from the file
     /// existing. Checking the file meant a shortcut the player deleted came back
-    /// on every start — which is what they complained about. Deleting it is the
+    /// on every start, which is what they complained about. Deleting it is the
     /// player's decision, and respecting it is only possible by remembering that
     /// the offer was already made.
     #[serde(default)]
@@ -113,8 +113,8 @@ pub struct UserConfig {
 // Лимиты выделяемой памяти / RAM allocation limits
 // =============================================================================
 
-/// Жёсткий пол RAM (MB) — ниже этого значения выбрать нельзя ни автоматически,
-/// ни вручную через слайдер. Hard floor for RAM (MB) — nothing below this can be
+/// Жёсткий пол RAM (MB): ниже этого значения выбрать нельзя ни автоматически,
+/// ни вручную через слайдер. Hard floor for RAM (MB): nothing below this can be
 /// selected, neither automatically nor manually via the slider.
 pub const MEMORY_MIN_MB: u32 = 3584;
 /// Максимально допустимый объём RAM (MB) / Maximum allowed RAM (MB)
@@ -126,25 +126,25 @@ pub const MEMORY_DEFAULT_MB: u32 = 5120;
 pub const MEMORY_HIGH_SYSTEM_MB: u32 = 16384;
 /// Авто-дефолт RAM на системах с ≥ 16 GB / Auto-default RAM on ≥ 16 GB systems
 pub const MEMORY_HIGH_SYSTEM_DEFAULT_MB: u32 = 6144;
-/// Оптимальный диапазон для модпака NoteBuns (NeoForge 1.21.1, ~97 модов) — используется
+/// Оптимальный диапазон для модпака NoteBuns (NeoForge 1.21.1, ~97 модов), используется
 /// только как подсказка в UI, не влияет на авто-дефолт.
-/// Optimal range for the NoteBuns modpack (NeoForge 1.21.1, ~97 mods) — used only
+/// Optimal range for the NoteBuns modpack (NeoForge 1.21.1, ~97 mods), used only
 /// as a UI hint, does not affect the auto-default.
 pub const MEMORY_OPTIMAL_MIN_MB: u32 = 6144;
 pub const MEMORY_OPTIMAL_MAX_MB: u32 = 8192;
 
 /// Определить дефолтное выделение RAM с учётом объёма памяти системы:
-/// ≥ 16 GB системной RAM — 6144 MB, иначе — 5120 MB.
+/// ≥ 16 GB системной RAM ставим 6144 MB, иначе 5120 MB.
 /// Авто-путь никогда не возвращает меньше MEMORY_DEFAULT_MB (5120).
 /// Determine the default RAM allocation based on total system memory:
 /// ≥ 16 GB of system RAM gets 6144 MB, otherwise 5120 MB.
 /// The auto path never returns less than MEMORY_DEFAULT_MB (5120).
 pub fn default_memory_mb() -> u32 {
-    let total_mb = total_system_memory_mb();
-    if total_mb >= MEMORY_HIGH_SYSTEM_MB {
-        MEMORY_HIGH_SYSTEM_DEFAULT_MB
+    let memory = crate::launcher::tuning::memory();
+    if total_system_memory_mb() >= memory.high_system_mb {
+        memory.high_system_default_mb
     } else {
-        MEMORY_DEFAULT_MB
+        memory.default_mb
     }
 }
 
@@ -179,7 +179,7 @@ impl Default for UserConfig {
 
 impl UserConfig {
     /// Возвращает абсолютный путь к игровой директории.
-    /// Если game_dir не задан — используется ~/.NoteBuns.
+    /// Если game_dir не задан, используется ~/.NoteBuns.
     /// Returns the absolute path to the game directory.
     /// If game_dir is not set, defaults to ~/.NoteBuns.
     pub fn get_absolute_game_dir(&self, app: &AppHandle) -> PathBuf {
@@ -189,14 +189,14 @@ impl UserConfig {
                 // Корень диска папкой игры быть не может.
                 //
                 // Выбрав в диалоге «D:\», игрок раскладывал сборку прямо по
-                // диску вперемешку со своими файлами — и сброс потом сносил
+                // диску вперемешку со своими файлами, и сброс потом сносил
                 // диск целиком. Здесь путь молча углубляется на одну папку:
                 // объяснять это в диалоге поздно, а починить можно тихо.
                 //
                 // A drive root cannot be the game folder.
                 //
                 // Picking "D:\" in the dialog scattered the pack across the
-                // drive among the player's own files — and a reset then wiped
+                // drive among the player's own files, and a reset then wiped
                 // the drive. The path is quietly nested one folder deeper:
                 // explaining it in the dialog would be too late, while fixing it
                 // silently works.
@@ -219,21 +219,22 @@ impl UserConfig {
         // Авто-путь (memory_manual=false): лаунчер сам назначает RAM и НИКОГДА не
         // ставит меньше MEMORY_DEFAULT_MB (5120). Сюда попадают новые конфиги,
         // memory_mb==0, легаси 1024/2048/3072 и устаревший «пол» 4096, оставшийся
-        // после старого clamp'а — всё это не считается ручным выбором.
-        // Ручной путь (memory_manual=true): пользователь явно двигал слайдер —
+        // после старого clamp'а: всё это не считается ручным выбором.
+        // Ручной путь (memory_manual=true): пользователь явно двигал слайдер,
         // разрешён пол MEMORY_MIN_MB (4096) с UI-предупреждением.
         // Auto path (memory_manual=false): the launcher assigns RAM itself and NEVER
         // sets less than MEMORY_DEFAULT_MB (5120). Covers new configs, memory_mb==0,
-        // legacy 1024/2048/3072, and the stale 4096 floor left by the old clamp —
+        // legacy 1024/2048/3072, and the stale 4096 floor left by the old clamp:
         // none of those count as a deliberate user choice.
-        // Manual path (memory_manual=true): the user moved the slider — the
+        // Manual path (memory_manual=true): the user moved the slider, so the
         // MEMORY_MIN_MB (4096) floor is allowed (with a UI warning).
+        let memory = crate::launcher::tuning::memory();
         if self.memory_manual {
-            self.memory_mb = self.memory_mb.clamp(MEMORY_MIN_MB, MEMORY_MAX_MB);
-        } else if self.memory_mb < MEMORY_DEFAULT_MB {
+            self.memory_mb = self.memory_mb.clamp(memory.min_mb, memory.max_mb);
+        } else if self.memory_mb < memory.default_mb {
             self.memory_mb = default_memory_mb();
         } else {
-            self.memory_mb = self.memory_mb.clamp(MEMORY_DEFAULT_MB, MEMORY_MAX_MB);
+            self.memory_mb = self.memory_mb.clamp(memory.default_mb, memory.max_mb);
         }
 
         // Ограничение разрешения / Clamp resolution
@@ -253,7 +254,7 @@ impl UserConfig {
             self.username.truncate(16);
         }
 
-        // Если никнейм короче 3 символов — сбрасываем в пустую строку.
+        // Если никнейм короче 3 символов, сбрасываем в пустую строку.
         // Это предотвращает баг "MissingName", когда пустой ник проходил в JVM аргументы.
         // If username is shorter than 3 chars, reset to empty string.
         // This prevents the "MissingName" bug where an empty nick leaked into JVM args.
@@ -264,8 +265,8 @@ impl UserConfig {
 }
 
 // =============================================================================
-// RemoteConfig — серверные настройки (read-only для пользователя)
-// RemoteConfig — server settings (read-only for the user)
+// RemoteConfig: серверные настройки (read-only для пользователя)
+// RemoteConfig: server settings (read-only for the user)
 // =============================================================================
 // Сохраняется в remote_settings.json. Пользователь НЕ МОЖЕТ их менять через UI или код.
 // Saved to remote_settings.json. The user CANNOT change them via UI or code.
@@ -323,7 +324,7 @@ pub struct RemoteConfig {
 
     /// Зеркала файла с надписями и адресами интерфейса.
     ///
-    /// Пусто — используются встроенные. Список именно здесь, а не в самом
+    /// Пусто значит встроенные. Список именно здесь, а не в самом
     /// ui.json: файл, который сообщает, где искать сам себя, бесполезен, когда
     /// его адрес и перестал работать.
     ///
@@ -378,7 +379,7 @@ pub struct RemoteConfig {
     // as a safety net, see utils::mirrors::resolve_mirrors.
     /// Основание адреса службы разрешений, например `https://auth.example.com`.
     ///
-    /// Пусто — берётся встроенный. Нужно на случай, когда домен сменился:
+    /// Пусто значит встроенный. Нужно на случай, когда домен сменился:
     /// при включённом enforce недоступная служба означает, что на сервер не
     /// попадёт никто, а починка приходит обновлением, которое тоже надо откуда-то
     /// скачать.
@@ -496,8 +497,8 @@ pub fn mark_notice_accepted(app: AppHandle) -> Result<(), String> {
 /// Записывает JSON атомарно: во временный файл рядом, затем переименование.
 ///
 /// `fs::write` сначала обрезает файл до нуля и только потом пишет содержимое.
-/// Если процесс умрёт в этом промежутке — выключение питания, краш, завершение
-/// антивирусом — на диске останется пустой или обрезанный config.json, и все
+/// Если процесс умрёт в этом промежутке (выключение питания, краш, завершение
+/// антивирусом), на диске останется пустой или обрезанный config.json, и все
 /// настройки игрока будут потеряны. Это одна из причин жалоб на «сброс
 /// настроек».
 ///
@@ -507,8 +508,8 @@ pub fn mark_notice_accepted(app: AppHandle) -> Result<(), String> {
 /// Writes JSON atomically: to a temporary file alongside, then renames.
 ///
 /// `fs::write` first truncates the file to zero and only then writes the
-/// content. If the process dies in that window — power loss, crash, termination
-/// by antivirus — a zero-length or truncated config.json is left on disk and all
+/// content. If the process dies in that window (power loss, crash, termination
+/// by antivirus), a zero-length or truncated config.json is left on disk and all
 /// of the player's settings are gone. This is one cause of "settings reset"
 /// complaints.
 ///
@@ -545,14 +546,14 @@ pub(crate) fn write_json_atomic<T: Serialize>(
 /// Читает JSON, переживая повреждённый файл.
 ///
 /// Прежний код глотал ошибку разбора через `.ok()` и молча возвращал значения
-/// по умолчанию — то есть повреждённый файл выглядел для игрока как «настройки
+/// по умолчанию, то есть повреждённый файл выглядел для игрока как «настройки
 /// сбросились сами», без следов в логе и без возможности восстановления.
 /// Теперь повреждённый файл сохраняется рядом как `.corrupt` и пишется warning.
 ///
 /// Reads JSON, surviving a corrupted file.
 ///
 /// The previous code swallowed parse errors via `.ok()` and silently returned
-/// defaults — so to the player a corrupted file looked like "settings reset
+/// defaults, so to the player a corrupted file looked like "settings reset
 /// themselves", with nothing in the log and no way to recover. The corrupted
 /// file is now preserved alongside as `.corrupt` and a warning is logged.
 pub(crate) fn read_json_or_default<T: serde::de::DeserializeOwned + Default>(
@@ -601,9 +602,9 @@ pub fn get_config(app: AppHandle) -> UserConfig {
 
     let before_mb = config.memory_mb;
     config.normalize(); // Фильтруем некорректные данные (память, плохие символы) / Filter invalid data
-    // Если авто-путь поднял устаревший 4 GB (или легаси) до 5/6 GB — сразу
+    // Если авто-путь поднял устаревший 4 GB (или легаси) до 5/6 GB, сразу
     // записываем на диск, чтобы следующий запуск не «видел» старое значение.
-    // If the auto path raised a stale 4 GB (or legacy) value to 5/6 GB — persist
+    // If the auto path raised a stale 4 GB (or legacy) value to 5/6 GB, persist
     // immediately so the next launch does not still "see" the old value.
     if config.memory_mb != before_mb {
         if let Some(p) = path {
@@ -657,22 +658,16 @@ pub struct MemoryInfo {
 /// Returns RAM allocation limits and total system memory.
 #[tauri::command]
 pub fn get_memory_info() -> MemoryInfo {
+    let memory = crate::launcher::tuning::memory();
     MemoryInfo {
-        min_mb: MEMORY_MIN_MB,
-        optimal_min_mb: MEMORY_OPTIMAL_MIN_MB,
-        optimal_max_mb: MEMORY_OPTIMAL_MAX_MB,
-        max_mb: MEMORY_MAX_MB,
+        min_mb: memory.min_mb,
+        optimal_min_mb: memory.optimal_min_mb,
+        optimal_max_mb: memory.optimal_max_mb,
+        max_mb: memory.max_mb,
         default_mb: default_memory_mb(),
         system_total_mb: total_system_memory_mb(),
     }
 }
-
-/// Адреса для получения серверных настроек (основной - GitHub, резервный - сервер Inflexus)
-/// URLs for fetching server settings (primary - GitHub, fallback - Inflexus server)
-const REMOTE_SETTINGS_PRIMARY: &str =
-    "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/settings.json";
-const REMOTE_SETTINGS_FALLBACK: &str =
-    "https://download.inflexus.world/settings.json";
 
 /// Собирает серверные настройки из live.json.
 ///
@@ -726,136 +721,19 @@ fn remote_config_from_live(live: &crate::launcher::live::Live) -> RemoteConfig {
     serde_json::from_value::<RemoteConfig>(serde_json::Value::Object(map)).unwrap_or_default()
 }
 
-/// Накладывает раздел settings единого конфига поверх старого settings.json.
-///
-/// Старый файл остаётся источником для сборок до 5.1.3 и потому продолжает
-/// жить, но спорить с новым ему нельзя: иначе переключатель, выставленный в
-/// config-v6.json, не доехал бы до людей, а именно ради этого он там и лежит.
-///
-/// Недоступный единый конфиг ничего не ломает — остаются значения старого
-/// файла.
-async fn overlay_unified_settings(
-    client: &reqwest::Client,
-    cached: &RemoteConfig,
-    ts: u64,
-    target: &mut serde_json::Value,
-) -> bool {
-    let mirrors = crate::utils::mirrors::resolve_mirrors(
-        &cached.ui_mirrors,
-        crate::launcher::uitext::UI_MIRRORS,
-    );
-    let Some((_, body)) =
-        crate::utils::mirrors::fetch_first_available(client, &mirrors, ts).await
-    else {
-        return false;
-    };
-    let Ok(unified) = serde_json::from_str::<serde_json::Value>(&body) else {
-        return false;
-    };
-    let Some(settings) = unified.get("settings").and_then(|v| v.as_object()) else {
-        return false;
-    };
-    let Some(map) = target.as_object_mut() else {
-        return false;
-    };
-    for (key, value) in settings {
-        map.insert(key.clone(), value.clone());
-    }
-    true
-}
-
-/// Загрузить серверные настройки из удалённого settings.json и сохранить локально.
-/// Вызывается при старте лаунчера. Пользователь НЕ может вызвать запись напрямую.
-/// Fetch server settings from remote settings.json and save locally.
-/// Called on launcher start. User CANNOT trigger a direct write.
 #[tauri::command]
 pub async fn fetch_remote_settings(app: AppHandle) -> Result<RemoteConfig, String> {
-    let client = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(5))
-        .timeout(std::time::Duration::from_secs(15))
-        .user_agent("NoteBuns Launcher")
-        .build()
-        .map_err(|e| format!("HTTP client error: {}", e))?;
-
-    let ts = crate::utils::mirrors::cache_buster();
-
-    // Единый live.json — первый и единственный, когда он доступен. Старая пара
-    // файлов читается только если его нет, поэтому спорить им не с чем.
-    {
-        let cached = get_remote_config(app.clone());
-        if let Some(live) = crate::launcher::live::fetch_live(&cached.settings_mirrors).await {
-            let config = remote_config_from_live(&live);
-            crate::minecraft::gate::set_gate_base(&config.gate_base);
-            if let Ok(path) = get_remote_config_path(&app) {
-                let _ = write_json_atomic(&path, &config);
-            }
-            return Ok(config);
+    let config = match crate::launcher::live::current(&app, true).await {
+        Some((live, _)) => remote_config_from_live(&live),
+        None => {
+            tracing::warn!("[Live] Проверенного live.json нет, работаем на сохранённых настройках");
+            get_remote_config(app.clone())
         }
-    }
-
-    // Зеркала берутся из уже сохранённых настроек: если сервер в прошлый раз
-    // сообщил новый адрес, он будет опрошен и в этот раз — даже когда GitHub
-    // недоступен. Встроенные адреса всегда дописываются в хвост.
-    //
-    // The mirror list comes from the settings already on disk: if the server
-    // announced a new address last time, it is queried this time too — even when
-    // GitHub is unreachable. The built-ins are always appended.
-    let cached = get_remote_config(app.clone());
-    let mirrors = crate::utils::mirrors::resolve_mirrors(
-        &cached.settings_mirrors,
-        crate::utils::mirrors::SETTINGS_MIRRORS,
-    );
-
-    let mut remote: Option<RemoteConfig> = None;
-    if let Some((source, body)) =
-        crate::utils::mirrors::fetch_first_available(&client, &mirrors, ts).await
-    {
-        match serde_json::from_str::<serde_json::Value>(&body) {
-            Ok(mut value) => {
-                let overlaid = overlay_unified_settings(&client, &cached, ts, &mut value).await;
-                match serde_json::from_value::<RemoteConfig>(value) {
-                    Ok(config) => {
-                        tracing::info!(
-                            "Remote settings загружены с {}{}",
-                            source,
-                            if overlaid { " + единый конфиг" } else { "" }
-                        );
-                        remote = Some(config);
-                    }
-                    Err(e) => tracing::warn!("Некорректный settings.json с {}: {}", source, e),
-                }
-            }
-            Err(e) => {
-                tracing::warn!("Некорректный settings.json с {}: {}", source, e);
-            }
-        }
-    }
-
-    let config = remote.unwrap_or_else(|| {
-        tracing::warn!("Не удалось загрузить remote settings, используем локальный кэш / дефолты");
-        // Пытаемся вернуть кэшированные / Try to return cached
-        get_remote_config(app.clone())
-    });
-
-    // Адрес службы разрешений применяем сразу, ещё до сохранения кэша.
-    //
-    // Он берётся и из кэша тоже: если сеть недоступна, а домен когда-то менялся,
-    // лаунчер должен пользоваться последним известным адресом, а не встроенным,
-    // который уже мог перестать существовать.
-    //
-    // The permit service address is applied at once, before the cache is saved.
-    //
-    // It also comes from the cache: if the network is down and the domain has
-    // changed at some point, the launcher must use the last known address rather
-    // than the built-in one, which may no longer exist.
+    };
     crate::minecraft::gate::set_gate_base(&config.gate_base);
-
-    // Сохраняем в remote_settings.json (кэш для оффлайн-режима)
-    // Save to remote_settings.json (cache for offline mode)
     if let Ok(path) = get_remote_config_path(&app) {
         let _ = write_json_atomic(&path, &config);
     }
-
     Ok(config)
 }
 

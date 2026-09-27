@@ -1,19 +1,8 @@
-// =============================================================================
-// Главный компонент приложения / Main Application Component
-// =============================================================================
-// Отвечает за:
-// Responsible for:
-//   - Загрузку удалённых настроек через Rust (fetch_remote_settings)
-//     Loading remote settings via Rust (fetch_remote_settings)
-//   - Установку фонового изображения и флага новостей
-//     Setting background image and news flag
-//   - Отображение модального окна обновления (через GitHub API)
-//     Displaying the update modal (via GitHub API)
-// =============================================================================
-
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getVersion } from "@tauri-apps/api/app";
 import "./App.css";
 import SidebarNav, { type Section } from "./components/sidebar/SidebarNav";
 import Dock from "./components/dock/Dock";
@@ -35,8 +24,21 @@ import SecurityNoticeModal, {
   type SecurityNotice,
 } from "./components/notice/SecurityNoticeModal";
 import { useRemoteConfig } from "./context/RemoteConfigContext";
+import { useLive } from "./context/LiveContext";
+import { useUiText } from "./context/UiTextContext";
+import { readHosts, readPages, readShopMode, readShow, readTimings } from "./live/schema";
+import AnnouncementModal from "./components/notice/AnnouncementModal";
+import CustomPage from "./components/page/CustomPage";
+import UpdateRequiredNotice from "./components/net/UpdateRequiredNotice";
+import { openExternalSafely } from "./utils/safeOpen";
 
-const APP_VERSION = "6.0.4";
+export function useAppVersion(): string {
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    getVersion().then(setVersion).catch(() => {});
+  }, []);
+  return version;
+}
 
 
 function App() {
@@ -45,18 +47,40 @@ function App() {
     getCurrentWindow().show().catch(() => {});
   }, []);
   // Настройки берём из общего контекста. Загрузку/обновление делает провайдер:
-  // сперва мгновенно отдаёт кэш, затем подменяет свежими данными с сервера —
+  // сперва мгновенно отдаёт кэш, затем подменяет свежими данными с сервера,
   // поэтому здесь достаточно просто прочитать актуальное значение.
   // Settings come from the shared context. The provider handles loading/refreshing:
-  // it returns the cache instantly, then swaps in fresh server data — so here we
+  // it returns the cache instantly, then swaps in fresh server data, so here we
   // just read the current value.
   const { config } = useRemoteConfig();
+  const live = useLive();
+  const streamCheckSec = readTimings(live).streamCheckSec;
+  const { link } = useUiText();
+  const appVersion = useAppVersion();
+  const hostList = useMemo(() => readHosts(live), [live]);
+  const hostLogins = hostList.map((h) => h.login).join(",");
+  const [updateRequired, setUpdateRequired] = useState<string | null>(null);
+
+  useEffect(() => {
+    const off = listen<string>("update-required", (e) => {
+      let min = "";
+      try {
+        min = String(JSON.parse(e.payload || "{}").min_version || "");
+      } catch {
+        min = "";
+      }
+      setUpdateRequired(min);
+    });
+    return () => {
+      off.then((f) => f());
+    };
+  }, []);
 
   // Фон лаунчера: серверную картинку применяем ТОЛЬКО после успешной предзагрузки,
-  // иначе битая ссылка оставила бы окно без фона. По умолчанию — локальная картинка.
+  // иначе битая ссылка оставила бы окно без фона. Встроенной картинки нет: до загрузки фон просто тёмный.
   // Launcher background: apply the server image ONLY after a successful preload,
   // otherwise a broken link would leave the window without a background.
-  const [bgUrl, setBgUrl] = useState("/images/note.jpg");
+  const [bgUrl, setBgUrl] = useState("");
   useEffect(() => {
     const remoteBg = config.launcher_bg;
     if (!remoteBg) return;
@@ -65,19 +89,20 @@ function App() {
     probe.src = remoteBg;
   }, [config.launcher_bg]);
 
-  const backgroundImage = `url('${bgUrl}')`;
+  const backgroundImage = bgUrl ? `url('${bgUrl}')` : undefined;
 
   // Уведомление об обработке данных: показывается ровно один раз за всё время.
-  // Пока отметка не прочитана из конфига, окно не показываем вовсе — иначе оно
+  // Пока отметка не прочитана из конфига, окно не показываем вовсе, иначе оно
   // мигнуло бы на долю секунды у тех, кто его уже принял.
   //
   // Data-processing notice: shown exactly once ever. Until the flag is read from
-  // the config the window is not rendered at all — otherwise it would flash for
+  // the config the window is not rendered at all, otherwise it would flash for
   // a split second for people who had already accepted it.
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [noticeMode, setNoticeMode] = useState<"consent" | "review">("consent");
   const [notice, setNotice] = useState<SecurityNotice | null>(null);
   const [section, setSection] = useState<Section>("news");
+  const [openPage, setOpenPage] = useState<string | null>(null);
   const [newsEditorOpen, setNewsEditorOpen] = useState(false);
   const [isEditor, setIsEditor] = useState(false);
   const [newsSeed, setNewsSeed] = useState(0);
@@ -95,10 +120,8 @@ function App() {
   }, []);
 
   useEffect(() => {
-    const hosts = ["cinaminnie", "meowlody_note"];
-    // Отладочный показ эфира: посмотреть, как выглядит чип с ником и точкой, не
-    // дожидаясь настоящего стрима. В релизной сборке условие — ложная
-    // константа, и весь блок из неё вырезается.
+    const hosts = hostLogins ? hostLogins.split(",") : [];
+    if (!hosts.length) return;
     if (import.meta.env.DEV && import.meta.env.VITE_SIM_LIVE) {
       setLiveHosts(hosts);
       return;
@@ -109,12 +132,12 @@ function App() {
         .catch(() => { });
     };
     tick();
-    const id = setInterval(tick, 120000);
+    const id = setInterval(tick, streamCheckSec * 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [hostLogins, streamCheckSec]);
 
   // Сообщение об обновлении. Отметка перезаписывается сразу после чтения,
-  // поэтому следующий запуск сравнивает версию саму с собой и молчит — обещание
+  // поэтому следующий запуск сравнивает версию саму с собой и молчит. Обещание
   // «ровно один раз» держится именно на этом.
   //
   // Ждём ответа о принятом уведомлении: он отличает нового человека от того,
@@ -122,9 +145,9 @@ function App() {
   const [updatedTo, setUpdatedTo] = useState("");
   const closeUpdatedToast = useCallback(() => setUpdatedTo(""), []);
   const markVersion = useCallback((knownUser: boolean) => {
-    const announce = markVersionSeen(localStorage, APP_VERSION, knownUser);
+    const announce = markVersionSeen(localStorage, appVersion, knownUser);
     if (announce) setUpdatedTo(announce);
-  }, []);
+  }, [appVersion]);
 
   // Проверка связи с сервером обновлений живёт в общем состоянии: её ответ
   // нужен и здесь для окна, и нижней панели для кнопки «Играть».
@@ -139,6 +162,7 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
+    if (!appVersion) return;
     invoke<boolean>("is_notice_accepted")
       .then(async (accepted) => {
         // Принятое уведомление означает, что лаунчер у человека не первый раз.
@@ -146,7 +170,7 @@ function App() {
         if (accepted) return;
 
         const loaded = await invoke<SecurityNotice>("fetch_security_notice");
-        // enabled:false — выключатель на стороне сервера, окно не показываем.
+        // enabled:false: выключатель на стороне сервера, окно не показываем.
         // enabled:false is the server-side kill switch, the window stays hidden.
         if (!loaded?.enabled) return;
 
@@ -154,10 +178,10 @@ function App() {
         setNoticeMode("consent");
         setNoticeOpen(true);
       })
-      // Ответа нет — отметку всё равно ставим, иначе следующий запуск объявил
+      // Ответа нет, но отметку всё равно ставим, иначе следующий запуск объявил
       // бы обновлением обычный старт.
       .catch(() => markVersion(false));
-  }, [markVersion]);
+  }, [markVersion, appVersion]);
 
   // Открытие по кнопке «Условия использования» в боковом меню.
   //
@@ -195,6 +219,9 @@ function App() {
   // Показывать блок новостей, если он не отключён в серверных настройках.
   // Show the news block unless it is disabled in server settings.
   const showNews = config.enable_news !== false;
+  const show = readShow(live);
+  const pages = readPages(live);
+  const page = openPage ? pages[openPage] : undefined;
 
   return (
     <div
@@ -206,8 +233,8 @@ function App() {
           The host backdrop over the old picture: the server launcher_bg stays
           underneath in case the host artwork did not load. */}
       <VtuberBackdrop />
-      <OfflineNotice />
-      {updatedTo ? (
+      {show.offlineNotice ? <OfflineNotice /> : null}
+      {updatedTo && show.updatedToast ? (
         <UpdatedToast
           version={updatedTo}
           onWhatsNew={() => {
@@ -219,7 +246,7 @@ function App() {
       ) : null}
       {/* Окно об уведомлении о данных важнее: оно спрашивает согласие, и два
           диалога поверх друг друга человек читать не станет. */}
-      {accessNoticeOpen && access && !noticeOpen ? (
+      {accessNoticeOpen && access && !noticeOpen && show.accessNotice ? (
         <UpdateAccessNotice
           access={access}
           mode={accessState === "blocked" ? "blocked" : "fallback"}
@@ -228,9 +255,13 @@ function App() {
           onClose={closeNotice}
         />
       ) : null}
+      {updateRequired !== null ? (
+        <UpdateRequiredNotice minVersion={updateRequired} onClose={() => setUpdateRequired(null)} />
+      ) : null}
       <PlaySplashOverlay />
-      <AntiCheatBanModal />
-      <KickNoticeModal />
+      {show.anticheatModal ? <AntiCheatBanModal /> : null}
+      {show.kickModal ? <KickNoticeModal /> : null}
+      {!noticeOpen ? <AnnouncementModal /> : null}
       <SecurityNoticeModal
         open={noticeOpen}
         notice={notice}
@@ -241,7 +272,7 @@ function App() {
       <ChangelogModal
         open={changelogOpen}
         onClose={() => setChangelogOpen(false)}
-        currentVersion={APP_VERSION}
+        currentVersion={appVersion}
       />
       <NewsEditor
         open={newsEditorOpen}
@@ -257,6 +288,8 @@ function App() {
         <div className="flex flex-1 min-h-0">
           <SidebarNav
             section={section}
+            openPage={page ? openPage : null}
+            onPage={(id) => setOpenPage(id)}
             onSection={(next) => {
               if (next === "rules") {
                 window.dispatchEvent(new Event("open-terms"));
@@ -266,6 +299,11 @@ function App() {
                 setChangelogOpen(true);
                 return;
               }
+              if (next === "shop" && readShopMode(live) === "external") {
+                openExternalSafely(link("shop", config.link_shop || "https://notebuns.inflexus.world/store"));
+                return;
+              }
+              setOpenPage(null);
               setSection(next);
             }}
             settingsOpen={settingsOpen}
@@ -273,12 +311,15 @@ function App() {
             isEditor={isEditor}
             onNewsEditor={() => setNewsEditorOpen(true)}
             liveHosts={liveHosts}
+            hosts={hostList}
+            appVersion={appVersion}
           />
 
           <div className="flex flex-col flex-1 min-w-0 overflow-hidden relative">
             <main className="flex-1 min-h-0 flex flex-col overflow-hidden px-6 py-4">
-              {section === "news" && showNews && newsVisible && <NewsV6 key={newsSeed} />}
-              {section === "shop" && <ShopPanel />}
+              {page ? <CustomPage page={page} /> : null}
+              {!page && section === "news" && showNews && newsVisible && <NewsV6 key={newsSeed} />}
+              {!page && section === "shop" && <ShopPanel />}
             </main>
             <Dock />
           </div>

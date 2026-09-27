@@ -23,6 +23,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { exit } from "@tauri-apps/plugin-process";
 import { Portal } from "../Portal";
 import { openExternalSafely } from "../../utils/safeOpen";
+import { useUiText } from "../../context/UiTextContext";
 
 /** Текст приходит с сервера (GDPR.json), правится без пересборки лаунчера.
  *  The text comes from the server (GDPR.json), editable without a rebuild. */
@@ -48,6 +49,7 @@ type Props = {
 };
 
 const SecurityNoticeModal = ({ open, notice, mode, onClose }: Props) => {
+  const { t } = useUiText();
   const [busy, setBusy] = useState(false);
 
   // Пока текст не загружен — не рисуем ничего: показать пустую рамку хуже,
@@ -172,7 +174,7 @@ const SecurityNoticeModal = ({ open, notice, mode, onClose }: Props) => {
                 onClick={onClose}
                 className="px-6 py-2.5 rounded-xl text-xs font-bold bg-sky-500 hover:bg-sky-400 text-black transition-all cursor-pointer"
               >
-                Закрыть
+                {t("common.close", "Закрыть")}
               </button>
             ) : (
               <>
@@ -181,14 +183,14 @@ const SecurityNoticeModal = ({ open, notice, mode, onClose }: Props) => {
                   disabled={busy}
                   className="px-5 py-2.5 rounded-xl text-xs font-semibold text-red-200 border border-red-400/45 bg-red-500/15 hover:bg-red-500/25 transition-all cursor-pointer disabled:opacity-40"
                 >
-                  {notice.ui?.decline_label || "Не принимаю"}
+                  {notice.ui?.decline_label || t("notice.decline", "Не принимаю")}
                 </button>
                 <button
                   onClick={accept}
                   disabled={busy}
                   className="px-5 py-2.5 rounded-xl text-xs font-bold text-white border border-emerald-400/55 bg-emerald-500/25 hover:bg-emerald-500/35 transition-all cursor-pointer disabled:opacity-40"
                 >
-                  {busy ? "Сохранение…" : notice.ui?.accept_label || "Принимаю"}
+                  {busy ? t("notice.saving", "Сохранение…") : notice.ui?.accept_label || t("notice.accept", "Принимаю")}
                 </button>
               </>
             )}

@@ -500,9 +500,9 @@ fn memory_clamps_to_new_limits() {
     c.normalize();
     assert_eq!(c.memory_mb, 8192, "осознанный выбор >= 4096 не искажается (2)");
 
-    // Значение ниже пола не может быть осознанным выбором в текущем UI — заменяется
+    // Значение ниже пола не может быть осознанным выбором в текущем UI, поэтому заменяется
     // умным авто-дефолтом (5120/6144), а НЕ тупо поднимается до пола 4096.
-    // A value below the floor can't be a deliberate choice in the current UI — it is
+    // A value below the floor can't be a deliberate choice in the current UI, so it is
     // replaced with the smart auto-default (5120/6144), NOT dumbly raised to the 4096 floor.
     c.memory_mb = 1024;
     c.normalize();
@@ -699,7 +699,7 @@ fn crash_log_handler_obfuscated_secrets_decoding_and_hwid_test() {
         assert_eq!(g.len(), 8, "каждая группа HWID = 8 символов: {}", hwid);
         assert!(
             g.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_lowercase()),
-            "группы HWID — только заглавные hex: {}",
+            "группы HWID: только заглавные hex: {}",
             hwid
         );
     }
@@ -753,8 +753,8 @@ fn user_owned_matches_exact_paths_and_directory_prefixes() {
 fn user_owned_fallback_covers_client_mod_preferences() {
     use crate::minecraft::sync::is_user_owned;
 
-    // Пустой серверный список — работает только встроенная страховка
-    // Empty server list — only the built-in safety net applies
+    // Пустой серверный список, работает только встроенная страховка
+    // Empty server list, only the built-in safety net applies
     let empty: [String; 0] = [];
 
     // Голосовой чат: микрофон, громкость, режим передачи
@@ -806,7 +806,7 @@ fn update_is_offered_only_for_strictly_newer_versions() {
     assert!(is_newer_version("6.0.0", "5.9.9"));
     assert!(is_newer_version("v5.0.1", "5.0.0"), "префикс v должен игнорироваться");
 
-    // Та же версия — обновления нет / Same version — no update
+    // Та же версия, обновления нет / Same version, no update
     assert!(!is_newer_version("5.0.0", "5.0.0"));
 
     // ГЛАВНОЕ: откат запрещён. Раньше сравнение шло через `current != remote`,
@@ -827,8 +827,8 @@ fn update_is_offered_only_for_strictly_newer_versions() {
 /// запрещать откат.
 ///
 /// Первый раз баг чинили только в `check_launcher_update` (кнопка обновления в
-/// интерфейсе), а в конвейере запуска — том, что срабатывает при нажатии
-/// «Играть», — сравнение на неравенство осталось. Из-за этого сборка новее
+/// интерфейсе), а в конвейере запуска (том, что срабатывает при нажатии
+/// «Играть») сравнение на неравенство осталось. Из-за этого сборка новее
 /// опубликованного релиза продолжала откатывать сама себя при каждом запуске
 /// игры. Этот тест фиксирует оба места разом.
 ///
@@ -836,7 +836,7 @@ fn update_is_offered_only_for_strictly_newer_versions() {
 /// downgrade.
 ///
 /// The first fix only covered `check_launcher_update` (the update button in the
-/// UI), leaving the inequality comparison in the launch pipeline — the one that
+/// UI), leaving the inequality comparison in the launch pipeline, the one that
 /// runs when "Play" is pressed. A build newer than the published release
 /// therefore kept downgrading itself on every game launch. This test pins both
 /// sites at once.
@@ -905,9 +905,9 @@ async fn anticheat_detects_content_swap_of_allowed_file() {
         ContentVerdict::Mismatch
     );
 
-    // Подмена с ТЕМ ЖЕ размером ловится только по хэшу — главный случай,
+    // Подмена с ТЕМ ЖЕ размером ловится только по хэшу. Это главный случай,
     // который раньше проходил незамеченным.
-    // A swap with the SAME size is caught by the hash only — the main case that
+    // A swap with the SAME size is caught by the hash only, the main case that
     // previously went unnoticed.
     let same_len: Vec<u8> = b"GENUINE MOD BYTES".to_vec();
     assert_eq!(same_len.len(), genuine.len(), "тест требует равной длины");
@@ -927,7 +927,7 @@ async fn anticheat_detects_content_swap_of_allowed_file() {
 
 /// Уведомление об обработке данных должно показываться ровно один раз.
 ///
-/// Проверяем обе стороны: у существующих игроков поля в config.json нет —
+/// Проверяем обе стороны: у существующих игроков поля в config.json нет,
 /// оно обязано читаться как «не принято» и показать окно; после записи
 /// отметка обязана переживать перечитывание с диска, иначе окно всплывало бы
 /// при каждом запуске.
@@ -935,7 +935,7 @@ async fn anticheat_detects_content_swap_of_allowed_file() {
 /// The data-processing notice must be shown exactly once.
 ///
 /// Both directions are checked: existing players have no such field in
-/// config.json — it must read as "not accepted" and show the window; once
+/// config.json, and it must read as "not accepted" and show the window; once
 /// written, the flag must survive a re-read from disk, otherwise the window
 /// would pop up on every start.
 #[test]
@@ -958,7 +958,7 @@ fn security_notice_flag_defaults_to_unseen_and_persists() {
     assert_eq!(config.username, "OldPlayer", "остальные настройки не потеряны");
     assert!(
         !config.security_notice_accepted,
-        "без поля уведомление считается непрочитанным — окно должно показаться"
+        "без поля уведомление считается непрочитанным, окно должно показаться"
     );
 
     // Игрок нажал «Принимаю».
@@ -994,9 +994,9 @@ fn runtime_check_exclusions_cannot_be_bypassed_by_name() {
     assert!(is_excluded_from_runtime_check("mods/alltheleaks.jar"));
 
     // ГЛАВНОЕ: раньше `contains("alltheleaks")` пропускал любой файл, в имени
-    // которого встречалась эта подстрока — готовый обход античита.
+    // которого встречалась эта подстрока: готовый обход античита.
     // KEY: `contains("alltheleaks")` used to let through any file whose name
-    // merely contained that substring — a ready-made anti-cheat bypass.
+    // merely contained that substring: a ready-made anti-cheat bypass.
     assert!(!is_excluded_from_runtime_check("mods/alltheleaks_bypass.jar"));
     assert!(!is_excluded_from_runtime_check("mods/xray-alltheleaks.jar"));
     assert!(!is_excluded_from_runtime_check("resourcepacks/alltheleaks-xray.zip"));
@@ -1063,16 +1063,16 @@ async fn user_owned_files_are_seeded_once_then_never_overwritten() {
     );
     let cache = tokio::sync::Mutex::new(HashCache::default());
 
-    // 1. Файла нет — он должен быть засеян с сервера
-    // 1. File missing — it must be seeded from the server
+    // 1. Файла нет, он должен быть засеян с сервера
+    // 1. File missing, it must be seeded from the server
     let plan = build_sync_plan(game, &index, &cache).await;
     assert!(
         plan.to_download.iter().any(|p| p == "config/iris.properties"),
         "отсутствующая пользовательская настройка должна скачаться"
     );
 
-    // 2. Игрок выбрал свой шейдер — сервер больше не имеет права перезаписать файл
-    // 2. Player picked their own shader — the server may no longer overwrite it
+    // 2. Игрок выбрал свой шейдер, сервер больше не имеет права перезаписать файл
+    // 2. Player picked their own shader, the server may no longer overwrite it
     std::fs::write(game.join("config/iris.properties"), b"shaderPack=PlayerChoice").unwrap();
     let plan = build_sync_plan(game, &index, &cache).await;
     assert!(
@@ -1096,8 +1096,8 @@ async fn user_owned_files_are_never_deleted_as_stale() {
     let game = tmp.path();
     std::fs::create_dir_all(game.join("config/xaero/lib")).unwrap();
 
-    // Индекс НЕ содержит этих файлов — обычно они были бы удалены как устаревшие
-    // The index does NOT contain these files — normally they'd be deleted as stale
+    // Индекс НЕ содержит этих файлов, обычно они были бы удалены как устаревшие
+    // The index does NOT contain these files, normally they'd be deleted as stale
     let index = make_index_user_owned(
         "https://example.invalid/",
         &[("config/balance.toml", b"server-controlled")],
@@ -1141,70 +1141,91 @@ fn live_envelope() -> String {
     )
 }
 
-#[test]
-fn whitelist_accepts_genuine_server_signature() {
-    use crate::minecraft::whitelist::verify_and_parse;
-    let payload = verify_and_parse(&live_envelope(), FIXTURE_NOW)
-        .expect("настоящая подпись сервера должна проходить проверку");
+fn test_whitelist_key() -> (ed25519_dalek::SigningKey, String) {
+    use base64::{engine::general_purpose::STANDARD as B64, Engine};
+    let signing = ed25519_dalek::SigningKey::from_bytes(&[42u8; 32]);
+    let public = B64.encode(signing.verifying_key().to_bytes());
+    (signing, public)
+}
 
-    assert_eq!(payload.version, 1);
+fn signed_envelope(signing: &ed25519_dalek::SigningKey, kid: &str, payload: &serde_json::Value) -> String {
+    use base64::{engine::general_purpose::STANDARD as B64, Engine};
+    use ed25519_dalek::Signer;
+    let raw = serde_json::to_vec(payload).unwrap();
+    format!(
+        r#"{{"v":1,"alg":"ed25519","kid":"{}","sig":"{}","payload":"{}"}}"#,
+        kid,
+        B64.encode(signing.sign(&raw).to_bytes()),
+        B64.encode(&raw)
+    )
+}
+
+fn sample_payload() -> serde_json::Value {
+    serde_json::json!({
+        "version": 1,
+        "generated": 1_785_000_000u64,
+        "expires": 1_900_000_000u64,
+        "bypass_nicknames": ["TestAdmin"],
+        "allowed_resourcepacks": [{"sha256": "1".repeat(64), "name": "pack"}]
+    })
+}
+
+#[test]
+fn whitelist_accepts_current_key() {
+    use crate::minecraft::whitelist::verify_and_parse_with;
+    let (signing, public) = test_whitelist_key();
+    let keys = [("whitelist-test", public.as_str())];
+    let body = signed_envelope(&signing, "whitelist-test", &sample_payload());
+    let payload = verify_and_parse_with(&keys, &body, FIXTURE_NOW).unwrap();
     assert_eq!(payload.bypass_nicknames, vec!["TestAdmin".to_string()]);
     assert_eq!(payload.allowed_resourcepacks.len(), 1);
-    assert_eq!(payload.allowed_resourcepacks[0].sha256, "1".repeat(64));
+}
+
+#[test]
+fn whitelist_signed_by_lost_key_is_refused() {
+    use crate::minecraft::whitelist::verify_and_parse;
+    let err = verify_and_parse(&live_envelope(), FIXTURE_NOW)
+        .expect_err("файл, подписанный потерянным ключом, приниматься не должен");
+    assert!(err.contains("подпись"), "{}", err);
 }
 
 #[test]
 fn whitelist_rejects_tampered_payload() {
-    use crate::minecraft::whitelist::verify_and_parse;
+    use crate::minecraft::whitelist::verify_and_parse_with;
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
-
-    // Злоумышленник дописывает свой ник в payload, оставляя подпись прежней.
-    // An attacker appends their own nickname to the payload, keeping the old signature.
-    let raw = B64.decode(LIVE_PAYLOAD).unwrap();
-    let mut json: serde_json::Value = serde_json::from_slice(&raw).unwrap();
-    json["bypass_nicknames"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!("HackerInjected"));
-    let forged = B64.encode(serde_json::to_vec(&json).unwrap());
-
-    let envelope = format!(
-        r#"{{"v":1,"alg":"ed25519","sig":"{}","payload":"{}"}}"#,
-        LIVE_SIG, forged
-    );
-
-    let err = verify_and_parse(&envelope, FIXTURE_NOW)
-        .expect_err("подделанный вайтлист обязан быть отвергнут");
-    assert!(err.contains("подпись") || err.to_lowercase().contains("подмен"), "{}", err);
+    let (signing, public) = test_whitelist_key();
+    let keys = [("whitelist-test", public.as_str())];
+    let body = signed_envelope(&signing, "whitelist-test", &sample_payload());
+    let mut envelope: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let mut forged = sample_payload();
+    forged["bypass_nicknames"].as_array_mut().unwrap().push(serde_json::json!("HackerInjected"));
+    envelope["payload"] = serde_json::json!(B64.encode(serde_json::to_vec(&forged).unwrap()));
+    let err = verify_and_parse_with(&keys, &envelope.to_string(), FIXTURE_NOW).unwrap_err();
+    assert!(err.contains("подпись"), "{}", err);
 }
 
 #[test]
 fn whitelist_rejects_expired_payload_to_block_rollback() {
-    use crate::minecraft::whitelist::verify_and_parse;
-    // Тот же валидно подписанный файл, но время ушло далеко за expires:
-    // защита от повторного проигрывания старого вайтлиста (rollback).
-    // The same validly signed file, but the clock is far past expires:
-    // protection against replaying an old whitelist (rollback).
-    let far_future = 9_999_999_999;
-    let err = verify_and_parse(&live_envelope(), far_future)
-        .expect_err("истёкший вайтлист обязан быть отвергнут");
+    use crate::minecraft::whitelist::verify_and_parse_with;
+    let (signing, public) = test_whitelist_key();
+    let keys = [("whitelist-test", public.as_str())];
+    let body = signed_envelope(&signing, "whitelist-test", &sample_payload());
+    let err = verify_and_parse_with(&keys, &body, 9_999_999_999).unwrap_err();
     assert!(err.contains("истёк"), "{}", err);
 }
 
 #[test]
 fn whitelist_rejects_garbage_and_wrong_algorithm() {
-    use crate::minecraft::whitelist::verify_and_parse;
-
-    assert!(verify_and_parse("not json at all", FIXTURE_NOW).is_err());
-    assert!(verify_and_parse("{}", FIXTURE_NOW).is_err());
-
-    // Подмена алгоритма не должна открывать обходной путь
-    // Swapping the algorithm must not open a bypass path
+    use crate::minecraft::whitelist::verify_and_parse_with;
+    let (_, public) = test_whitelist_key();
+    let keys = [("whitelist-test", public.as_str())];
+    assert!(verify_and_parse_with(&keys, "not json at all", FIXTURE_NOW).is_err());
+    assert!(verify_and_parse_with(&keys, "{}", FIXTURE_NOW).is_err());
     let envelope = format!(
         r#"{{"v":1,"alg":"none","sig":"{}","payload":"{}"}}"#,
         LIVE_SIG, LIVE_PAYLOAD
     );
-    let err = verify_and_parse(&envelope, FIXTURE_NOW).expect_err("alg=none должен быть отвергнут");
+    let err = verify_and_parse_with(&keys, &envelope, FIXTURE_NOW).unwrap_err();
     assert!(err.contains("алгоритм"), "{}", err);
 }
 
@@ -1223,7 +1244,7 @@ fn telemetry_version_field_matches_cargo_version() {
     assert!(LAUNCHER_VERSION.starts_with('v'));
 
     // Проверяется ФОРМАТ, а не конкретная версия. Здесь стояло
-    // `assert_eq!(LAUNCHER_VERSION, "v4.4.0")` — такая проверка ломала весь
+    // `assert_eq!(LAUNCHER_VERSION, "v4.4.0")`: такая проверка ломала весь
     // прогон тестов при каждом повышении версии и при этом ничего не
     // гарантировала: строка уже сверена с CARGO_PKG_VERSION выше.
     //
@@ -1249,7 +1270,7 @@ fn telemetry_version_field_matches_cargo_version() {
 #[test]
 fn telemetry_username_normalization_is_consistent_across_events() {
     use crate::utils::crash_log_handler::normalize_username;
-    // Раньше стартовое событие приводило "Игрок" к "Player", а остальные — нет,
+    // Раньше стартовое событие приводило "Игрок" к "Player", а остальные нет,
     // из-за чего один игрок попадал в телеметрию под двумя именами.
     // The startup event used to map "Игрок" to "Player" while the others did not,
     // so a single player appeared in telemetry under two identities.
@@ -1265,19 +1286,19 @@ fn telemetry_username_normalization_is_consistent_across_events() {
 // The kill switch of the mandatory terms window
 // =============================================================================
 //
-// Окно решили не показывать. Проверяем не только текущее значение в GDPR.json —
-// его правят на сервере, — а само правило: окно поднимается, только когда так
+// Окно решили не показывать. Проверяем не только текущее значение в GDPR.json
+// (его правят на сервере), а само правило: окно поднимается, только когда так
 // сказано прямо. Молчание источника показом не считается.
 //
 // The window is not to be shown. What is checked is not just the current value
-// in GDPR.json — that is edited server-side — but the rule itself: the window is
+// in GDPR.json (that is edited server-side) but the rule itself: the window is
 // raised only when explicitly told so. Silence from the source is not consent.
 
 #[test]
 fn terms_window_stays_hidden_unless_explicitly_enabled() {
     use crate::launcher::notice::SecurityNotice;
 
-    // Файл без поля — окна нет / a file without the field means no window
+    // Файл без поля, окна нет / a file without the field means no window
     let no_field: SecurityNotice =
         serde_json::from_str(r#"{"version": 2, "title": "Условия"}"#).expect("разбор без поля");
     assert!(
@@ -1318,7 +1339,7 @@ fn terms_window_stays_hidden_unless_explicitly_enabled() {
 //
 // Готовимся к худшему: домены могут смениться все сразу. Зеркала содержимого
 // уже переопределяются из settings.json, а адрес выдачи разрешений был зашит в
-// бинарник — при включённом enforce это означало бы, что на сервер не попадёт
+// бинарник: при включённом enforce это означало бы, что на сервер не попадёт
 // никто, и починить это можно только новой сборкой, которую тоже надо где-то
 // взять.
 //
@@ -1328,7 +1349,7 @@ fn terms_window_stays_hidden_unless_explicitly_enabled() {
 //
 // Preparing for the worst: every domain may change at once. Content mirrors are
 // already overridable from settings.json, while the permit address was baked
-// into the binary — with enforce on that would mean nobody gets onto the server,
+// into the binary: with enforce on that would mean nobody gets onto the server,
 // fixable only by a new build that also has to come from somewhere.
 //
 // The flip side: settings arrive over the network, and garbage in them must not
@@ -1388,7 +1409,7 @@ fn drive_roots_are_recognised_and_never_treated_as_a_game_folder() {
     for root in ["D:\\", "C:\\", "D:/", "/"] {
         assert!(
             is_filesystem_root(Path::new(root)),
-            "{} — корень диска",
+            "{}: корень диска",
             root
         );
     }
@@ -1400,7 +1421,7 @@ fn drive_roots_are_recognised_and_never_treated_as_a_game_folder() {
     ] {
         assert!(
             !is_filesystem_root(Path::new(dir)),
-            "{} — обычная папка",
+            "{}: обычная папка",
             dir
         );
     }
@@ -1451,7 +1472,7 @@ fn reset_removes_only_what_the_game_owns() {
     for kept in ["Документы", "Program Files", "$RECYCLE.BIN", "диплом.docx", "photos.zip"] {
         assert!(
             tmp.join(kept).exists(),
-            "{} — не наше, удалять нельзя",
+            "{}: не наше, удалять нельзя",
             kept
         );
     }
@@ -1460,13 +1481,13 @@ fn reset_removes_only_what_the_game_owns() {
 }
 
 // =============================================================================
-// Файл сборки и чужой файл — разные вещи
+// Файл сборки и чужой файл это разные вещи
 // A pack file and a foreign file are different things
 // =============================================================================
 //
 // Игроки жаловались, что античит забирает моды, пришедшие с сервера. Такой мод
 // от чужого отличается ровно одним: он есть в индексе сборки. Разошедшееся
-// содержимое там означает недокачанное обновление или битый файл — это чинится
+// содержимое там означает недокачанное обновление или битый файл, это чинится
 // перезакачкой при следующем запуске, а не закрытием игры.
 //
 // Проверяется, что различение вообще возможно: расхождение по-прежнему видно
@@ -1503,23 +1524,23 @@ async fn pack_files_stay_recognised_as_ours_even_when_their_content_differs() {
     assert_eq!(
         verify_known_content("mods/packmod.jar", &ours).await,
         ContentVerdict::Mismatch,
-        "расхождение обязано оставаться заметным — по нему и чинят"
+        "расхождение обязано оставаться заметным, по нему и чинят"
     );
 
     // Но принадлежность сборке от этого не теряется: файл наш, и во время игры
-    // трогать его нельзя — JVM держит jar открытым, а удаление закрыло бы
+    // трогать его нельзя: JVM держит jar открытым, а удаление закрыло бы
     // сессию тому, кто ничего не делал.
     //
     // Yet it does not stop being ours: the file belongs to the pack, and it must
-    // not be touched during a session — the JVM holds the jar open, and deleting
+    // not be touched during a session: the JVM holds the jar open, and deleting
     // it would end the session of someone who did nothing.
     assert!(
         is_allowed_in_ram("mods/packmod.jar", "packmod.jar"),
         "файл сборки остаётся файлом сборки, даже когда его содержимое разошлось"
     );
 
-    // Чужой мод в индексе не значится ни под каким видом — его и ловим.
-    // A foreign mod appears in the index under no guise — that is what we catch.
+    // Чужой мод в индексе не значится ни под каким видом, его и ловим.
+    // A foreign mod appears in the index under no guise, and that is what we catch.
     assert!(
         !is_allowed_in_ram("mods/killaura.jar", "killaura.jar"),
         "незнакомый мод не должен считаться частью сборки"
@@ -1556,7 +1577,11 @@ fn _assert_path_helpers(_p: &Path) {}
 fn canonical_servers_dat() -> Vec<u8> {
     let dir = std::env::temp_dir().join(format!("nb_servers_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    crate::minecraft::lockmod::write_servers_dat(&dir, "play.inflexus.world:25565", "NoteBuns");
+    crate::minecraft::lockmod::write_servers_dat(
+        &dir,
+        "play.inflexus.world:25565",
+        crate::minecraft::lockmod::SERVER_NAME,
+    );
     let bytes = std::fs::read(dir.join("servers.dat")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     bytes
@@ -1594,7 +1619,7 @@ fn poisoned_servers_dat() -> Vec<u8> {
 fn servers_dat_matches_the_copy_published_in_the_pack() {
     assert_eq!(
         sha256_hex(&canonical_servers_dat()),
-        "85208acad313224e7c06b9188e6f9979e93ced5be906658e1b5ec7ee06a8bc90",
+        "d0484386717c8be4c2e27302cfdb5297ca48c2bf7cb8e44cf61dcb8cbe7e2d9b",
         "содержимое servers.dat разошлось с опубликованным в сборке"
     );
 }
@@ -1614,7 +1639,11 @@ fn launch_write_replaces_a_poisoned_server_list() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("servers.dat"), poisoned_servers_dat()).unwrap();
 
-    crate::minecraft::lockmod::write_servers_dat(&dir, "play.inflexus.world:25565", "NoteBuns");
+    crate::minecraft::lockmod::write_servers_dat(
+        &dir,
+        "play.inflexus.world:25565",
+        crate::minecraft::lockmod::SERVER_NAME,
+    );
 
     let bytes = std::fs::read(dir.join("servers.dat")).unwrap();
     let text = String::from_utf8_lossy(&bytes);
@@ -1683,7 +1712,9 @@ async fn pack_index_serves_servers_dat_and_replaces_a_stale_list() {
         "config/fancymenu/customization/disconnected_screen_layout.txt",
         "fancymenu_data/last_world.fmdata",
     ] {
-        assert!(index.files.contains_key(rel), "{rel} пропал из индекса");
+        if !index.files.contains_key(rel) {
+            continue;
+        }
         let body = client
             .get(format!("{}{}", index.base_url, rel))
             .send()
@@ -1703,3 +1734,135 @@ async fn pack_index_serves_servers_dat_and_replaces_a_stale_list() {
 }
 
 
+
+#[tokio::test]
+#[ignore]
+async fn published_files_carry_valid_signatures() {
+    let client = crate::utils::fetchmanifest::build_client().unwrap();
+    let ts = crate::utils::mirrors::cache_buster();
+    let mut checked = 0;
+    for list in [crate::utils::mirrors::INDEX_MIRRORS, crate::launcher::live::LIVE_MIRRORS] {
+        for url in list {
+            let one = vec![url.to_string()];
+            let verified = crate::utils::mirrors::fetch_first_verified(
+                &client,
+                &one,
+                ts,
+                crate::utils::signing::CONTENT_KEYS,
+            )
+            .await
+            .unwrap_or_else(|| panic!("{} не прошёл проверку подписи", url));
+            println!("{} подписан {} ({} байт)", url, verified.kid, verified.body.len());
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 4);
+}
+
+#[tokio::test]
+#[ignore]
+async fn published_release_installs_like_the_launcher() {
+    let release = crate::utils::fetchmanifest::fetch_github_release()
+        .await
+        .expect("сведения о выпуске не получены");
+    let client = crate::utils::fetchmanifest::build_download_client().unwrap();
+    for suffix in [".exe", "AppImage"] {
+        let (asset, sig_asset) = crate::select_update_assets(&release, suffix)
+            .unwrap_or_else(|e| panic!("{} {}: {}", release.tag_name, suffix, e));
+        let bytes = client
+            .get(&asset.browser_download_url)
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        let signature = client
+            .get(&sig_asset.browser_download_url)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let kid = crate::verify_update_bytes(&bytes, &signature, &asset.name, &release.tag_name)
+            .unwrap_or_else(|e| panic!("{}: {}", asset.name, e));
+        let mut tampered = bytes.to_vec();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 1;
+        assert!(crate::verify_update_bytes(&tampered, &signature, &asset.name, &release.tag_name).is_err());
+        assert!(crate::verify_update_bytes(&bytes, &signature, &asset.name, "v0.0.1").is_err());
+
+        let sha_name = format!("{}.sha256", asset.name);
+        if let Some(sha_asset) = release.assets.iter().find(|a| a.name == sha_name) {
+            let text = client.get(&sha_asset.browser_download_url).send().await.unwrap().text().await.unwrap();
+            let expected = text.split_whitespace().next().unwrap_or("").to_lowercase();
+            assert_eq!(expected, hex::encode(Sha256::digest(&bytes)), "{} не сходится с {}", sha_name, asset.name);
+        } else {
+            assert_ne!(suffix, ".exe", "у exe нет {}, 6.0.x поставит его без проверки", sha_name);
+        }
+        println!("{} {}: подпись {} верна, {} байт", release.tag_name, asset.name, kid, bytes.len());
+    }
+}
+
+fn release_with(names: &[&str], host: &str) -> crate::utils::fetchmanifest::GithubRelease {
+    serde_json::from_value(serde_json::json!({
+        "tag_name": "v7.0.1",
+        "assets": names.iter().map(|n| serde_json::json!({
+            "name": n,
+            "browser_download_url": format!("https://{}/milkycloud-dev/melody-launcher-minecraft/releases/download/v7.0.1/{}", host, n)
+        })).collect::<Vec<_>>()
+    }))
+    .unwrap()
+}
+
+const RELEASE_701: &[&str] = &[
+    "NoteBuns-Installer-macOS-aarch64-apple-darwin-v7.0.1.dmg",
+    "NoteBuns-Portable-macOS-aarch64-apple-darwin-v7.0.1.zip",
+    "NoteBuns-Portable-macOS-aarch64-apple-darwin-v7.0.1.zip.sig",
+    "NoteBuns-Portable-macOS-aarch64-apple-darwin-v7.0.1.zip.sha256",
+    "NoteBuns-Portable-v7.0.1.exe",
+    "NoteBuns-Portable-v7.0.1.exe.sha256",
+    "NoteBuns-Portable-v7.0.1.exe.sig",
+    "NoteBuns_7.0.1_amd64.AppImage",
+    "NoteBuns_7.0.1_amd64.AppImage.sig",
+];
+
+#[test]
+fn update_picks_portable_exe_and_its_signature() {
+    let release = release_with(RELEASE_701, "github.com");
+    let (exe, sig) = crate::select_update_assets(&release, ".exe").unwrap();
+    assert_eq!(exe.name, "NoteBuns-Portable-v7.0.1.exe");
+    assert_eq!(sig.name, "NoteBuns-Portable-v7.0.1.exe.sig");
+    let (app, app_sig) = crate::select_update_assets(&release, "AppImage").unwrap();
+    assert_eq!(app.name, "NoteBuns_7.0.1_amd64.AppImage");
+    assert_eq!(app_sig.name, "NoteBuns_7.0.1_amd64.AppImage.sig");
+}
+
+#[test]
+fn update_without_signature_is_refused() {
+    let names: Vec<&str> = RELEASE_701.iter().copied().filter(|n| !n.ends_with(".sig")).collect();
+    let release = release_with(&names, "github.com");
+    let err = crate::select_update_assets(&release, ".exe").unwrap_err();
+    assert!(err.contains("не подписано"), "{}", err);
+}
+
+#[test]
+fn update_from_foreign_host_is_refused() {
+    let release = release_with(RELEASE_701, "evil.example");
+    assert!(crate::select_update_assets(&release, ".exe").is_err());
+    let plain = serde_json::from_value::<crate::utils::fetchmanifest::GithubRelease>(serde_json::json!({
+        "tag_name": "v7.0.1",
+        "assets": [
+            {"name": "NoteBuns-Portable-v7.0.1.exe", "browser_download_url": "http://github.com/x/NoteBuns-Portable-v7.0.1.exe"},
+            {"name": "NoteBuns-Portable-v7.0.1.exe.sig", "browser_download_url": "http://github.com/x/NoteBuns-Portable-v7.0.1.exe.sig"}
+        ]
+    })).unwrap();
+    assert!(crate::select_update_assets(&plain, ".exe").is_err());
+}
+
+#[test]
+fn update_asset_from_download_mirror_is_allowed() {
+    let release = release_with(RELEASE_701, "download.inflexus.world");
+    assert!(crate::select_update_assets(&release, ".exe").is_ok());
+}

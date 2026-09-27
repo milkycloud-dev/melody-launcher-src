@@ -1,21 +1,9 @@
-// =============================================================================
-// Полноэкранный сплэш: алмазы вылетают из кнопки «Играть» и падают вниз
-// Full-screen splash: diamonds burst from the "Play" button and fall down
-// =============================================================================
-//
-// Раньше блоки летели «в лицо» через фейковую глубину Z. Теперь физика обычная,
-// экранная: начальный выброс вверх-в стороны, затем постоянное ускорение вниз.
-// Так движение читается как настоящее падение, а не как наезд камеры.
-//
-// Blocks used to fly "into the face" through a fake Z depth. The physics is now
-// plain screen-space: an initial upward/outward burst, then constant downward
-// acceleration. That reads as real falling instead of a camera dolly.
-// =============================================================================
-
 import { useEffect, useRef } from "react";
 import { Portal } from "../Portal";
+import { useLive } from "../../context/LiveContext";
+import { readDecor, spriteUrl } from "../../live/schema";
 
-interface DiamondParticle {
+interface Particle {
   x: number;
   y: number;
   /** Скорость в пикселях за кадр при 60 FPS / Speed in px per frame at 60 FPS */
@@ -31,29 +19,24 @@ interface DiamondParticle {
  *  Gravity, px per frame² at 60 FPS. */
 const GRAVITY = 0.42;
 
-/** Сопротивление воздуха по горизонтали: разлёт затухает, падение — нет.
+/** Сопротивление воздуха по горизонтали: разлёт затухает, падение нет.
  *  Horizontal drag: the spread decays, the fall does not. */
 const DRAG = 0.992;
-
-const PARTICLE_COUNT = 90;
 
 export default function PlaySplashOverlay() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textureRef = useRef<HTMLImageElement | null>(null);
 
-  // Оригинальная 16×16 текстура предмета «алмаз» (assets/minecraft/textures/
-  // item/diamond.png, 1.21.8), вшита в Base64: сетевой запрос за картинкой
-  // успел бы не всегда, а без текстуры алмаз не рисуется вовсе.
-  //
-  // The original 16x16 diamond item texture (assets/minecraft/textures/item/
-  // diamond.png, 1.21.8), inlined as Base64: a network request would not always
-  // make it in time, and without the texture nothing is drawn at all.
+  const live = useLive();
+  const burst = readDecor(live, "click_burst");
+  const settings = useRef(burst);
+  settings.current = burst;
+
   useEffect(() => {
     const img = new Image();
-    img.src =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAMAAAAoLQ9TAAAAIVBMVEUAAAD////V//ah++hK7dks4NggxbUaqqcckZoRcnoUXlN/hNeyAAAAAXRSTlMAQObYZgAAAFxJREFUeNqNjzkOxDAMAyORS1n8/4MXyGEnQIpMN1Po2L7S3f3wiMi+O4mUbw4kKK8QGUl6OQmUyldIAhgrhABw1BWSrKqSxjnELEmqucW/I2Ae4kEC8jbxzvubfzBNAqq5tnU2AAAAAElFTkSuQmCC';
+    img.src = spriteUrl(burst.sprite);
     textureRef.current = img;
-  }, []);
+  }, [burst.sprite]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -64,13 +47,14 @@ export default function PlaySplashOverlay() {
     let animId: number;
     let running = false;
     let lastTime = 0;
-    let particles: DiamondParticle[] = [];
+    let particles: Particle[] = [];
 
     const triggerBurst = () => {
+      if (!settings.current.enabled || settings.current.count <= 0) return;
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
 
-      // Точка выброса — центр кнопки «Играть».
+      // Точка выброса: центр кнопки «Запустить».
       //
       // Раньше координаты были долями окна и указывали на левую панель, где
       // кнопка стояла в старом макете. Теперь она внизу по центру, и точка
@@ -86,17 +70,17 @@ export default function PlaySplashOverlay() {
       }
 
       // Скорость выброса берём от высоты окна, а не константой: иначе на
-      // высоком экране дуга получалась низкой, а на низком алмазы улетали
+      // высоком экране дуга получалась низкой, а на низком спрайты улетали
       // за верхний край.
       // Launch speed is derived from the window height instead of a constant:
       // otherwise the arc looked flat on a tall screen, and on a short one the
-      // diamonds shot past the top edge.
+      // sprites shot past the top edge.
       const vMax = Math.sqrt(2 * GRAVITY * canvas.height * 0.7);
 
-      for (let i = 0; i < PARTICLE_COUNT; i++) {
-        // Разлёт веером вверх: угол от -160° до -20°, чтобы ни один алмаз
+      for (let i = 0; i < settings.current.count; i++) {
+        // Разлёт веером вверх: угол от -160° до -20°, чтобы ни один спрайт
         // не стартовал строго вниз и все успели описать дугу.
-        // Fan-shaped upward spread: -160° to -20°, so no diamond starts straight
+        // Fan-shaped upward spread: -160° to -20°, so no sprite starts straight
         // down and every one has room to arc.
         const angle = (-160 + Math.random() * 140) * (Math.PI / 180);
         const speed = vMax * (0.45 + Math.random() * 0.55);
@@ -113,8 +97,8 @@ export default function PlaySplashOverlay() {
         });
       }
 
-      // Цикл мог остановиться после прошлого залпа — поднимаем его снова.
-      // The loop may have stopped after the previous burst — start it again.
+      // Цикл мог остановиться после прошлого залпа, поднимаем его снова.
+      // The loop may have stopped after the previous burst, so start it again.
       if (!running) {
         running = true;
         lastTime = performance.now();
@@ -137,9 +121,9 @@ export default function PlaySplashOverlay() {
         return;
       }
 
-      // Шаг в единицах кадра при 60 FPS. Без него на мониторе 144 Гц алмазы
-      // падали бы вдвое медленнее, а на 30 FPS — вдвое быстрее.
-      // Step in 60-FPS frame units. Without it diamonds would fall half as fast
+      // Шаг в единицах кадра при 60 FPS. Без него на мониторе 144 Гц спрайты
+      // падали бы вдвое медленнее, а на 30 FPS вдвое быстрее.
+      // Step in 60-FPS frame units. Without it sprites would fall half as fast
       // on a 144 Hz monitor and twice as fast at 30 FPS.
       // Ограничение сверху спасает от скачка после сворачивания окна, когда
       // requestAnimationFrame не вызывается и накапливается большой разрыв.
@@ -167,12 +151,12 @@ export default function PlaySplashOverlay() {
         p.rotation += p.vRot * dt;
 
         // Гаснут у самого низа. Порог намеренно ниже точки выброса (0.80):
-        // иначе алмаз начинал таять сразу же, едва пойдя вниз, и падения было
-        // не видно — только взлёт.
+        // иначе спрайт начинал таять сразу же, едва пойдя вниз, и падения было
+        // не видно, только взлёт.
         //
         // They fade right at the bottom. The threshold is deliberately below
-        // the launch point (0.80): otherwise a diamond started dissolving the
-        // moment it turned downward and the fall was invisible — only the rise.
+        // the launch point (0.80): otherwise a sprite started dissolving the
+        // moment it turned downward and the fall was invisible, only the rise.
         if (p.y > canvas.height * 0.95) {
           p.alpha -= 0.05 * dt;
         }
@@ -183,12 +167,12 @@ export default function PlaySplashOverlay() {
         }
 
         // Без загруженной текстуры блок не рисуется вовсе. Раньше здесь была
-        // запасная заливка сплошным цветом — те самые «слаймы», мелькавшие
-        // пока текстура не подгрузилась. Пропустить кадр незаметно, цветной
-        // квадрат вместо блока — заметно сразу.
+        // запасная заливка сплошным цветом: те самые «слаймы», мелькавшие,
+        // пока текстура не подгрузилась. Пропустить кадр незаметно, а цветной
+        // квадрат вместо блока видно сразу.
         //
         // Without a loaded texture the block is not drawn at all. This used to
-        // fall back to a solid colour fill — the "slime" squares that flashed
+        // fall back to a solid colour fill: the "slime" squares that flashed
         // while the texture was still loading. Skipping a frame goes unnoticed;
         // a coloured square instead of a block does not.
         if (!ready) continue;

@@ -96,7 +96,8 @@ pub fn validate_jre(jre_dir: &Path) -> bool {
         String::from_utf8_lossy(&output.stdout)
     );
 
-    let ok = text.contains(JAVA_VERSION_LINE) && text.contains(JAVA_RUNTIME_MARKER);
+    let java = crate::launcher::tuning::java();
+    let ok = text.contains(&java.version_line) && text.contains(&java.runtime_marker);
     if !ok {
         tracing::warn!(
             "Валидация Java не прошла. Ожидалось: '{}' + '{}'. Получено: {}",

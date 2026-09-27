@@ -42,7 +42,7 @@ pub static ACTIVE_MINECRAFT_PID: AtomicU32 = AtomicU32::new(0);
 /// же файлам уже способен их испортить.
 static LAUNCH_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
-/// Пропуск на один проход пайплайна. Освобождается сам на любом выходе —
+/// Пропуск на один проход пайплайна. Освобождается сам на любом выходе,
 /// включая ранний возврат по ошибке, где `store(false)` легко забыть.
 struct LaunchSlot;
 
@@ -66,7 +66,7 @@ impl Drop for LaunchSlot {
 /// Записанный PID сам по себе не доказательство: наблюдающая задача может выйти
 /// раньше, чем обнулит его, и тогда номер остался бы висеть до перезапуска
 /// лаунчера, навсегда запретив запуск. Поэтому номер проверяется у системы, а
-/// мёртвый — стирается.
+/// мёртвый стирается.
 pub fn game_is_running() -> bool {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
@@ -94,7 +94,7 @@ pub fn game_is_running() -> bool {
 /// Идёт ли игра, запущенная мимо этого запуска лаунчера.
 ///
 /// Свой номер процесса живёт только в памяти: если лаунчер перезапускали, пока
-/// игра шла — обновлением или руками, — новый запуск о ней ничего не знает и
+/// игра шла (обновлением или руками), новый запуск о ней ничего не знает и
 /// идёт писать в файлы, которые она держит. Поэтому спрашиваем систему: есть ли
 /// java, работающая в нашей игровой папке.
 fn foreign_game_running(app: &AppHandle) -> bool {
@@ -114,12 +114,12 @@ fn foreign_game_running(app: &AppHandle) -> bool {
 /// Второй проход пайплайна пишет в те же файлы сборки, которые держит открытыми
 /// работающая JVM. Запись падает с «Отказано в доступе», и игрок видел жалобу на
 /// права там, где на самом деле нельзя запускать игру дважды.
-fn second_launch_refusal(game_running: bool, launch_busy: bool) -> Option<&'static str> {
+fn second_launch_refusal(game_running: bool, launch_busy: bool) -> Option<String> {
     if game_running {
-        return Some("Игра уже запущена. Закройте её, прежде чем запускать снова.");
+        return Some(crate::launcher::tuning::text("launch.already_running", "Игра уже запущена. Закройте её, прежде чем запускать снова."));
     }
     if launch_busy {
-        return Some("Запуск уже идёт — дождитесь его окончания.");
+        return Some(crate::launcher::tuning::text("launch.in_progress", "Запуск уже идёт, дождитесь его окончания."));
     }
     None
 }
@@ -127,7 +127,7 @@ fn second_launch_refusal(game_running: bool, launch_busy: bool) -> Option<&'stat
 /// Завершает процесс игры и его потомков.
 ///
 /// Раньше здесь запускался `taskkill /F /T` (и `kill`/`pkill` на Unix). Запуск
-/// внешней утилиты-убийцы процессов — классический признак вредоносного ПО для
+/// внешней утилиты-убийцы процессов: классический признак вредоносного ПО для
 /// эвристик антивирусов, из-за чего лаунчер попадал в ложные срабатывания.
 /// Теперь завершение идёт через нативный API ОС (TerminateProcess/kill(2))
 /// силами sysinfo: без порождения сторонних процессов и без консольных окон.
@@ -251,9 +251,9 @@ pub struct NewsSlide {
     pub link: String,
 }
 
-/// Тип новостной карточки: обычная ("card", по умолчанию — для старых записей
+/// Тип новостной карточки: обычная ("card", по умолчанию для старых записей
 /// без поля `type`) или горизонтальный прокрут из нескольких слайдов ("carousel").
-/// News card type: a regular card ("card", the default — for legacy records
+/// News card type: a regular card ("card", the default for legacy records
 /// without a `type` field) or a horizontal scroll/carousel of multiple slides
 /// ("carousel").
 fn default_news_type() -> String {
@@ -386,7 +386,8 @@ pub fn shutdown_launcher(app: &AppHandle) {
 
     tauri::async_runtime::spawn(async move {
         let _ = utils::crash_log_handler::on_app_exit(&nick).await;
-        if had_game {
+        let gate = crate::launcher::tuning::gate();
+        if had_game && gate.enabled && gate.revoke_on_exit {
             let hwid = utils::crash_log_handler::generate_hwid();
             if let Err(e) = minecraft::gate::revoke_entry_permit(&nick, &hwid).await {
                 tracing::warn!("[Gate] Отзыв при закрытии не удался: {}", e);
@@ -417,7 +418,7 @@ pub fn hide_main_window(app: &AppHandle) {
     }
 }
 
-/// Полностью убрать окно из панели задач — только по явной команде из трея.
+/// Полностью убрать окно из панели задач только по явной команде из трея.
 ///
 /// Обычное сворачивание оставляет лаунчер в панели задач, как любое приложение.
 /// Прятать его туда самому нельзя: человек ищет окно там, где привык, а не в
@@ -442,7 +443,7 @@ fn get_last_error() -> String {
 /// Что лаунчер знает о своей способности обновиться.
 ///
 /// Отдельно от самой проверки обновления: та отвечает «есть ли новая версия», а
-/// эта — «сможем ли мы вообще её получить». Разница важна для игрока, у которого
+/// эта отвечает «сможем ли мы вообще её получить». Разница важна для игрока, у которого
 /// доступ к GitHub закрыт: он годами сидит на старой сборке и не понимает, что
 /// обновления просто не доезжают.
 #[derive(serde::Serialize, Clone, Default)]
@@ -455,7 +456,7 @@ pub struct UpdateAccess {
     pub current: String,
     /// Известная версия строго новее установленной.
     pub newer: bool,
-    /// Короткая причина отказа — для журнала и окна.
+    /// Короткая причина отказа для журнала и окна.
     pub detail: String,
 }
 
@@ -465,7 +466,7 @@ async fn check_update_access(app: AppHandle) -> UpdateAccess {
     let current = app.package_info().version.to_string();
 
     // Обе проверки идут разом, а не по очереди. Порознь на мёртвой связи они
-    // складывают свои ожидания, и окно появляется через минуту с лишним — когда
+    // складывают свои ожидания, и окно появляется через минуту с лишним, когда
     // человек уже нажал «Играть» и решил, что лаунчер сломался.
     let ((github, detail), release) = tokio::join!(
         utils::fetchmanifest::probe_github(),
@@ -559,10 +560,56 @@ pub(crate) fn is_newer_version(candidate: &str, current: &str) -> bool {
     parse_version(candidate) > parse_version(current)
 }
 
-/// Скачать и установить обновление лаунчера (Windows/Linux).
-/// Эта функция запускается, когда версия в манифесте GitHub новее локальной версии.
-/// После успешного скачивания, лаунчер создает временный скрипт (.bat или .sh)
-/// который закрывает старый лаунчер, заменяет файл и запускает новый лаунчер.
+fn release_url_allowed(url: &str) -> bool {
+    const HOSTS: &[&str] = &[
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "download.inflexus.world",
+    ];
+    match url::Url::parse(url) {
+        Ok(parsed) => {
+            parsed.scheme() == "https"
+                && parsed.host_str().map(|h| HOSTS.contains(&h)).unwrap_or(false)
+        }
+        Err(_) => false,
+    }
+}
+
+pub(crate) fn select_update_assets<'a>(
+    release: &'a utils::fetchmanifest::GithubRelease,
+    suffix: &str,
+) -> Result<(&'a utils::fetchmanifest::GithubAsset, &'a utils::fetchmanifest::GithubAsset), String> {
+    let update_asset = release
+        .assets
+        .iter()
+        .find(|a| a.name.ends_with(suffix))
+        .ok_or_else(|| crate::launcher::tuning::text("update.no_asset", "В релизе на GitHub отсутствует файл для вашей ОС"))?;
+    if !release_url_allowed(&update_asset.browser_download_url) {
+        return Err(crate::launcher::tuning::text("update.bad_host", "Адрес обновления не из списка разрешённых, установка отменена"));
+    }
+    let sig_name = format!("{}.sig", update_asset.name);
+    let sig_asset = release
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case(&sig_name))
+        .ok_or_else(|| crate::launcher::tuning::text("update.unsigned", "Обновление не подписано, установка отменена"))?;
+    if !release_url_allowed(&sig_asset.browser_download_url) {
+        return Err(crate::launcher::tuning::text("update.bad_sig_host", "Адрес подписи обновления не из списка разрешённых"));
+    }
+    Ok((update_asset, sig_asset))
+}
+
+pub(crate) fn verify_update_bytes(
+    bytes: &[u8],
+    signature: &str,
+    asset_name: &str,
+    version: &str,
+) -> Result<String, String> {
+    utils::signing::verify_release(utils::signing::RELEASE_KEYS, bytes, signature, asset_name, version)
+        .map_err(|e| crate::launcher::tuning::text_with("update.bad_signature", "Подпись обновления не прошла проверку ({error}), установка отменена", &[("error", &e)]))
+}
+
 async fn perform_launcher_update(
     app: &AppHandle, release: &utils::fetchmanifest::GithubRelease,
 ) -> Result<(), String> {
@@ -575,76 +622,11 @@ async fn perform_launcher_update(
     #[cfg(target_os = "linux")]
     let suffix = "AppImage";
 
-    let update_asset = release
-        .assets
-        .iter()
-        .find(|a| a.name.ends_with(suffix))
-        .ok_or_else(|| "В релизе на GitHub отсутствует файл для вашей ОС".to_string())?;
-
+    let (update_asset, sig_asset) = select_update_assets(release, suffix)?;
     let update_url = update_asset.browser_download_url.clone();
 
-    // Контрольная сумма релиза публикуется CI как sidecar-ассет "<имя>.sha256".
-    // Если он есть — проверка обязательна и несовпадение прерывает обновление.
-    // Старые релизы без sidecar продолжают обновляться (с предупреждением в логе),
-    // иначе клиенты на старых версиях потеряли бы возможность обновиться.
-    //
-    // The release checksum is published by CI as a "<name>.sha256" sidecar asset.
-    // When present, verification is mandatory and a mismatch aborts the update.
-    // Legacy releases without the sidecar still update (with a logged warning),
-    // otherwise clients on old versions could never update again.
-    let sha_asset_name = format!("{}.sha256", update_asset.name);
-    let expected_sha: Option<String> = match release
-        .assets
-        .iter()
-        .find(|a| a.name.eq_ignore_ascii_case(&sha_asset_name))
-    {
-        Some(sha_asset) => {
-            let client = utils::fetchmanifest::build_client()?;
-            let text = client
-                .get(&sha_asset.browser_download_url)
-                .send()
-                .await
-                .map_err(|e| format!("Ошибка загрузки контрольной суммы: {}", e))?
-                .text()
-                .await
-                .map_err(|e| format!("Ошибка чтения контрольной суммы: {}", e))?;
-
-            // Формат sha256sum: "<hex>  <имя файла>" либо просто "<hex>".
-            // sha256sum format: "<hex>  <filename>" or a bare "<hex>".
-            let digest = text
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_lowercase();
-
-            if digest.len() != 64 || !digest.chars().all(|c| c.is_ascii_hexdigit()) {
-                return Err("Некорректный формат контрольной суммы обновления".to_string());
-            }
-            Some(digest)
-        }
-        None => {
-            tracing::warn!(
-                "[Update] Релиз {} не содержит {} — обновление устанавливается без проверки целостности",
-                release.tag_name,
-                sha_asset_name
-            );
-            None
-        }
-    };
-
-    // Получаем абсолютный путь к текущему исполняемому файлу лаунчера
     let current_exe = std::env::current_exe()
         .map_err(|e| format!("Не удалось определить путь к лаунчеру: {}", e))?;
-
-    // Новый файл кладём РЯДОМ с текущим лаунчером, а не в системный Temp.
-    // Переименование атомарно только в пределах одного тома, а Temp часто живёт
-    // на другом диске — тогда «атомарная» замена молча превращается в копирование.
-    //
-    // The new file is staged NEXT TO the current launcher, not in the system
-    // Temp directory. A rename is atomic only within one volume, and Temp often
-    // lives on a different drive, which silently turns the "atomic" swap into a
-    // copy.
     let install_dir = current_exe
         .parent()
         .ok_or_else(|| "Не удалось определить папку лаунчера".to_string())?
@@ -652,49 +634,43 @@ async fn perform_launcher_update(
     let update_path = install_dir.join("NoteBuns.update.new");
     let backup_path = install_dir.join("NoteBuns.update.old");
 
-    emit_launch(app, "Скачивание обновления...", 10);
+    emit_launch(app, crate::launcher::tuning::text("launch.update_download", "Скачивание обновления..."), 10);
 
     let client = utils::fetchmanifest::build_download_client()?;
     let resp = client
         .get(&update_url)
         .send()
         .await
-        .map_err(|e| format!("Ошибка загрузки обновления: {}", e))?;
-
+        .map_err(|e| crate::launcher::tuning::text_with("update.download_error", "Ошибка загрузки обновления: {error}", &[("error", &e.to_string())]))?;
     if !resp.status().is_success() {
         return Err(format!("Сервер вернул ошибку: {}", resp.status()));
     }
-
     let bytes = resp
         .bytes()
         .await
         .map_err(|e| format!("Ошибка чтения обновления: {}", e))?;
 
+    emit_launch(app, crate::launcher::tuning::text("launch.update_verify", "Проверка подписи обновления..."), 12);
+    let signature = client
+        .get(&sig_asset.browser_download_url)
+        .send()
+        .await
+        .map_err(|e| format!("Подпись обновления не скачана: {}", e))?
+        .text()
+        .await
+        .map_err(|e| format!("Подпись обновления не прочитана: {}", e))?;
+    let kid = verify_update_bytes(&bytes, &signature, &update_asset.name, &release.tag_name)?;
+    tracing::info!("[Update] {} подписан ключом {}", update_asset.name, kid);
+
     tokio::fs::write(&update_path, &bytes)
         .await
         .map_err(|e| format!("Ошибка сохранения обновления: {}", e))?;
 
-    // Проверка SHA-256 обновления (если доступна)
-    // Verify SHA-256 of the update (if available)
-    if let Some(sha) = expected_sha {
-        if !sha.is_empty() {
-            emit_launch(app, "Проверка обновления...", 12);
-            let valid = crate::utils::hash::verify_hash(update_path.to_str().unwrap_or(""), &sha)
-                .await
-                .unwrap_or(false);
+    emit_launch(app, crate::launcher::tuning::text("launch.update_apply", "Применение обновления..."), 14);
 
-            if !valid {
-                let _ = tokio::fs::remove_file(&update_path).await;
-                return Err("Контрольная сумма обновления лаунчера не совпала".to_string());
-            }
-        }
-    }
-
-    emit_launch(app, "Применение обновления...", 14);
-
-    // На macOS ассет релиза — это .zip с бандлом NoteBuns.app, а current_exe()
+    // На macOS ассет релиза это .zip с бандлом NoteBuns.app, а current_exe()
     // указывает внутрь бандла (NoteBuns.app/Contents/MacOS/NoteBuns).
-    // Переименовать ZIP-архив поверх исполняемого файла — значит уничтожить
+    // Переименовать ZIP-архив поверх исполняемого файла значит уничтожить
     // установку: бандл останется на месте, но внутри будет лежать архив.
     // Подмена бандла целиком требует отдельной логики (распаковка, замена
     // директории, снятие карантина), которой здесь нет.
@@ -710,8 +686,7 @@ async fn perform_launcher_update(
     {
         let _ = std::fs::remove_file(&update_path);
         return Err(
-            "Автообновление на macOS пока не поддерживается — скачайте новую версию вручную со страницы релизов"
-                .to_string(),
+            crate::launcher::tuning::text("update.macos", "Автообновление на macOS пока не поддерживается, скачайте новую версию вручную со страницы релизов"),
         );
     }
 
@@ -729,7 +704,7 @@ async fn perform_launcher_update(
     //
     // Раньше здесь создавался временный .bat/.sh, который запускался через
     // `cmd /C`. Связка «скачать файл -> записать скрипт в Temp -> запустить его
-    // интерпретатором -> подменить свой собственный .exe» — это в точности
+    // интерпретатором -> подменить свой собственный .exe» в точности повторяет
     // поведение дроппера, и именно она давала антивирусные ложные срабатывания.
     //
     // Windows не даёт перезаписать запущенный .exe, но РАЗРЕШАЕТ его
@@ -757,14 +732,14 @@ async fn perform_launcher_update(
         // Roll back: put the previous launcher back, otherwise the installation
         // is left with no executable at all.
         let _ = std::fs::rename(&backup_path, &current_exe);
-        return Err(format!("Не удалось установить обновление: {}", e));
+        return Err(crate::launcher::tuning::text_with("update.install_error", "Не удалось установить обновление: {error}", &[("error", &e.to_string())]));
     }
 
     // Новому процессу передаётся PID текущего, чтобы он дождался его смерти.
     //
     // Без этого срабатывает плагин single-instance: новый лаунчер стартует,
     // видит ещё живой старый процесс, передаёт ему аргументы и немедленно
-    // завершается. Следом старый делает app.exit(0) — и у игрока не остаётся
+    // завершается. Следом старый делает app.exit(0), и у игрока не остаётся
     // ни одного запущенного лаунчера. Обновление на диске при этом применено,
     // поэтому баг выглядит как «кнопка обновления просто закрывает программу».
     // В прежнем .bat ту же роль играл `timeout /t 2`.
@@ -773,7 +748,7 @@ async fn perform_launcher_update(
     //
     // Without this the single-instance plugin kicks in: the new launcher starts,
     // sees the still-running old process, forwards its arguments to it and exits
-    // immediately. The old one then calls app.exit(0) — leaving the player with
+    // immediately. The old one then calls app.exit(0), leaving the player with
     // no running launcher at all. The update is applied on disk, so the bug
     // looks like "the update button just closes the program". The old .bat used
     // `timeout /t 2` for the same purpose.
@@ -799,7 +774,7 @@ const UPDATE_HANDOVER_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 ///
 /// Вызывается ДО сборки Tauri, то есть до инициализации плагина single-instance:
 /// к моменту его проверки старый процесс уже мёртв и конфликта экземпляров нет.
-/// Таймаут страхует от зависшего предшественника — лучше показать второе окно,
+/// Таймаут страхует от зависшего предшественника: лучше показать второе окно,
 /// чем не запуститься вовсе.
 ///
 /// Waits for the predecessor process to exit after a self-update.
@@ -807,7 +782,7 @@ const UPDATE_HANDOVER_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 /// Called BEFORE building Tauri, i.e. before the single-instance plugin
 /// initialises: by the time it runs its check the old process is already gone
 /// and there is no instance conflict. The timeout guards against a hung
-/// predecessor — showing a second window beats failing to start at all.
+/// predecessor: showing a second window beats failing to start at all.
 fn await_predecessor_exit() {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
@@ -838,7 +813,7 @@ fn await_predecessor_exit() {
     }
 
     tracing::warn!(
-        "[Update] Предыдущий лаунчер (PID {}) не завершился за {} с — запускаемся всё равно",
+        "[Update] Предыдущий лаунчер (PID {}) не завершился за {} с, запускаемся всё равно",
         pid,
         UPDATE_HANDOVER_TIMEOUT.as_secs()
     );
@@ -847,20 +822,20 @@ fn await_predecessor_exit() {
 /// Создаёт ярлык лаунчера на рабочем столе, если его там ещё нет.
 ///
 /// Ярлык создаётся ОДИН раз: если файл уже существует, функция ничего не делает.
-/// Пересоздавать его при каждом запуске нельзя — игрок, удаливший ярлык
+/// Пересоздавать его при каждом запуске нельзя: игрок, удаливший ярлык
 /// намеренно, получал бы его обратно после каждого старта.
 ///
 /// Формат `.url` выбран сознательно вместо `.lnk`. Полноценный ярлык Windows
 /// требует COM-интерфейса IShellLink, то есть блоков `unsafe`, либо вызова
-/// PowerShell. Запуск интерпретатора ради создания файла на рабочем столе — как
+/// PowerShell. Запуск интерпретатора ради создания файла на рабочем столе как
 /// раз тот приём, по которому эвристики антивирусов опознают нежелательное ПО,
-/// и мы его специально убрали из процедуры обновления. `.url` — это обычный
+/// и мы его специально убрали из процедуры обновления. `.url` это обычный
 /// текстовый файл в формате INI, он не требует ни того, ни другого.
 ///
 /// Creates a desktop shortcut for the launcher when one is not there yet.
 ///
 /// The shortcut is created ONCE: if the file already exists the function does
-/// nothing. Recreating it on every start is not acceptable — a player who
+/// nothing. Recreating it on every start is not acceptable: a player who
 /// deliberately deleted the shortcut would get it back after each launch.
 ///
 /// The `.url` format is a deliberate choice over `.lnk`. A full Windows shortcut
@@ -977,8 +952,12 @@ fn cleanup_update_leftovers() {
 #[tauri::command]
 async fn do_launcher_update(app: AppHandle) -> Result<(), String> {
     let release = utils::fetchmanifest::fetch_github_release().await
-        .ok_or_else(|| "Не удалось получить информацию о релизе с GitHub".to_string())?;
-
+        .ok_or_else(|| crate::launcher::tuning::text("update.no_release", "Не удалось получить информацию о релизе с GitHub"))?;
+    let remote = release.tag_name.trim_start_matches(|c| c == 'v' || c == 'V').trim().to_string();
+    let current = app.package_info().version.to_string();
+    if !is_newer_version(&remote, &current) {
+        return Err(crate::launcher::tuning::text_with("update.latest", "Новее {version} версии нет", &[("version", &current)]));
+    }
     perform_launcher_update(&app, &release).await
 }
 
@@ -1040,17 +1019,28 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     // Синхронизация выделенной памяти для точной телеметрии
     utils::crash_log_handler::update_allocated_ram(config.memory_mb);
 
-    // Проверка никнейма. Предотвращает баг "MissingName" —
+    // Проверка никнейма. Предотвращает баг "MissingName":
     // когда пустой username проходил в JVM аргументы.
-    // Username validation. Prevents the "MissingName" bug —
+    // Username validation. Prevents the "MissingName" bug:
     // when an empty username leaked into JVM args.
-    if config.username.len() < 3 {
-        return Err("Введите никнейм (минимум 3 символа)".to_string());
+    let launch_tuning = crate::launcher::tuning::launch();
+    if let Some(problem) = launch_tuning.nick_problem(config.username.trim()) {
+        return Err(problem);
+    }
+    let plan = crate::launcher::tuning::launch_plan(&crate::launcher::tuning::get());
+    if plan.emergency {
+        tracing::warn!("[Launch] Аварийный старт: обновление, гейт и проверка сервера пропускаются");
+    }
+    if launch_tuning.blocks(&config.username, chrono::Utc::now()) {
+        return Err(crate::launcher::tuning::text(
+            "launch.blocked",
+            "Запуск временно закрыт администрацией. Подробности в Discord и Telegram сервера.",
+        ));
     }
 
     // Защита от параллельного переноса папки / Guard against a concurrent relocation
     if minecraft::relocate::RELOCATING.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err("Дождитесь завершения переноса игровой папки".to_string());
+        return Err(crate::launcher::tuning::text("error.relocating", "Дождитесь завершения переноса игровой папки"));
     }
 
     // --- Шаг 2: Получение динамического дерева файлов / Step 2: Fetch the dynamic file tree ---
@@ -1058,39 +1048,44 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     // (index_v3.json: пути + SHA-256), лаунчер сверяется с ним в реальном времени.
     // V3: no static manifest anymore. The server auto-indexes /cloud
     // (index_v3.json: paths + SHA-256) and the launcher diffs against it live.
-    emit_launch(app, "Получение дерева файлов сервера...", 5);
+    emit_launch(app, crate::launcher::tuning::text("launch.index", "Получение дерева файлов сервера..."), 5);
 
-    let index_future = minecraft::sync::fetch_index_v3();
+    let index_future =
+        minecraft::sync::fetch_index_v3_verified(&game_dir, &remote_config.index_mirrors);
     let release_future = utils::fetchmanifest::fetch_github_release();
     let (index_result, release_result) = tokio::join!(index_future, release_future);
 
-    // Оффлайн-режим: если сервер недоступен, но клиент уже полностью
-    // синхронизирован (есть лок-файл v3 и файлы игры) — запускаем без sync.
-    // Offline mode: if the server is unreachable but the client is already fully
-    // synchronized (v3 lockfile + game files present) — launch without syncing.
-    let index_data: Option<minecraft::sync::IndexV3> = match index_result {
-        Ok(idx) => Some(idx),
-        Err(e) => {
-            let can_offline = minecraft::migrate::is_migrated(&game_dir)
+    let (index_data, index_is_fresh) = match index_result {
+        Ok((idx, minecraft::sync::IndexSource::Fresh)) => (Some(idx), true),
+        Ok((idx, minecraft::sync::IndexSource::Cached)) => {
+            let installed = minecraft::migrate::is_migrated(&game_dir)
                 && game_dir.join("versions").is_dir()
                 && game_dir.join("mods").is_dir();
-            if can_offline {
-                tracing::warn!("Сервер недоступен ({}), оффлайн-запуск", e);
-                emit_launch(app, "Сервер недоступен — оффлайн-запуск...", 10);
-                None
-            } else {
-                return Err(set_client_error(format!(
-                    "Сервер недоступен, а клиент ещё не установлен: {}",
-                    e
-                )));
+            if !installed {
+                return Err(set_client_error(
+                    crate::launcher::tuning::text("error.no_index", "Сервер сборки недоступен, а игра ещё не установлена. Проверьте подключение к интернету."),
+                ));
             }
+            emit_launch(app, crate::launcher::tuning::text("launch.index_cached", "Сервер сборки недоступен, запуск по проверенной копии..."), 10);
+            (Some(idx), false)
+        }
+        Err(e) => {
+            let installed = minecraft::migrate::is_migrated(&game_dir)
+                && game_dir.join("versions").is_dir()
+                && game_dir.join("mods").is_dir();
+            if !plan.may_start_without_index(installed) {
+                return Err(set_client_error(e));
+            }
+            tracing::warn!("[Launch] Аварийный старт без индекса сборки: {}", e);
+            emit_launch(app, crate::launcher::tuning::text("launch.emergency_no_index", "Аварийный запуск: сервер сборки недоступен, файлы не сверяются..."), 10);
+            (None, false)
         }
     };
 
     // --- Шаг 3: Проверка обновлений лаунчера / Step 3: Check launcher updates ---
-    if let Some(release) = release_result {
+    if let Some(release) = release_result.filter(|_| plan.apply_update) {
         let remote_version = release.tag_name.trim_start_matches(|c| c == 'v' || c == 'V').trim().to_string();
-        // Как и в check_launcher_update — обновляемся ТОЛЬКО вверх.
+        // Как и в check_launcher_update, обновляемся ТОЛЬКО вверх.
         //
         // Здесь тоже стояло `app_version != remote_version`, и это второе,
         // независимое место проверки: оно срабатывает при нажатии «Играть», а не
@@ -1098,7 +1093,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         // сборка новее опубликованного релиза откатывала сама себя при каждом
         // запуске игры.
         //
-        // As in check_launcher_update — only ever update upwards.
+        // As in check_launcher_update, only ever update upwards.
         //
         // This was also `app_version != remote_version`, and it is a second,
         // independent check site: it runs when "Play" is pressed rather than from
@@ -1106,7 +1101,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         // build newer than the published release downgraded itself on every
         // game launch.
         if !remote_version.is_empty() && is_newer_version(&remote_version, &app_version) {
-            emit_launch(app, "Загрузка обновления лаунчера...", 7);
+            emit_launch(app, crate::launcher::tuning::text("launch.update_found", "Загрузка обновления лаунчера..."), 7);
             if let Err(e) = perform_launcher_update(app, &release).await {
                 eprintln!("Обновление лаунчера не удалось: {}", e);
             } else {
@@ -1122,17 +1117,25 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     //
     // Requested BEFORE Java setup and sync: if the server refuses entry there is
     // no point downloading gigabytes only to be kicked at the door.
-    emit_launch(app, "Авторизация на сервере...", 8);
-    {
+    let gate_tuning = crate::launcher::tuning::gate();
+    if plan.request_permit {
+        emit_launch(app, crate::launcher::tuning::text("launch.gate", "Авторизация на сервере..."), 8);
         let hwid = utils::crash_log_handler::generate_hwid();
         if let Err(reason) = minecraft::gate::request_entry_permit(&config.username, &hwid).await {
+            if let Some(payload) = reason.strip_prefix(minecraft::gate::UPDATE_MARKER) {
+                let _ = app.emit("update-required", payload.to_string());
+                show_main_window(app);
+                return Err(set_client_error(
+                    crate::launcher::tuning::text("error.update_required", "Сервер больше не пускает эту версию лаунчера. Обновите лаунчер: кнопка обновления в настройках или новая версия с сайта."),
+                ));
+            }
             // Недоступность сервера авторизации не должна запирать игру: сеть
-            // может моргнуть, а сервер — временно лежать. Плагин на игровом
+            // может моргнуть, а сервер временно лежать. Плагин на игровом
             // сервере всё равно вынесет окончательное решение при подключении.
             //
             // Но молча продолжать нельзя. Без разрешения сервер видит вход как
             // сторонний клиент и выбрасывает с текстом «войдите через
-            // официальный лаунчер» — игроку, который именно через него и зашёл.
+            // официальный лаунчер» игрока, который именно через него и зашёл.
             // Причина должна быть видна ДО того, как он упрётся в этот кик.
             //
             // An unreachable auth server must not lock the game out: the network
@@ -1141,32 +1144,42 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             //
             // Continuing silently is not acceptable though. Without a permit the
             // server sees the join as a third-party client and kicks with "use
-            // the official launcher" — at a player who did exactly that. The
+            // the official launcher" at a player who did exactly that. The
             // reason must be visible BEFORE they hit that kick.
+            if let Some(payload) = reason.strip_prefix(minecraft::gate::BAN_MARKER) {
+                let _ = app.emit("hwid-banned", payload.to_string());
+                show_main_window(app);
+                return Err(set_client_error(crate::launcher::tuning::text("error.banned", "Доступ заблокирован")));
+            }
+            if plan.stop_on_refusal {
+                show_main_window(app);
+                return Err(set_client_error(crate::launcher::tuning::text_with("error.gate_refused", "Сервер не выдал разрешение на вход: {reason}", &[("reason", &reason)])));
+            }
             tracing::warn!("[Gate] Продолжаем запуск без разрешения: {}", reason);
             emit_launch(
                 app,
-                &format!("Не удалось авторизоваться: {}. Вход на сервер может быть отклонён", reason),
+                &crate::launcher::tuning::text_with("launch.gate_failed", "Не удалось авторизоваться: {reason}. Вход на сервер может быть отклонён", &[("reason", &reason)]),
                 8,
             );
             // Пауза, иначе следующий шаг перетрёт сообщение мгновенно.
             // A pause, otherwise the next step overwrites the message instantly.
-            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            tokio::time::sleep(std::time::Duration::from_secs(gate_tuning.refusal_pause_secs)).await;
         }
     }
 
     // --- Шаг 4: Изолированный Portable JRE 21 / Step 4: Isolated portable JRE 21 ---
     // Temurin OpenJDK 21.0.11+10 распаковывается в {game_dir}/runtime/jre-21.
     // На каждом запуске выполняется `java -version` и сверка точных строк сборки;
-    // при несовпадении — чистая переустановка. Старые Java (runtime/java) удаляются.
+    // при несовпадении чистая переустановка. Старые Java (runtime/java) удаляются.
     // Temurin OpenJDK 21.0.11+10 is extracted into {game_dir}/runtime/jre-21.
     // Every launch runs `java -version` and matches the exact build strings;
     // on mismatch a clean re-install is performed. Old Java (runtime/java) is removed.
-    emit_launch(app, "Проверка Java (Temurin 21)...", 15);
+    emit_launch(app, crate::launcher::tuning::text("launch.java_check", "Проверка Java (Temurin 21)..."), 15);
 
     java::download::remove_legacy_java(&game_dir);
 
-    let jre_dir = game_dir.join("runtime").join(java::download::JRE_DIR_NAME);
+    let java_tuning = crate::launcher::tuning::java();
+    let jre_dir = game_dir.join("runtime").join(&java_tuning.dir_name);
 
     #[cfg(target_os = "windows")]
     let (jre_file_default, jre_sha_default) = (
@@ -1184,9 +1197,12 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         java::download::JRE_MACOS_SHA256,
     );
 
-    // Данные Java из index_v3 (если доступен), иначе — вшитые константы
+    // Данные Java из index_v3 (если доступен), иначе вшитые константы
     // Java data from index_v3 (when available), otherwise embedded constants
-    let (jre_rel_path, jre_sha256) = index_data
+    let (jre_rel_path, jre_sha256) = java_tuning
+        .for_this_os()
+        .map(|f| (f.file, f.sha256))
+        .or_else(|| index_data
         .as_ref()
         .and_then(|idx| idx.java.as_ref())
         .and_then(|j| {
@@ -1197,7 +1213,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             #[cfg(target_os = "macos")]
             let f = j.macos.as_ref();
             f.map(|f| (f.file.clone(), f.sha256.clone()))
-        })
+        }))
         .unwrap_or_else(|| {
             (
                 format!("java/{}", jre_file_default),
@@ -1208,11 +1224,11 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     if !java::download::validate_jre(&jre_dir) {
         if index_data.is_none() {
             return Err(set_client_error(
-                "Java повреждена, а сервер недоступен для переустановки",
+                crate::launcher::tuning::text("error.java_broken_offline", "Java повреждена, а сервер недоступен для переустановки"),
             ));
         }
-        tracing::info!("JRE отсутствует или не прошёл валидацию — чистая установка");
-        emit_launch(app, "Загрузка Java (Temurin 21.0.11)...", 18);
+        tracing::info!("JRE отсутствует или не прошёл валидацию, чистая установка");
+        emit_launch(app, crate::launcher::tuning::text("launch.java_download", "Загрузка Java (Temurin 21.0.11)..."), 18);
 
         // Чистая переустановка: сносим каталог JRE целиком
         // Clean re-install: wipe the whole JRE directory
@@ -1244,13 +1260,13 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         {
             let err = get_last_error_value();
             return Err(if err.is_empty() {
-                set_client_error("Не удалось загрузить Java")
+                set_client_error(crate::launcher::tuning::text("error.java_download", "Не удалось загрузить Java"))
             } else {
                 set_client_error(err)
             });
         }
 
-        emit_launch(app, "Распаковка Java...", 30);
+        emit_launch(app, crate::launcher::tuning::text("launch.java_unpack", "Распаковка Java..."), 30);
         java::download::extract_java(
             jre_archive
                 .to_str()
@@ -1260,37 +1276,55 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                 .ok_or_else(|| set_client_error("Некорректный путь распаковки Java"))?,
             &jre_sha256,
         )
-        .map_err(|e| set_client_error(format!("Ошибка распаковки Java: {}", e)))?;
+        .map_err(|e| set_client_error(crate::launcher::tuning::text_with("error.java_unpack", "Ошибка распаковки Java: {error}", &[("error", &e.to_string())])))?;
 
         // Пост-установочная валидация точных строк версии
         // Post-install validation of the exact version strings
         if !java::download::validate_jre(&jre_dir) {
             return Err(set_client_error(
-                "Java установлена, но вывод `java -version` не совпал с ожидаемым (Temurin-21.0.11+10)",
+                crate::launcher::tuning::text("error.java_version", "Java установлена, но вывод `java -version` не совпал с ожидаемым (Temurin-21.0.11+10)"),
             ));
         }
     }
 
     let java_bin = java::download::find_java_bin(&jre_dir)
-        .ok_or_else(|| set_client_error("Не удалось найти бинарник Java после распаковки"))?;
+        .ok_or_else(|| set_client_error(crate::launcher::tuning::text("error.java_missing", "Не удалось найти бинарник Java после распаковки")))?;
 
     // --- Шаг 5: Миграция v2 -> v3 и delta-sync / Step 5: v2 -> v3 migration & delta-sync ---
-    if let Some(ref index) = index_data {
-        // Умная миграция: без полного перекачивания — локальная реорганизация,
+    if let (Some(index), true) = (index_data.as_ref(), index_is_fresh) {
+        // Умная миграция: без полного перекачивания, локальная реорганизация,
         // затем истинный delta-sync по SHA-256.
-        // Smart migration: no full re-download — local reorganization followed by
+        // Smart migration: no full re-download, local reorganization followed by
         // a true SHA-256 delta-sync.
         let needs_migration = minecraft::migrate::detect_legacy(&game_dir);
         if needs_migration {
             minecraft::migrate::run_local_migration(&game_dir, index, app)
                 .await
-                .map_err(|e| set_client_error(format!("Ошибка миграции v2→v3: {}", e)))?;
+                .map_err(|e| set_client_error(crate::launcher::tuning::text_with("error.migrate", "Ошибка миграции v2 на v3: {error}", &[("error", &e.to_string())])))?;
         }
 
-        emit_launch(app, "Синхронизация файлов...", 55);
+        {
+            let marker = game_dir.join(".nb_force_verify");
+            let done = std::fs::read_to_string(&marker).unwrap_or_default();
+            if crate::launcher::tuning::force_verify_due(&launch_tuning, &done) {
+                emit_launch(app, crate::launcher::tuning::text("launch.force_verify", "Проверка файлов по запросу сервера..."), 50);
+                let report = minecraft::sync::verify_and_repair(&game_dir, index, app)
+                    .await
+                    .map_err(|e| set_client_error(crate::launcher::tuning::text_with("error.sync", "Ошибка синхронизации: {error}", &[("error", &e)])))?;
+                tracing::info!(
+                    "[Launch] Проверка по запросу {}: проверено {}, восстановлено {}",
+                    launch_tuning.force_verify_id,
+                    report.checked,
+                    report.restored.len()
+                );
+                let _ = std::fs::write(&marker, &launch_tuning.force_verify_id);
+            }
+        }
+
+        emit_launch(app, crate::launcher::tuning::text("launch.sync", "Синхронизация файлов..."), 55);
         minecraft::sync::sync_v3(&game_dir, index, app)
             .await
-            .map_err(|e| set_client_error(format!("Ошибка синхронизации: {}", e)))?;
+            .map_err(|e| set_client_error(crate::launcher::tuning::text_with("error.sync", "Ошибка синхронизации: {error}", &[("error", &e.to_string())])))?;
 
         // Лок-файл пишем только после первого ПОЛНОГО успешного sync
         // Write the lockfile only after the first FULLY successful sync
@@ -1299,14 +1333,14 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         }
 
         // --- Шаг 6: Проверка ванильных библиотек / Step 6: Check vanilla libraries ---
-        emit_launch(app, "Проверка ванильных библиотек...", 90);
+        emit_launch(app, crate::launcher::tuning::text("launch.libraries", "Проверка ванильных библиотек..."), 90);
         crate::minecraft::sync::download_missing_vanilla_libraries(&game_dir, app)
             .await
-            .map_err(|e| set_client_error(format!("Ошибка докачки библиотек: {}", e)))?;
+            .map_err(|e| set_client_error(crate::launcher::tuning::text_with("error.libraries", "Ошибка докачки библиотек: {error}", &[("error", &e.to_string())])))?;
     }
 
     // --- Шаг 7: Построение JVM-команды / Step 7: Build JVM command ---
-    emit_launch(app, "Подготовка запуска...", 92);
+    emit_launch(app, crate::launcher::tuning::text("launch.prepare", "Подготовка запуска..."), 92);
 
     let command = minecraft::launch::build_launch_command(
         java_bin
@@ -1334,15 +1368,17 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     minecraft::whitelist::load_whitelist().await;
 
     if let Some(ref index) = index_data {
-        if !minecraft::anticheat::check_and_enforce_integrity(app, &game_dir, index, &config.username, 0).await {
+        if !plan.startup_check {
+            minecraft::anticheat::update_allowed_ram_index(index);
+        } else if !minecraft::anticheat::check_and_enforce_integrity(app, &game_dir, index, &config.username, 0).await {
             show_main_window(app);
             return Err(set_client_error(
-                "Запуск игры отклонен: обнаружена модификация сборки или кастомный ресурспак.",
+                crate::launcher::tuning::text("error.integrity_refused", "Запуск игры отклонён: обнаружена модификация сборки или сторонний ресурспак."),
             ));
         }
     }
 
-    emit_launch(app, "Запуск Minecraft...", 100);
+    emit_launch(app, crate::launcher::tuning::text("launch.start", "Запуск Minecraft..."), 100);
 
     // --- Шаг 8: Запуск игры и мониторинг / Step 8: Launch game and monitor ---
 
@@ -1357,16 +1393,16 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     cmd.env_remove("JAVA_OPTIONS");
     cmd.env_remove("CLASSPATH");
 
-    // CREATE_NO_WINDOW (0x08000000) — скрыть консольное окно на Windows
+    // CREATE_NO_WINDOW (0x08000000) скрывает консольное окно на Windows
     #[cfg(target_os = "windows")]
     {
       cmd.creation_flags(0x08000000);
     }
 
     // Перенаправление stdout/stderr игры в файл для диагностики.
-    // Лог — вспомогательная функция: если файл создать нельзя (нет прав на папку игры,
+    // Лог это вспомогательная функция: если файл создать нельзя (нет прав на папку игры,
     // отключён внешний диск, диск заполнен, блокировка антивирусом), игра всё равно
-    // должна запуститься. Поэтому — каскад: папка игры -> временная папка -> без лога.
+    // должна запуститься. Поэтому каскад: папка игры -> временная папка -> без лога.
     //
     // stdout/stderr redirection for diagnostics. Logging is auxiliary: if the file
     // cannot be created (no permission on the game dir, external drive removed, disk
@@ -1388,8 +1424,8 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
 
     match log_file {
         Some(f) => {
-            // try_clone может не сработать при исчерпании дескрипторов — тогда пишем без лога
-            // try_clone can fail on descriptor exhaustion — then run without a log
+            // try_clone может не сработать при исчерпании дескрипторов, тогда пишем без лога
+            // try_clone can fail on descriptor exhaustion, then run without a log
             match f.try_clone() {
                 Ok(out) => {
                     cmd.stdout(out).stderr(f);
@@ -1402,7 +1438,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             }
         }
         None => {
-            tracing::warn!("[Launch] Логирование вывода игры отключено — файл лога недоступен");
+            tracing::warn!("[Launch] Логирование вывода игры отключено: файл лога недоступен");
             cmd.stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
         }
@@ -1412,11 +1448,15 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         .spawn() // Запускаем процесс не блокируя лаунчер
         .map_err(|e| {
             show_main_window(app);
-            set_client_error(format!("Не удалось запустить игру: {}", e))
+            set_client_error(crate::launcher::tuning::text_with("error.spawn", "Не удалось запустить игру: {error}", &[("error", &e.to_string())]))
         })?;
 
     let child_pid = child.id().unwrap_or(0);
     ACTIVE_MINECRAFT_PID.store(child_pid, Ordering::SeqCst);
+    if plan.minimize_on_start {
+        hide_main_window(app);
+    }
+    let exit_plan = plan.clone();
     tracing::info!("Minecraft запущен (PID {}). Переход в фоновый режим ожидания...", child_pid);
 
     // Разрешение на вход обновляем ПЕРЕД самим стартом игры.
@@ -1454,10 +1494,10 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             &minecraft::lockmod::LockSettings {
                 enabled: true,
                 address: address.clone(),
-                name: "NoteBuns".to_string(),
+                name: minecraft::lockmod::SERVER_NAME.to_string(),
             },
         );
-        minecraft::lockmod::write_servers_dat(&game_dir, &address, "NoteBuns");
+        minecraft::lockmod::write_servers_dat(&game_dir, &address, minecraft::lockmod::SERVER_NAME);
 
         // Карта и закладки хранятся модами по адресу сервера. После переезда
         // игрок видел пустую карту и потерянные закладки: данные остались под
@@ -1471,20 +1511,19 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     // Требование живого плагина защиты. При включённой скрытой настройке игру
     // нельзя запустить, пока сервер не подтвердит свежий маркер плагина: иначе
     // отключение плагина ради обхода Gate открывало бы вход, а не закрывало.
-    if remote.require_env_telemetry {
+    if plan.check_server_guard(remote.require_env_telemetry) {
         let status = minecraft::server_ping::server_status(Vec::new()).await;
         if !status.guard {
             show_main_window(app);
             return Err(set_client_error(
-                "Сервер сейчас недоступен для входа. Подождите пару минут и                  попробуйте снова — идёт обслуживание."
-                    .to_string(),
+                crate::launcher::tuning::text("error.maintenance", "Сервер сейчас закрыт на обслуживание. Подождите пару минут и попробуйте снова."),
             ));
         }
     }
 
     let mut watch_ips: Vec<std::net::Ipv4Addr> = Vec::new();
     let mut watch_port: u16 = 0;
-    {
+    if plan.request_permit {
         let nick = config.username.clone();
         let hwid = utils::crash_log_handler::generate_hwid();
         match minecraft::gate::request_entry_permit(&nick, &hwid).await {
@@ -1509,7 +1548,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                 if let Some(payload) = reason.strip_prefix(minecraft::gate::BAN_MARKER) {
                     let _ = app.emit("hwid-banned", payload.to_string());
                     show_main_window(app);
-                    return Err(set_client_error("Доступ заблокирован".to_string()));
+                    return Err(set_client_error(crate::launcher::tuning::text("error.banned", "Доступ заблокирован")));
                 }
                 tracing::warn!("[Gate] Разрешение перед стартом не обновлено: {}", reason);
             }
@@ -1528,7 +1567,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     let index_clone = index_data.clone();
     let username_clone = config.username.clone();
 
-    // Подтверждение жизни лаунчера — ОТДЕЛЬНОЙ задачей по настенным часам.
+    // Подтверждение жизни лаунчера идёт ОТДЕЛЬНОЙ задачей по настенным часам.
     //
     // Раньше оно отсчитывалось тиками цикла наблюдения. В том же цикле
     // ожидается проверка целостности, а на медленном диске её проход занимает
@@ -1539,7 +1578,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     // Своя задача с собственным интервалом делает срок подтверждений
     // независимым от того, насколько долго идёт сканирование.
     //
-    // Launcher liveness heartbeat — its OWN task, on wall-clock time.
+    // Launcher liveness heartbeat runs as its OWN task, on wall-clock time.
     //
     // It used to be counted in ticks of the monitoring loop. That same loop
     // awaits the integrity check, and on a slow disk one pass takes tens of
@@ -1551,7 +1590,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
     // A dedicated task with its own interval makes the confirmation schedule
     // independent of how long scanning takes.
     let hb_alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-    {
+    if plan.heartbeat {
         let alive = hb_alive.clone();
         let app_hb = app.clone();
         let nick = config.username.clone();
@@ -1563,12 +1602,12 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             //
             // Сервер не отвечает на подтверждение сразу: он держит его и следит
             // за блокировками, чтобы отказ ушёл в ту же секунду, когда выдан
-            // бан. Пока запрос висит, лаунчер слушает сервер непрерывно —
+            // бан. Пока запрос висит, лаунчер слушает сервер непрерывно,
             // значит после ответа спрашивать снова надо тут же, а не ждать
             // сорок пять секунд, оставляя дыру, в которой бан не доходит.
             //
             // Порог отличает такой сервер от обычного. Ответ за доли секунды
-            // означает, что нас не держат — тогда возвращаемся к прежнему шагу,
+            // означает, что нас не держат, и тогда возвращаемся к прежнему шагу,
             // иначе откат сервера превратил бы лаунчер в источник постоянного
             // потока запросов.
             //
@@ -1578,20 +1617,21 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             // The server does not answer a confirmation at once: it holds it and
             // watches the blocklist so a refusal goes out the moment a ban is
             // issued. While the request hangs, the launcher is listening
-            // continuously — so once it returns the next one should go out right
+            // continuously, so once it returns the next one should go out right
             // away rather than after forty-five seconds, which would leave a gap
             // where a ban does not arrive.
             //
             // The threshold tells such a server from an ordinary one. An answer
             // within a fraction of a second means nobody is holding us, and then
-            // the old period applies — otherwise a rolled-back server would turn
+            // the old period applies; otherwise a rolled-back server would turn
             // the launcher into a steady stream of requests.
-            const HEARTBEAT_PERIOD: std::time::Duration = std::time::Duration::from_secs(45);
-            const HELD_IF_SLOWER_THAN: std::time::Duration = std::time::Duration::from_secs(5);
+            let tuning = crate::launcher::tuning::gate();
+            let heartbeat_period = std::time::Duration::from_secs(tuning.heartbeat_secs);
+            let held_if_slower_than = std::time::Duration::from_secs(tuning.held_if_slower_secs);
 
             // Первое подтверждение не сразу: разрешение только что обновлено
             // перед стартом игры.
-            let mut wait = HEARTBEAT_PERIOD;
+            let mut wait = heartbeat_period;
             while alive.load(Ordering::SeqCst) {
                 if !wait.is_zero() {
                     tokio::time::sleep(wait).await;
@@ -1606,7 +1646,11 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                 // We look not at "is the process alive" but at "is it connected
                 // to the server". A live process says nothing about whether play
                 // is actually happening.
-                let session = crate::minecraft::session_probe::probe(child_pid, &ips, port);
+                let session = if tuning.session_probe {
+                    crate::minecraft::session_probe::probe(child_pid, &ips, port)
+                } else {
+                    None
+                };
                 if let Some(st) = session {
                     if st.foreign_connections > 0 {
                         tracing::warn!(
@@ -1626,7 +1670,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                         // Одного уведомления мало. Игрока в этот момент уже
                         // выбросило на экран отключения, лаунчер стоит за окном
                         // игры, и сообщение о том, кто и за что его кикнул, он
-                        // просто не видит — выглядит это как «ничего не
+                        // просто не видит, и выглядит это как «ничего не
                         // произошло».
                         //
                         // A kick closes the game and raises the launcher, but
@@ -1636,21 +1680,23 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                         // A notice alone is not enough. By then the player is
                         // already on the disconnect screen with the launcher
                         // behind the game window, and never sees who kicked them
-                        // or why — it looks like nothing happened.
+                        // or why, so it looks like nothing happened.
                         if let Some(k) = reply.kick {
                             if let Ok(js) = serde_json::to_string(&k) {
                                 let _ = app_hb.emit("player-kicked", js);
                             }
-                            tracing::info!("[Gate] Кик модератором — закрываем игру");
-                            kill_active_game();
-                            show_main_window(&app_hb);
-                            break;
+                            if tuning.close_game_on_kick {
+                                tracing::info!("[Gate] Кик модератором, закрываем игру");
+                                kill_active_game();
+                                show_main_window(&app_hb);
+                                break;
+                            }
                         }
                     }
                     Err(e) => {
                     // Бан, выданный во время игры, применяем немедленно.
                     //
-                    // Ответ на подтверждение сессии — единственное место, где
+                    // Ответ на подтверждение сессии это единственное место, где
                     // лаунчер узнаёт о блокировке, не дожидаясь следующего
                     // запуска. Оставить игрока в мире после бана значит, что
                     // модератор видит его онлайн и банит второй раз.
@@ -1662,17 +1708,19 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     // start. Leaving the player in the world after a ban means a
                     // moderator sees them online and bans them again.
                     if let Some(payload) = e.strip_prefix(crate::minecraft::gate::BAN_MARKER) {
-                        tracing::warn!("[Gate] Бан во время игры — закрываем игру");
                         let _ = app_hb.emit("hwid-banned", payload.to_string());
-                        kill_active_game();
-                        show_main_window(&app_hb);
-                        break;
+                        if tuning.close_game_on_ban {
+                            tracing::warn!("[Gate] Бан во время игры, закрываем игру");
+                            kill_active_game();
+                            show_main_window(&app_hb);
+                            break;
+                        }
                     }
                     tracing::warn!("[Gate] Продление разрешения не удалось: {}", e);
                     }
                 }
 
-                // Держал ли нас сервер — видно по тому, сколько шёл ответ.
+                // Держал ли нас сервер, видно по тому, сколько шёл ответ.
                 //
                 // Держал: спрашиваем снова немедленно, и тогда лаунчер слушает
                 // сервер без перерывов, а бан доходит за секунды в любой момент,
@@ -1683,15 +1731,15 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                 // Whether the server held us shows in how long the answer took.
                 //
                 // It did: ask again at once, and the launcher then listens
-                // without gaps — a ban arrives within seconds at any moment
+                // without gaps: a ban arrives within seconds at any moment
                 // rather than only when it happens to fall into an open window.
                 //
                 // It did not: the old behaviour, a forty-five second period.
                 let spent = started.elapsed();
-                wait = if spent >= HELD_IF_SLOWER_THAN {
+                wait = if spent >= held_if_slower_than {
                     std::time::Duration::ZERO
                 } else {
-                    HEARTBEAT_PERIOD.saturating_sub(spent)
+                    heartbeat_period.saturating_sub(spent)
                 };
             }
         });
@@ -1733,7 +1781,7 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     // без этого лаунчер навсегда оставался в состоянии «В игре»
                     // и следующий запуск был невозможен без перезапуска.
                     if crate::minecraft::anticheat::KILLED_BY_ANTICHEAT.swap(false, Ordering::SeqCst) {
-                        tracing::info!("Игра закрыта античитом — пропуск стандартного окна краша.");
+                        tracing::info!("Игра закрыта античитом, пропуск стандартного окна краша.");
                         show_main_window(&app_handle);
                         let _ = app_handle.emit(
                             "game-closed",
@@ -1743,7 +1791,9 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     }
 
                     tracing::info!("Игра завершилась (код {:?}, crashed={})", exit_code, crashed);
-                    show_main_window(&app_handle);
+                    if exit_plan.show_window_after_exit(crashed) {
+                        show_main_window(&app_handle);
+                    }
                     let _ = app_handle.emit("game-closed", GameClosedEvent { crashed, exit_code });
                     break;
                 }
@@ -1752,11 +1802,11 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
                     //
                     // Раньше лаунчер сворачивался сам, и человек терял его из
                     // виду: чтобы вернуть, приходилось искать в панели задач.
-                    // Сворачивать окно — решение игрока, а не программы.
+                    // Сворачивать окно решает игрок, а не программа.
                     checks += 1;
 
-                    // Каждые 4.5 секунды (3 тика по 1.5 сек) — детальный мониторинг античита
-                    if checks % 3 == 0 {
+                    // Каждые 4.5 секунды (3 тика по 1.5 сек) идёт детальный мониторинг античита
+                    if checks % 3 == 0 && exit_plan.deep_check {
                         if let Some(idx) = index_clone.as_ref() {
                             let intact = crate::minecraft::anticheat::check_and_enforce_integrity(
                                 &app_handle,
@@ -1800,14 +1850,14 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
             }
         }
 
-        // Игра кончилась — останавливаем подтверждения до отзыва, иначе
+        // Игра кончилась, останавливаем подтверждения до отзыва, иначе
         // задача успела бы выдать новое разрешение сразу после отзыва.
         //
-        // The game is over — stop confirmations before revoking, otherwise the
+        // The game is over, so stop confirmations before revoking, otherwise the
         // task could issue a fresh permit right after the revoke.
         hb_alive.store(false, Ordering::SeqCst);
 
-        // Отзыв разрешения — ЗА циклом, а не в одной из его веток.
+        // Отзыв разрешения стоит ЗА циклом, а не в одной из его веток.
         //
         // Выходов из цикла четыре: обычное завершение игры, убийство игры
         // античитом, провал проверки целостности и ошибка ожидания процесса.
@@ -1821,7 +1871,8 @@ async fn execute_launch_pipeline(app: &AppHandle) -> Result<(), String> {
         // anti-cheat, an integrity failure, and a process-wait error. Every one of
         // them must pass through the revoke, otherwise the permit outlives the
         // session.
-        {
+        let gate = crate::launcher::tuning::gate();
+        if gate.enabled && gate.revoke_on_exit {
             let nick = username_clone.clone();
             let hwid = crate::utils::crash_log_handler::generate_hwid();
             if let Err(e) = crate::minecraft::gate::revoke_entry_permit(&nick, &hwid).await {
@@ -1888,89 +1939,107 @@ async fn relocate_game_dir(app: AppHandle, new_dir: String) -> Result<(), String
 // Обслуживание и целостность / Maintenance & Integrity
 // =============================================================================
 
-/// Принудительная сверка хэшей и целостности всех управляемых файлов с сервером.
+async fn fresh_index_or_error(
+    app: &AppHandle,
+    game_dir: &std::path::Path,
+) -> Result<crate::minecraft::sync::IndexV3, String> {
+    let remote = crate::launcher::config::get_remote_config(app.clone());
+    match crate::minecraft::sync::fetch_index_v3_verified(game_dir, &remote.index_mirrors).await? {
+        (index, crate::minecraft::sync::IndexSource::Fresh) => Ok(index),
+        (_, crate::minecraft::sync::IndexSource::Cached) => Err(
+            crate::launcher::tuning::text("verify.no_index", "Сервер сборки сейчас недоступен, сверять не с чем. Проверьте интернет и повторите."),
+        ),
+    }
+}
+
 #[tauri::command]
-async fn force_verify_integrity(app: AppHandle) -> Result<String, String> {
+async fn force_verify_integrity(
+    app: AppHandle,
+) -> Result<crate::minecraft::sync::IntegrityReport, String> {
+    if game_is_running() {
+        return Err(crate::launcher::tuning::text("verify.game_running", "Закройте игру: файлы запущенной сборки проверять нельзя."));
+    }
     let config = crate::launcher::config::get_config(app.clone());
     let game_dir = config.get_absolute_game_dir(&app);
-
-    let index_v3 = crate::minecraft::sync::fetch_index_v3().await?;
-    let intact = crate::minecraft::sync::verify_mods_integrity(&game_dir, &index_v3).await;
-
-    if intact {
-        Ok("Все файлы клиента и модов проверены. Поврежденных файлов не обнаружено ✓".to_string())
-    } else {
-        crate::minecraft::sync::sync_v3(&game_dir, &index_v3, &app).await?;
-        Ok("Поврежденные или измененные файлы успешно восстановлены с сервера ✓".to_string())
-    }
+    let index = fresh_index_or_error(&app, &game_dir).await?;
+    crate::minecraft::sync::verify_and_repair(&game_dir, &index, &app).await
 }
 
 /// Принудительный сброс: полная очистка папки игры и внутриигровых настроек с мгновенной перекачкой всей сборки с сервера.
 #[tauri::command]
 async fn reset_game_data(app: AppHandle) -> Result<String, String> {
+    if game_is_running() {
+        return Err(crate::launcher::tuning::text("reset.game_running", "Закройте игру перед сбросом."));
+    }
     let config = crate::launcher::config::get_config(app.clone());
     let game_dir = config.get_absolute_game_dir(&app);
 
-    // 1. Очистка — только того, что принадлежит игре.
-    //
-    // Раньше здесь перебиралось всё содержимое папки и удалялось подряд. Игрок,
-    // указавший папкой игры корень диска D, получил очищенный диск целиком,
-    // вместе с тем, что к игре не относилось.
-    //
-    // Теперь удаляются только наши записи, а корень диска не обслуживается
-    // вовсе: там нечего сбрасывать, зато есть что потерять.
-    //
-    // Cleanup — only of what belongs to the game.
-    //
-    // This used to walk the whole folder and delete everything in it. A player
-    // who pointed the game folder at the root of drive D got the entire drive
-    // wiped, including things that had nothing to do with the game.
-    //
-    // Now only our own entries are removed, and a drive root is not served at
-    // all: there is nothing to reset there and plenty to lose.
     if crate::minecraft::sync::is_filesystem_root(&game_dir) {
-        return Err(format!(
-            "Папка игры указана как корень диска ({}). Сброс отменён: \
-             в корне лежат и посторонние файлы. Выберите отдельную папку \
-             в настройках и повторите.",
-            game_dir.display()
+        return Err(crate::launcher::tuning::text_with(
+            "reset.root_refused",
+            "Папка игры указана как корень диска ({dir}). Сброс отменён: в корне лежат и чужие файлы. Выберите отдельную папку в настройках и повторите.",
+            &[("dir", &game_dir.display().to_string())],
         ));
     }
 
+    let index_v3 = fresh_index_or_error(&app, &game_dir).await?;
+
     let mut removed = 0usize;
     let mut kept = 0usize;
-    if game_dir.exists() {
-        if let Ok(entries) = std::fs::read_dir(&game_dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if !crate::minecraft::sync::is_game_owned(&name) {
-                    kept += 1;
-                    continue;
-                }
-                let path = entry.path();
-                let done = if path.is_dir() {
-                    std::fs::remove_dir_all(&path).is_ok()
-                } else {
-                    std::fs::remove_file(&path).is_ok()
-                };
-                if done {
-                    removed += 1;
-                }
+    if let Ok(entries) = std::fs::read_dir(&game_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !crate::minecraft::sync::is_game_owned(&name) {
+                kept += 1;
+                continue;
+            }
+            let path = entry.path();
+            let done = if path.is_dir() {
+                std::fs::remove_dir_all(&path).is_ok()
+            } else {
+                std::fs::remove_file(&path).is_ok()
+            };
+            if done {
+                removed += 1;
             }
         }
     }
-    tracing::info!(
-        "[RESET] Удалено записей игры: {}, чужого не тронуто: {}",
-        removed,
-        kept
-    );
+    tracing::info!("[RESET] Удалено записей игры: {}, чужого не тронуто: {}", removed, kept);
     let _ = std::fs::create_dir_all(&game_dir);
 
-    // 2. Мгновенная принудительная перекачка файлов сборки с сервера во время выполнения сброса
-    let index_v3 = crate::minecraft::sync::fetch_index_v3().await?;
     crate::minecraft::sync::sync_v3(&game_dir, &index_v3, &app).await?;
+    crate::minecraft::migrate::write_lockfile(&game_dir).await;
 
-    Ok("Папка игры и внутриигровые настройки полностью очищены. Сборка заново загружена с сервера ✓".to_string())
+    Ok(if kept > 0 {
+        crate::launcher::tuning::text_with("reset.done_kept", "Файлы игры удалены и скачаны заново. Посторонних файлов в папке не тронуто: {count}.", &[("count", &kept.to_string())])
+    } else {
+        crate::launcher::tuning::text("reset.done", "Файлы игры удалены и скачаны заново.")
+    })
+}
+
+#[tauri::command]
+fn describe_reset(app: AppHandle) -> serde_json::Value {
+    let config = crate::launcher::config::get_config(app.clone());
+    let game_dir = config.get_absolute_game_dir(&app);
+    let mut owned = Vec::new();
+    let mut foreign = 0usize;
+    if let Ok(entries) = std::fs::read_dir(&game_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if crate::minecraft::sync::is_game_owned(&name) {
+                owned.push(name);
+            } else {
+                foreign += 1;
+            }
+        }
+    }
+    owned.sort_by_key(|n| n.to_lowercase());
+    serde_json::json!({
+        "dir": game_dir.display().to_string(),
+        "root": crate::minecraft::sync::is_filesystem_root(&game_dir),
+        "entries": owned,
+        "foreign": foreign,
+    })
 }
 
 // =============================================================================
@@ -1978,20 +2047,33 @@ async fn reset_game_data(app: AppHandle) -> Result<String, String> {
 // =============================================================================
 
 fn tail_of_file(path: &std::path::Path, max_lines: usize) -> String {
-    match std::fs::read_to_string(path) {
-        Ok(content) => {
-            let lines: Vec<&str> = content.lines().collect();
-            let start = lines.len().saturating_sub(max_lines);
-            lines[start..].join("\n")
-        }
-        Err(_) => String::new(),
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL_BYTES: u64 = 256 * 1024;
+    let Ok(mut file) = std::fs::File::open(path) else { return String::new() };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = len.saturating_sub(TAIL_BYTES);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return String::new();
     }
+    let mut buf = Vec::new();
+    if file.read_to_end(&mut buf).is_err() {
+        return String::new();
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let body = if start > 0 {
+        text.split_once('\n').map(|(_, rest)| rest).unwrap_or(&text)
+    } else {
+        &text
+    };
+    let lines: Vec<&str> = body.lines().collect();
+    let first = lines.len().saturating_sub(max_lines);
+    lines[first..].join("\n")
 }
 
 /// Собрать диагностический пакет: latest.log, свежайший crash-report,
-/// логи лаунчера и вывод игры. Возвращается текстом — UI копирует в буфер.
+/// логи лаунчера и вывод игры. Возвращается текстом, UI копирует в буфер.
 /// Bundle diagnostics: latest.log, the newest crash-report, launcher logs and
-/// game output. Returned as text — the UI copies it to the clipboard.
+/// game output. Returned as text; the UI copies it to the clipboard.
 #[tauri::command]
 fn get_crash_diagnostics(app: AppHandle) -> Result<String, String> {
     let config = crate::launcher::config::get_config(app.clone());
@@ -2050,7 +2132,7 @@ fn get_crash_diagnostics(app: AppHandle) -> Result<String, String> {
     }
 
     if report.lines().count() <= 5 {
-        report.push_str("\n(Логи не найдены — игра ещё не запускалась из этой папки.)\n");
+        report.push_str("\n(Логов нет: игра ещё не запускалась из этой папки.)\n");
     }
 
     Ok(report)
@@ -2063,14 +2145,23 @@ fn get_crash_diagnostics(app: AppHandle) -> Result<String, String> {
 /// Открыть системную папку пользователя в файловом менеджере ОС (Проводник, Nautilus, Finder)
 /// Например: папка со скриншотами, модами или ресурсами.
 #[tauri::command]
-fn open_folder(folder: String) -> Result<(), String> {
-    // Получаем путь к AppData/Local или ~/.local/share
-    let base = dirs::data_local_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("NoteBuns");
-    let target = base.join(folder);
-    if !target.exists() {
-        return Err("Папка еще не существует (игра не установлена)".into());
+fn open_folder(app: AppHandle, folder: String) -> Result<(), String> {
+    const OPENABLE: &[&str] = &[
+        "", "screenshots", "mods", "resourcepacks", "shaderpacks", "logs", "crash-reports",
+        "saves", "schematics", "resourcepacks-quarantine",
+    ];
+    let name = folder.trim().trim_matches(['/', '\\']);
+    if !OPENABLE.contains(&name) {
+        return Err("Эту папку открыть нельзя".into());
+    }
+    let config = crate::launcher::config::get_config(app.clone());
+    let base = config.get_absolute_game_dir(&app);
+    let target = if name.is_empty() { base.clone() } else { base.join(name) };
+    let (Ok(base), Ok(target)) = (base.canonicalize(), target.canonicalize()) else {
+        return Err(crate::launcher::tuning::text("folder.missing", "Папки ещё нет: игра не установлена"));
+    };
+    if !target.starts_with(&base) || !target.is_dir() {
+        return Err("Эту папку открыть нельзя".into());
     }
 
     #[cfg(target_os = "windows")]
@@ -2131,7 +2222,7 @@ fn main() {
     tracing::info!("NoteBuns Launcher started");
 
     // Сборка Tauri-приложения с регистрацией всех плагинов и команд
-    // Если процесс запущен обновлённым лаунчером — дожидаемся смерти предка
+    // Если процесс запущен обновлённым лаунчером, дожидаемся смерти предка
     // ДО инициализации плагина single-instance, иначе он нас немедленно закроет.
     // When started by the updated launcher, wait for the predecessor to die
     // BEFORE the single-instance plugin initialises, or it will close us at once.
@@ -2157,18 +2248,18 @@ fn main() {
             // Инициализация конфигурации пользователя
             let config = launcher::config::get_config(app.handle().clone());
 
-            // 0.5. Ярлык на рабочем столе — ровно один раз за всё время.
+            // 0.5. Ярлык на рабочем столе ровно один раз за всё время.
             //
             // Отметка хранится в конфиге, а не выводится из наличия файла.
             // Раньше проверялся файл, и удалённый игроком ярлык возвращался при
-            // каждом запуске — на это и жаловались. Удаление это решение
+            // каждом запуске, на это и жаловались. Удаление это решение
             // игрока; вернуть ярлык можно кнопкой в настройках.
             //
-            // Desktop shortcut — exactly once, ever.
+            // Desktop shortcut exactly once, ever.
             //
             // The flag lives in the config rather than being inferred from the
             // file. The file used to be checked, so a shortcut the player
-            // deleted came back on every start — which is what they complained
+            // deleted came back on every start, which is what they complained
             // about. Deleting it is the player's decision; the settings button
             // brings it back.
             if !config.shortcut_created {
@@ -2182,12 +2273,18 @@ fn main() {
             let game_dir = config.get_absolute_game_dir(app.handle());
 
             // 1. Асинхронный фоновый запуск обработки логов при открытии лаунчера
+            launcher::live::apply_cached(app.handle());
+            if launcher::tuning::launch().start_maximized {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.maximize();
+                }
+            }
             utils::crash_log_handler::init_crash_reporter(config.username.clone(), config.memory_mb, config.send_crash_reports);
 
             // 1.5. Загрузка подписанного вайтлиста античита в фоне.
-            // При любой ошибке вайтлист остаётся пустым — античит строгий (fail-closed).
+            // При любой ошибке вайтлист остаётся пустым, античит строгий (fail-closed).
             // Background load of the signed anti-cheat whitelist.
-            // On any error the whitelist stays empty — anti-cheat strict (fail-closed).
+            // On any error the whitelist stays empty, anti-cheat strict (fail-closed).
             tauri::async_runtime::spawn(async {
                 minecraft::whitelist::load_whitelist().await;
             });
@@ -2210,7 +2307,7 @@ fn main() {
                     if let tauri::WindowEvent::CloseRequested { api: _, .. } = event {
                         let u_exit_inner = u_exit.clone();
 
-                        // Закрытие лаунчера — такое же событие сессии, как выход
+                        // Закрытие лаунчера такое же событие сессии, как выход
                         // из игры, и Gate обязан его получить: иначе разрешение
                         // переживает сессию.
                         //
@@ -2241,6 +2338,9 @@ fn main() {
             minecraft::gate::check_device_ban,
             minecraft::server_ping::server_status,
             launcher::uitext::fetch_ui_text,
+            launcher::live::get_live,
+            launcher::live::refresh_live,
+            launcher::top::fetch_top,
             launcher::news::fetch_news_v6,
             launcher::news::is_news_editor,
             launcher::news::publish_news_v6,
@@ -2264,6 +2364,8 @@ fn main() {
             open_folder,
             force_verify_integrity,
             reset_game_data,
+            minecraft::whitelist::whitelist_status,
+            describe_reset,
             twitch::status::check_broadcast,
         ])
         .run(tauri::generate_context!())
@@ -2274,12 +2376,12 @@ fn main() {
 mod launch_guard_tests {
     use super::*;
 
-    /// Номер активного процесса — один на всю программу, а тесты идут
+    /// Номер активного процесса один на всю программу, а тесты идут
     /// параллельно: без общей очереди они перебивали бы друг другу состояние.
     static PID_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// Работающая игра держит файлы сборки открытыми. Второй проход пайплайна
-    /// падал на записи в них и показывал игроку «Недостаточно прав» — жалобу,
+    /// падал на записи в них и показывал игроку «Недостаточно прав»: жалобу,
     /// по которой причину не найти.
     #[test]
     fn running_game_refuses_second_launch() {
@@ -2293,7 +2395,7 @@ mod launch_guard_tests {
         assert!(reason.contains("Запуск уже идёт"));
     }
 
-    /// Игра важнее подготовки: обе причины сразу — говорим про игру, потому что
+    /// Игра важнее подготовки: обе причины сразу, говорим про игру, потому что
     /// закрыть надо именно её.
     #[test]
     fn running_game_outranks_preparation() {
@@ -2306,7 +2408,7 @@ mod launch_guard_tests {
     }
 
     /// Пропуск занят ровно одним проходом и освобождается сам на выходе из
-    /// области видимости — включая ранний возврат по ошибке.
+    /// области видимости, включая ранний возврат по ошибке.
     #[test]
     fn slot_is_exclusive_and_self_releasing() {
         {
@@ -2320,7 +2422,7 @@ mod launch_guard_tests {
 
     /// Мёртвый номер процесса не должен запирать запуск навсегда: номер, за
     /// которым нет процесса, стирается при первой же проверке. Обе проверки
-    /// живут в одном тесте — статик один на весь процесс, и врозь они бы
+    /// живут в одном тесте: статик один на весь процесс, и врозь они бы
     /// перебивали друг другу состояние.
     #[test]
     fn pid_check_survives_a_stale_number() {
@@ -2333,7 +2435,7 @@ mod launch_guard_tests {
         assert_eq!(ACTIVE_MINECRAFT_PID.load(Ordering::SeqCst), 0);
     }
 
-    /// Свой же процесс жив всегда — на нём видно, что проверка не отвечает
+    /// Свой же процесс жив всегда, на нём видно, что проверка не отвечает
     /// «мертво» на что угодно.
     #[test]
     fn living_pid_counts_as_running() {

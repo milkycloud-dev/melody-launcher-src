@@ -4,20 +4,20 @@
 //
 // Два разных случая, и путать их нельзя.
 //
-// Жёлтый — «работаем, но чинимся»: зайти можно, и человек сам решает, стоит ли.
+// Жёлтый: «работаем, но чинимся»: зайти можно, и человек сам решает, стоит ли.
 // Поэтому окно с двумя кнопками, и отказ ничего не ломает.
 //
-// Красный — «сервер недоступен»: выбора нет, есть только объяснение и куда
+// Красный: «сервер недоступен»: выбора нет, есть только объяснение и куда
 // идти за подробностями. Показывать здесь кнопку «всё равно зайти» значило бы
 // отправить игрока грузить сборку впустую.
 //
 // Two different cases, and they must not be conflated.
 //
-// Yellow — "running, but under repair": joining is possible and the person
+// Yellow: "running, but under repair": joining is possible and the person
 // decides for themselves. Hence a window with two buttons, where declining
 // breaks nothing.
 //
-// Red — "the server is unavailable": there is no choice, only an explanation
+// Red: "the server is unavailable": there is no choice, only an explanation
 // and where to ask. A "join anyway" button here would send the player off to
 // download the pack for nothing.
 // =============================================================================
@@ -28,16 +28,16 @@ import { useRemoteConfig } from "../../context/RemoteConfigContext";
 import { useUiText } from "../../context/UiTextContext";
 
 type Props = {
-  /// tech — жёлтый: работы объявлены, зайти можно на свой риск.
-  /// off — красный: администрация закрыла вход, запускать нечего.
-  /// unreachable — сервер или плагин защиты не отвечают вовсе.
+  /// tech, жёлтый: работы объявлены, зайти можно на свой риск.
+  /// off, красный: администрация закрыла вход, запускать нечего.
+  /// unreachable: сервер или плагин защиты не отвечают вовсе.
   mode: "tech" | "off" | "unreachable";
   /// Пояснение от администрации, если она его написала.
   /// The note from the administration, if they wrote one.
   note?: string;
   /// Есть только у жёлтого статуса и только когда запускать вообще есть что:
   /// осознанный запуск во время работ. У красного и у недоступности запуска из
-  /// окна нет вовсе — в это время игра и не должна стартовать.
+  /// окна нет вовсе: в это время игра и не должна стартовать.
   onAccept?: () => void;
   onClose: () => void;
 };
@@ -95,7 +95,7 @@ const MaintenanceNotice = ({ mode, note, onAccept, onClose }: Props) => {
                 </p>
                 <p className="text-gray-400">
                   {t("maint.tech.choice",
-                    "Если готовы рискнуть — запускайте. Если нет, зайдите позже, когда "
+                    "Если готовы рискнуть, запускайте. Если нет, зайдите позже, когда "
                     + "работы закончатся.")}
                 </p>
               </>
@@ -108,12 +108,12 @@ const MaintenanceNotice = ({ mode, note, onAccept, onClose }: Props) => {
                 </p>
                 <p>
                   {t("maint.unreachable.hint",
-                    "Проверьте подключение к интернету. Если пользуетесь VPN — он "
+                    "Проверьте подключение к интернету. Если пользуетесь VPN, он "
                     + "может мешать: попробуйте отключить его или сменить сервер.")}
                 </p>
                 <p className="text-gray-400">
                   {t("maint.unreachable.retry",
-                    "Лаунчер продолжает проверять связь сам — как только сервер "
+                    "Лаунчер продолжает проверять связь сам. Как только сервер "
                     + "ответит, кнопка станет активной.")}
                 </p>
               </>
@@ -122,10 +122,10 @@ const MaintenanceNotice = ({ mode, note, onAccept, onClose }: Props) => {
                 <p>
                   {t("maint.off.body",
                     "Администрация закрыла вход на сервер. Запускать игру "
-                    + "бессмысленно — подключиться не получится.")}
+                    + "бессмысленно: подключиться не получится.")}
                 </p>
                 <p className="text-gray-400">
-                  {t("maint.off.where", "Подробности и сроки — в Discord сервера.")}
+                  {t("maint.off.where", "Подробности и сроки есть в Discord сервера.")}
                 </p>
               </>
             )}

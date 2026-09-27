@@ -1,16 +1,16 @@
 // =============================================================================
-// Gate — авторизация входа на сервер / Server entry authorisation
+// Gate: авторизация входа на сервер / Server entry authorisation
 // =============================================================================
 //
 // Перед запуском игры лаунчер запрашивает у сервера краткоживущее разрешение
 // на вход. Плагин на игровом сервере ищет это разрешение, когда игрок
-// подключается: нет разрешения — игрок не заходит.
+// подключается: нет разрешения, игрок не заходит.
 //
 // Так сервер отличает запуск через фирменный лаунчер от стороннего клиента.
 //
 // Before starting the game the launcher requests a short-lived entry permit
 // from the server. The plugin on the game server looks that permit up when the
-// player connects: no permit — no entry.
+// player connects: no permit, no entry.
 //
 // This is how the server tells a launch through the official launcher from a
 // third-party client.
@@ -26,7 +26,7 @@ use crate::minecraft::session_probe::SessionState;
 /// and a hardcoded IP would break entry for everyone at once.
 const GATE_BUILTIN_BASE: &str = "https://auth.inflexus.world";
 
-/// Основание адреса, присланное сервером. Пусто — используется встроенное.
+/// Основание адреса, присланное сервером. Пусто значит встроенное.
 ///
 /// Хранится отдельно от настроек, потому что запросы Gate уходят из мест, где
 /// конфига под рукой нет: из задачи подтверждения сессии и из проверки при
@@ -41,13 +41,13 @@ static GATE_BASE: std::sync::RwLock<String> = std::sync::RwLock::new(String::new
 /// Запоминает основание адреса из серверных настроек.
 ///
 /// Встроенный адрес остаётся страховкой: пустое или неверное значение не должно
-/// оставить лаунчер вообще без точки входа — это чинилось бы только новой
+/// оставить лаунчер вообще без точки входа, а это чинилось бы только новой
 /// сборкой.
 ///
 /// Remembers the base address from the server settings.
 ///
 /// The built-in address stays as a safety net: an empty or malformed value must
-/// not leave the launcher with no entry point at all — that would be fixable
+/// not leave the launcher with no entry point at all, which would be fixable
 /// only by a new build.
 pub fn set_gate_base(base: &str) {
     let trimmed = base.trim().trim_end_matches('/');
@@ -74,7 +74,7 @@ pub(crate) fn gate_url(path: &str) -> String {
 
 /// Предел ожидания для запросов Gate.
 ///
-/// Общий HTTP-клиент настроен на десять минут — это разумно для скачивания
+/// Общий HTTP-клиент настроен на десять минут. Это разумно для скачивания
 /// сборки, но не для подтверждения сессии, которое повторяется каждые 45
 /// секунд. Один зависший запрос с таким пределом останавливал подтверждения на
 /// девять минут, разрешение протухало, и игрока выбрасывало.
@@ -85,7 +85,9 @@ pub(crate) fn gate_url(path: &str) -> String {
 /// downloading the modpack but not for a session confirmation repeated every 45
 /// seconds. One hung request at that limit stalled confirmations for nine
 /// minutes, the permit expired, and the player was dropped.
-const GATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+pub(crate) fn gate_timeout() -> std::time::Duration {
+    std::time::Duration::from_secs(crate::launcher::tuning::gate().timeout_secs)
+}
 
 /// Метка, по которой вызывающий код отличает блокировку устройства от
 /// обычной ошибки. Текстом, а не отдельным типом ошибки: тип потребовал бы
@@ -95,6 +97,21 @@ const GATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 /// A string rather than a dedicated error type: a type would mean rewriting
 /// every place that currently works with the string.
 pub const BAN_MARKER: &str = "__HWID_BANNED__";
+pub const UPDATE_MARKER: &str = "__UPDATE_REQUIRED__";
+
+async fn signed_post(
+    client: &reqwest::Client,
+    path: &str,
+    body: &[u8],
+) -> Result<reqwest::Response, reqwest::Error> {
+    let url = gate_url(path);
+    let builder = client
+        .post(&url)
+        .timeout(gate_timeout())
+        .header("Content-Type", "application/json")
+        .body(body.to_vec());
+    crate::utils::install_key::apply(builder, "POST", &url, body).send().await
+}
 
 #[derive(Serialize)]
 struct SessionRequest<'a> {
@@ -102,9 +119,9 @@ struct SessionRequest<'a> {
     hwid: &'a str,
     version: &'a str,
 
-    /// Состояние игровой сессии. Отсутствует в первом запросе — игра тогда ещё
+    /// Состояние игровой сессии. Отсутствует в первом запросе: игра тогда ещё
     /// не запущена, и проверять нечего.
-    /// Game session state. Absent on the first request — the game is not running
+    /// Game session state. Absent on the first request: the game is not running
     /// yet and there is nothing to check.
     #[serde(skip_serializing_if = "Option::is_none")]
     session: Option<SessionState>,
@@ -138,7 +155,7 @@ pub struct BanInfo {
     pub reason: String,
     #[serde(default)]
     pub actor: String,
-    /// Метка времени окончания в миллисекундах. Пусто — бан бессрочный.
+    /// Метка времени окончания в миллисекундах. Пусто значит, что бан бессрочный.
     /// End timestamp in milliseconds. Empty means the ban is permanent.
     #[serde(default)]
     pub date_end: String,
@@ -182,13 +199,13 @@ pub struct SessionReply {
 /// Запрашивает разрешение на вход.
 ///
 /// Возвращает `Ok(())`, когда сервер разрешение выдал. Любая ошибка сети или
-/// отказ сервера возвращаются как `Err` с текстом, понятным игроку, —
+/// отказ сервера возвращаются как `Err` с текстом, понятным игроку,
 /// вызывающий код решает, прерывать запуск или пустить дальше.
 ///
 /// Requests an entry permit.
 ///
 /// Returns `Ok(())` once the server has issued the permit. Any network error or
-/// server refusal comes back as `Err` carrying player-readable text — the
+/// server refusal comes back as `Err` carrying player-readable text; the
 /// caller decides whether to abort the launch or continue.
 pub async fn request_entry_permit(nick: &str, hwid: &str) -> Result<SessionReply, String> {
     request_entry_permit_with(nick, hwid, None).await
@@ -209,21 +226,22 @@ pub async fn request_entry_permit_with(
         return Err("Не указан игровой ник".to_string());
     }
 
-    let client = crate::utils::fetchmanifest::build_client()?;
+    let client = crate::utils::fetchmanifest::build_api_client()?;
     let body = SessionRequest {
         nick: nick.trim(),
         hwid,
         version: env!("CARGO_PKG_VERSION"),
         session,
     };
+    let body = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
 
-    // Обрыв сети повторяем, отказ сервера — нет.
+    // Обрыв сети повторяем, отказ сервера нет.
     //
     // Одна неудачная попытка раньше означала запуск игры без разрешения, а на
     // сервере это выглядит ровно как сторонний клиент: игрок с настоящим
     // лаунчером получал кик «войдите через официальный лаунчер». Моргнувший
     // Wi-Fi не должен так выглядеть, поэтому сетевые ошибки перезапрашиваем.
-    // Осмысленный ответ сервера (отказ по нику, лимит) повторять бессмысленно —
+    // Осмысленный ответ сервера (отказ по нику, лимит) повторять бессмысленно:
     // он не изменится, и лишние попытки только задержат запуск.
     //
     // A network drop is retried, a server refusal is not.
@@ -232,20 +250,14 @@ pub async fn request_entry_permit_with(
     // which on the server looks exactly like a third-party client: a player on
     // the real launcher got kicked with "use the official launcher". A blinking
     // Wi-Fi must not look like that, so network errors are re-requested. A
-    // meaningful server answer (bad nick, rate limit) is pointless to repeat —
+    // meaningful server answer (bad nick, rate limit) is pointless to repeat:
     // it will not change, and extra attempts only delay the launch.
     const ATTEMPTS: u32 = 3;
     let mut last_network_error = String::new();
     let mut response = None;
 
     for attempt in 1..=ATTEMPTS {
-        match client
-            .post(gate_url("/api/v1/session"))
-            .timeout(GATE_TIMEOUT)
-            .json(&body)
-            .send()
-            .await
-        {
+        match signed_post(&client, "/api/v1/session", &body).await {
             Ok(r) => {
                 response = Some(r);
                 break;
@@ -271,9 +283,10 @@ pub async fn request_entry_permit_with(
     let response = match response {
         Some(r) => r,
         None => {
-            return Err(format!(
-                "Сервер авторизации недоступен ({} попытки): {}",
-                ATTEMPTS, last_network_error
+            return Err(crate::launcher::tuning::text_with(
+                "gate.unreachable",
+                "Сервер авторизации недоступен ({attempts} попытки): {error}",
+                &[("attempts", &ATTEMPTS.to_string()), ("error", &last_network_error)],
             ))
         }
     };
@@ -293,14 +306,14 @@ pub async fn request_entry_permit_with(
     // Parse the response so the player sees a reason rather than a bare HTTP code.
     let text = response.text().await.unwrap_or_default();
 
-    // Блокировка устройства — единственный отказ, который обязан ОСТАНОВИТЬ
+    // Блокировка устройства это единственный отказ, который обязан ОСТАНОВИТЬ
     // запуск. Остальные причины лаунчер переживает и пускает игрока дальше:
-    // окончательное решение принимает сервер. Здесь же смысла продолжать нет —
+    // окончательное решение принимает сервер. Здесь же смысла продолжать нет:
     // игра всё равно не пустит, а игрок потратит время на загрузку.
     //
     // A device block is the only refusal that must STOP the launch. Every other
     // reason is survivable and the launcher proceeds: the server makes the final
-    // call. Here there is no point continuing — the game will refuse anyway and
+    // call. Here there is no point continuing: the game will refuse anyway and
     // the player would waste time loading.
     if text.contains("_banned") {
         // Подробности передаём как есть, разбирает их фронтенд: добавить поле
@@ -311,16 +324,24 @@ pub async fn request_entry_permit_with(
         return Err(format!("{}{}", BAN_MARKER, text));
     }
 
+    if text.contains("update_required") {
+        return Err(format!("{}{}", UPDATE_MARKER, text));
+    }
+
     let reason = if text.contains("bad_nick") {
-        "Ник не соответствует требованиям сервера (3-16 символов, латиница, цифры, _)"
+        crate::launcher::tuning::text("gate.bad_nick", "Ник не соответствует требованиям сервера (3-16 символов, латиница, цифры, _)")
     } else if text.contains("bad_hwid") {
-        "Не удалось определить идентификатор устройства"
+        crate::launcher::tuning::text("gate.bad_hwid", "Не удалось определить идентификатор устройства")
     } else if text.contains("rate_limited") {
-        "Слишком много попыток входа. Подождите минуту и попробуйте снова"
+        crate::launcher::tuning::text("gate.rate_limited", "Слишком много попыток входа. Подождите минуту и попробуйте снова")
+    } else if text.contains("install_limit") {
+        crate::launcher::tuning::text("gate.install_limit", "С этого адреса сегодня уже зарегистрировано много новых установок. Попробуйте завтра или напишите администрации")
+    } else if text.contains("install_") {
+        crate::launcher::tuning::text("gate.install_rejected", "Сервер не принял подпись этой установки лаунчера. Перезапустите лаунчер; если не поможет, напишите администрации")
     } else if status.as_u16() == 403 {
-        "Сервер отклонил запрос авторизации"
+        crate::launcher::tuning::text("gate.refused", "Сервер отклонил запрос авторизации")
     } else {
-        "Сервер авторизации вернул ошибку"
+        crate::launcher::tuning::text("gate.error", "Сервер авторизации вернул ошибку")
     };
 
     tracing::warn!("[Gate] Отказ: HTTP {} {}", status, text);
@@ -343,19 +364,16 @@ pub async fn request_entry_permit_with(
 /// A failure here is not important: an un-revoked permit still expires on its
 /// own, and renewals have already stopped.
 pub async fn revoke_entry_permit(nick: &str, hwid: &str) -> Result<(), String> {
-    let client = crate::utils::fetchmanifest::build_client()?;
+    let client = crate::utils::fetchmanifest::build_api_client()?;
     let body = SessionRequest {
         nick: nick.trim(),
         hwid,
         version: env!("CARGO_PKG_VERSION"),
         session: None,
     };
+    let body = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
 
-    let response = client
-        .post(gate_url("/api/v1/session/revoke"))
-        .timeout(GATE_TIMEOUT)
-        .json(&body)
-        .send()
+    let response = signed_post(&client, "/api/v1/session/revoke", &body)
         .await
         .map_err(|e| format!("сеть: {}", e))?;
 
@@ -372,8 +390,8 @@ pub async fn revoke_entry_permit(nick: &str, hwid: &str) -> Result<(), String> {
 /// Вызывается при открытии лаунчера. Игрок должен узнать о блокировке сразу, а
 /// не после того, как дождётся загрузки и упрётся в отказ у самой двери.
 ///
-/// Возвращает `Ok(Some(ники))`, когда устройство заблокировано, `Ok(None)` —
-/// когда нет. Ошибка сети — тоже `Ok(None)`: недоступный сервер не повод
+/// Возвращает `Ok(Some(ники))`, когда устройство заблокировано, `Ok(None)`,
+/// когда нет. Ошибка сети тоже даёт `Ok(None)`: недоступный сервер не повод
 /// объявлять человека забаненным.
 ///
 /// Checks whether the device is blocked BEFORE the game starts.
@@ -386,8 +404,12 @@ pub async fn revoke_entry_permit(nick: &str, hwid: &str) -> Result<(), String> {
 /// reason to declare somebody banned.
 #[tauri::command]
 pub async fn check_device_ban(nick: String) -> Option<BanInfo> {
+    let tuning = crate::launcher::tuning::gate();
+    if !tuning.enabled || !tuning.device_ban_check {
+        return None;
+    }
     let hwid = crate::utils::crash_log_handler::generate_hwid();
-    let client = crate::utils::fetchmanifest::build_client().ok()?;
+    let client = crate::utils::fetchmanifest::build_api_client().ok()?;
 
     let body = SessionRequest {
         nick: if nick.trim().is_empty() { "probe" } else { nick.trim() },
@@ -395,19 +417,14 @@ pub async fn check_device_ban(nick: String) -> Option<BanInfo> {
         version: env!("CARGO_PKG_VERSION"),
         session: None,
     };
+    let body = serde_json::to_vec(&body).ok()?;
 
     // Отдельная точка проверки, а не выдача разрешения: открытие лаунчера не
-    // должно создавать сессию — разрешение выдаётся только по кнопке «Играть».
+    // должно создавать сессию: разрешение выдаётся только по кнопке «Запустить».
     //
     // A dedicated probe endpoint rather than issuing a permit: opening the
-    // launcher must not create a session — a permit is issued only on "Play".
-    let response = client
-        .post(gate_url("/api/v1/session/check"))
-        .timeout(GATE_TIMEOUT)
-        .json(&body)
-        .send()
-        .await
-        .ok()?;
+    // launcher must not create a session: a permit is issued only on "Launch".
+    let response = signed_post(&client, "/api/v1/session/check", &body).await.ok()?;
 
     if response.status().as_u16() != 403 {
         return None;

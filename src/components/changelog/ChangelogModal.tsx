@@ -125,7 +125,7 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Список изменений"
+          aria-label={t("changelog.title", "Список изменений")}
           className="w-[34rem] max-w-full max-h-[80vh] flex flex-col rounded-2xl bg-[#1B1B1F] border border-sky-500/25 shadow-[0_0_50px_rgba(14,165,233,0.18)] overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
@@ -133,7 +133,7 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
           <div className="flex items-center justify-between px-5 py-4 border-b border-white/5 shrink-0">
             <div className="flex flex-col">
               <span className="text-sm font-bold text-white tracking-wide">
-                Список изменений
+                {t("changelog.title", "Список изменений")}
               </span>
               <span className="text-[10px] text-gray-500 tracking-wider mt-0.5">
                 NoteBuns Launcher
@@ -141,7 +141,7 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
             </div>
             <button
               onClick={onClose}
-              aria-label="Закрыть"
+              aria-label={t("common.close", "Закрыть")}
               className="text-gray-500 hover:text-white transition-colors cursor-pointer p-1 rounded-lg hover:bg-white/5"
             >
               <IoClose className="text-xl" />
@@ -153,7 +153,7 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
             {loading && (
               <div className="flex items-center justify-center gap-2 py-10 text-gray-500">
                 <CgSpinner className="animate-spin text-lg" />
-                <span className="text-xs">Загрузка…</span>
+                <span className="text-xs">{t("common.loading", "Загрузка…")}</span>
               </div>
             )}
 
@@ -165,7 +165,7 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
 
             {!loading && !error && versions && versions.length === 0 && (
               <p className="text-xs text-gray-500 text-center py-10">
-                Записей пока нет.
+                {t("changelog.empty", "Записей пока нет.")}
               </p>
             )}
 
@@ -193,12 +193,12 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
                       </span>
                       {isCurrent && (
                         <span className="text-[9px] font-semibold uppercase tracking-wider text-sky-300 bg-sky-500/15 border border-sky-500/30 px-1.5 py-[1px] rounded-full">
-                          установлена
+                          {t("changelog.installed", "установлена")}
                         </span>
                       )}
                       {entry.highlight && !isCurrent && (
                         <span className="text-[9px] font-semibold uppercase tracking-wider text-gray-400 bg-white/5 border border-white/10 px-1.5 py-[1px] rounded-full">
-                          крупное
+                          {t("changelog.major", "крупное")}
                         </span>
                       )}
                       <span className="text-[10px] text-gray-600 ml-auto tabular-nums">
@@ -228,12 +228,12 @@ const ChangelogModal = ({ open, onClose, currentVersion }: Props) => {
 
                     {entry.author && (
                       <div className="flex items-center gap-1.5 text-[10px] text-gray-400/90 mt-2.5 pt-2 border-t border-white/5">
-                        <span>Автор: {entry.author}</span>
+                        <span>{t("changelog.author", "Автор: {author}", { author: entry.author })}</span>
                         {telegram && (
                           <button
                             onClick={() => openExternalSafely(telegram)}
-                            title="Telegram автора"
-                            aria-label="Telegram автора"
+                            title={t("changelog.author_telegram", "Telegram автора")}
+                            aria-label={t("changelog.author_telegram", "Telegram автора")}
                             className="text-sky-400/70 hover:text-sky-400 transition-colors cursor-pointer bg-transparent border-0 p-0 leading-none"
                           >
                             <FaTelegram className="text-[11px]" />

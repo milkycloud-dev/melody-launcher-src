@@ -29,6 +29,9 @@ import { useLaunch } from "../../context/LaunchContext";
 import { useRemoteConfig } from "../../context/RemoteConfigContext";
 import { openExternalSafely } from "../../utils/safeOpen";
 import { toFriendlyError } from "../../utils/friendlyError";
+import { useLive } from "../../context/LiveContext";
+import { readShow } from "../../live/schema";
+import { useUiText } from "../../context/UiTextContext";
 
 type Props = {
   settingsOpen: boolean;
@@ -36,6 +39,8 @@ type Props = {
 };
 
 const LaunchModals = ({ settingsOpen, onSettingsClose }: Props) => {
+  const show = readShow(useLive());
+  const { t } = useUiText();
   const {
     errorModal, setErrorModal, crashModal, setCrashModal, reloadConfig,
     ban, banNoticeOpen, closeBanNotice,
@@ -59,11 +64,11 @@ const LaunchModals = ({ settingsOpen, onSettingsClose }: Props) => {
 
       <Modal open={!!errorModal} message={errorModal} onClose={() => setErrorModal("")} />
 
-      {ban && banNoticeOpen ? (
+      {ban && banNoticeOpen && show.banModal ? (
         <BanNoticeModal info={ban} onClose={closeBanNotice} />
       ) : null}
 
-      {crashModal && (
+      {crashModal && show.crashDialog && (
         <Portal>
           <div className="fixed inset-0 z-[2000] w-screen h-screen flex flex-col items-center justify-center bg-black/90 backdrop-blur-2xl p-8 animate-fade-in select-none">
             <div className="w-[36rem] max-w-full rounded-3xl bg-[#141417] border border-red-500/50 p-8 shadow-[0_0_50px_rgba(239,68,68,0.35)] text-center flex flex-col items-center">
@@ -72,22 +77,21 @@ const LaunchModals = ({ settingsOpen, onSettingsClose }: Props) => {
               </div>
 
               <h2 className="text-white font-extrabold text-2xl tracking-tight mb-2">
-                Игра завершилась с ошибкой
+                {t("crash.title", "Игра завершилась с ошибкой")}
               </h2>
 
               <p className="text-gray-300 text-sm leading-relaxed mb-6 max-w-lg">
-                Похоже, Minecraft или Java аварийно закрылись. Скопируйте диагностику
-                (логи и crash-report) и отправьте её в поддержку для устранения проблемы.
+                {t("crash.body", "Похоже, Minecraft или Java аварийно закрылись. Скопируйте диагностику (логи и crash-report) и отправьте её в поддержку для устранения проблемы.")}
               </p>
 
               <div className="w-full bg-black/60 rounded-xl border border-red-500/20 p-4 mb-6 text-left">
                 <div className="flex items-center justify-between text-xs text-gray-400 mb-2 font-mono uppercase">
-                  <span>Диагностика и Лог Ошибки</span>
+                  <span>{t("crash.diagnostics", "Диагностика и лог ошибки")}</span>
                   <span className="text-red-400 font-bold">Crash Report</span>
                 </div>
                 <div className="text-[11px] font-mono text-red-300/90 bg-red-950/20 rounded-lg p-3 max-h-32 overflow-y-auto border border-red-500/20 scrollbar-thin">
-                  • Автоматически сформирован отчёт отладки JVM &amp; Minecraft.<br />
-                  • Нажмите кнопку ниже для скопирования подробных логов.
+                  • {t("crash.report_ready", "Автоматически сформирован отчёт отладки JVM и Minecraft.")}<br />
+                  • {t("crash.report_copy", "Нажмите кнопку ниже, чтобы скопировать подробные логи.")}
                 </div>
               </div>
 
@@ -97,7 +101,7 @@ const LaunchModals = ({ settingsOpen, onSettingsClose }: Props) => {
                     onClick={() => setCrashModal(false)}
                     className="flex-1 py-3 rounded-xl text-xs text-gray-400 border border-white/10 hover:bg-white/5 transition-colors font-medium cursor-pointer"
                   >
-                    Закрыть
+                    {t("common.close", "Закрыть")}
                   </button>
 
                   <button
@@ -116,7 +120,7 @@ const LaunchModals = ({ settingsOpen, onSettingsClose }: Props) => {
                       }`}
                   >
                     <FaCopy />
-                    <span>{copied ? "Лог скопирован ✓" : "Скопировать диагностику"}</span>
+                    <span>{copied ? t("crash.copied", "Лог скопирован ✓") : t("crash.copy", "Скопировать диагностику")}</span>
                   </button>
                 </div>
 
@@ -127,7 +131,7 @@ const LaunchModals = ({ settingsOpen, onSettingsClose }: Props) => {
                   className="w-full py-3.5 rounded-xl text-xs font-extrabold bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white shadow-[0_0_20px_rgba(99,102,241,0.5)] transition-all cursor-pointer flex items-center justify-center gap-2 uppercase tracking-wide"
                 >
                   <FaDiscord className="text-lg" />
-                  <span>Перейти в Discord</span>
+                  <span>{t("crash.discord", "Перейти в Discord")}</span>
                 </button>
               </div>
             </div>

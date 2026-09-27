@@ -4,7 +4,7 @@
 //
 // По новому макету панель отвечает только за навигацию и ссылки: ник и кнопка
 // запуска переехали вниз по центру. Разделы открываются внутри окна, а не
-// отдельными модальными окнами — из-за этого «Правила» и «Что нового» здесь
+// отдельными модальными окнами. Из-за этого «Правила» и «Что нового» здесь
 // такие же пункты, как «Новости».
 //
 // Настройки остались модальным окном: это не раздел для чтения, а диалог,
@@ -12,7 +12,7 @@
 //
 // In the new layout the panel is responsible only for navigation and links: the
 // nickname and the play button moved to the bottom centre. Sections open inside
-// the window rather than as separate modals — which is why "Rules" and "What's
+// the window rather than as separate modals, which is why "Rules" and "What's
 // new" are entries here just like "News".
 //
 // Settings stayed a modal: it is not a section to read but a dialog that ends
@@ -21,10 +21,20 @@
 
 import { Icon, NavItem, SectionLabel, SocialButton, StreamerChip } from "../../design/ds";
 import { openExternalSafely } from "../../utils/safeOpen";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import HostAvatar from "./HostAvatar";
+import TopSidebar from "../top/TopPlayers";
 import { useRemoteConfig } from "../../context/RemoteConfigContext";
 import { useUiText } from "../../context/UiTextContext";
+import { useLive } from "../../context/LiveContext";
+import {
+  readCommunity,
+  readSidebar,
+  readSidebarSections,
+  readVersionPlace,
+  readLayoutFlags,
+  type HostConfig,
+} from "../../live/schema";
 
 export type Section = "news" | "shop" | "rules" | "changelog";
 
@@ -33,35 +43,39 @@ type Props = {
   onSection: (s: Section) => void;
   onSettings: () => void;
   onNewsEditor: () => void;
+  onPage?: (page: string) => void;
+  openPage?: string | null;
   isEditor?: boolean;
   settingsOpen: boolean;
-  /// Кто из ведущих сейчас в эфире. Пустой список — значит не знаем, и точка в
+  /// Кто из ведущих сейчас в эфире. Пустой список значит, что не знаем, и точка в
   /// чипе не горит: гореть по умолчанию значило бы врать.
   /// Which hosts are live now. An empty list means we do not know, and the dot
   /// on the chip stays dark: lighting it by default would be a lie.
   liveHosts?: string[];
+  hosts?: HostConfig[];
+  appVersion?: string;
 };
 
-type NavEntry = { id: Section; label: string; icon: string };
+type NavEntry = { id: string; label: string; icon: string; url?: string; page?: string };
 
-/// Пункты меню перечислены с их ключами явно, а не собираются из `id`.
-///
-/// Шаблонная строка `nav.${id}` выглядела короче, но такой ключ невозможно
-/// найти в коде — и он не попадал в файл с надписями, то есть переименовать
-/// пункт с сервера было бы нельзя.
-///
-/// The menu entries list their keys explicitly rather than deriving them from
-/// `id`. A template `nav.${id}` looked shorter, but such a key cannot be found
-/// in the source — so it never reached the strings file, meaning an entry could
-/// not be renamed from the server.
-const APP_VERSION = "6.0.4";
+const BUILTIN_ICONS: Record<string, string> = {
+  news: "newspaper",
+  shop: "shopping-bag",
+  rules: "file-text",
+  settings: "settings",
+  changelog: "sparkles",
+};
 
-const navEntries = (t: (k: string, f: string) => string): NavEntry[] => [
-  { id: "news", label: t("nav.news", "Новости"), icon: "newspaper" },
-  { id: "shop", label: t("nav.shop", "Магазин"), icon: "shopping-bag" },
-  { id: "rules", label: t("nav.rules", "Правила"), icon: "file-text" },
-  { id: "changelog", label: t("nav.changelog", "Что нового"), icon: "sparkles" },
-];
+const builtinLabel = (t: (k: string, f: string) => string, id: string): string =>
+  id === "news"
+    ? t("nav.news", "Новости")
+    : id === "shop"
+      ? t("nav.shop", "Магазин")
+      : id === "rules"
+        ? t("nav.rules", "Правила")
+        : id === "settings"
+          ? t("nav.settings", "Настройки")
+          : t("nav.changelog", "Что нового");
 
 const COMPACT_KEY = "notebuns.sidebar.compact";
 const NEWS_HIDDEN_KEY = "notebuns.news.hidden";
@@ -74,9 +88,28 @@ const SidebarNav = ({
   isEditor = false,
   settingsOpen,
   liveHosts = [],
+  hosts = [],
+  appVersion = "",
+  onPage,
+  openPage = null,
 }: Props) => {
   const { config } = useRemoteConfig();
   const { t, link } = useUiText();
+  const live = useLive();
+  const nav: NavEntry[] = readSidebar(live)
+    .filter((item) => item.visible)
+    .map((item) => ({
+      id: item.id,
+      url: item.url,
+      page: item.page,
+      label: item.label ?? (item.url ? item.id : builtinLabel(t, item.id)),
+      icon: item.icon ?? BUILTIN_ICONS[item.id] ?? "link",
+    }));
+  const community = readCommunity(live).filter((c) => c.visible).map((c) => c.id);
+  const sections = readSidebarSections(live);
+  const flags = readLayoutFlags(live);
+  const versionPlace = appVersion ? readVersionPlace(live) : "hidden";
+  const versionText = `${t("sidebar.version", "Версия")} ${appVersion}`;
 
   const [compact, setCompact] = useState(
     () => localStorage.getItem(COMPACT_KEY) === "1",
@@ -84,6 +117,10 @@ const SidebarNav = ({
   const [newsHidden, setNewsHidden] = useState(
     () => localStorage.getItem(NEWS_HIDDEN_KEY) === "1",
   );
+
+  useEffect(() => {
+    if (!flags.collapse && compact) setCompact(false);
+  }, [flags.collapse, compact]);
 
   const toggleCompact = () => {
     setCompact((was) => {
@@ -114,6 +151,7 @@ const SidebarNav = ({
       }}
     >
       <div className={`flex items-center gap-2 min-w-0 ${compact ? "flex-col px-0" : "px-1"}`}>
+        {flags.logo ? (
         <img
           src={config.launcher_logo || "/images/notebuns_icon_64.png"}
           srcSet={
@@ -140,38 +178,74 @@ const SidebarNav = ({
             }
           }}
         />
-        {compact ? null : (
-          <span className="font-bold text-[15px] tracking-tight text-white select-none">
-            NoteBuns
-          </span>
+        ) : null}
+        {compact || (!flags.title && versionPlace !== "header") ? null : (
+          <div className="flex flex-col min-w-0 leading-tight">
+            {flags.title ? (
+              <span className="font-bold text-[15px] tracking-tight text-white select-none">
+                {t("sidebar.title", "NoteBuns")}
+              </span>
+            ) : null}
+            {versionPlace === "header" ? (
+              <button
+                type="button"
+                onClick={() => onSection("changelog")}
+                title={t("sidebar.version_hint", "Что нового в этой версии")}
+                className="self-start text-[11px] text-gray-400 hover:text-white tabular-nums select-none cursor-pointer transition-colors"
+              >
+                {versionText}
+              </button>
+            ) : null}
+          </div>
         )}
         {compact ? null : <div className="flex-1" />}
+        {flags.collapse ? (
         <button
           onClick={toggleCompact}
-          title={compact ? "Развернуть меню" : "Свернуть меню"}
+          title={compact ? t("sidebar.expand", "Развернуть меню") : t("sidebar.collapse", "Свернуть меню")}
           className={`${compact ? "w-full h-6" : "w-7 h-7"} shrink-0 grid place-items-center rounded-lg text-gray-400 hover:text-white hover:bg-white/[.10] transition-colors cursor-pointer`}
           style={compact ? { background: "rgba(255,255,255,.05)" } : undefined}
         >
           <Icon name={compact ? "chevron-right" : "chevron-left"} size={14} />
         </button>
+        ) : null}
       </div>
 
       <nav className="flex flex-col gap-0.5">
-        {navEntries(t).map((item) => (
+        {nav.map((item) => (
           <NavItem
             key={item.id}
-            label={compact ? "" : item.label}
+            label={
+              compact ? (
+                ""
+              ) : item.id === "changelog" && versionPlace === "changelog" ? (
+                <span className="flex flex-col leading-tight">
+                  <span className="truncate">{item.label}</span>
+                  <span className="truncate text-[11px] text-gray-500 tabular-nums">{versionText}</span>
+                </span>
+              ) : (
+                item.label
+              )
+            }
             title={item.label}
-            active={section === item.id}
-            onClick={() => onSection(item.id)}
+            active={item.page ? openPage === item.page : item.id === "settings" ? settingsOpen : !openPage && section === item.id}
+            onClick={() =>
+              item.page
+                ? onPage?.(item.page)
+                : item.url
+                ? openExternalSafely(item.url)
+                : item.id === "settings"
+                  ? onSettings()
+                  : onSection(item.id as Section)
+            }
             style={compact ? { justifyContent: "center", padding: "9px 0", gap: 0 } : undefined}
             icon={<Icon name={item.icon} size={18} />}
             trailing={
-              item.id === "news" && !compact ? (
+              item.id === "news" && !compact && flags.newsToggle ? (
                 <span
                   role="button"
                   tabIndex={0}
-                  title={newsHidden ? "Показать новости" : "Скрыть новости"}
+                  title={newsHidden ? t("news.show", "Показать новости") : t("news.hide", "Скрыть новости")}
                   onClick={(e) => {
                     e.stopPropagation();
                     toggleNews();
@@ -192,9 +266,9 @@ const SidebarNav = ({
         ))}
 
         {/* Пункт появляется только у тех, чьё устройство внесено командой
-            /gate news add. Остальные его не видят вовсе — иначе кнопка
+            /gate news add. Остальные его не видят вовсе, иначе кнопка
             дразнила бы отказом. */}
-        {isEditor ? (
+        {isEditor && flags.editorButton ? (
           <>
             <div className="my-1 h-px bg-white/[.08]" />
             <NavItem
@@ -210,98 +284,78 @@ const SidebarNav = ({
 
       <div className="flex-1 min-h-[12px]" />
 
+      {sections.vtubers && hosts.length ? (
       <section className={compact ? "flex flex-col gap-2.5 items-center" : "flex flex-col gap-2"}>
         {compact ? null : (
-          <SectionLabel>{t("sidebar.vtubers", "Витуберы")}</SectionLabel>
+          <SectionLabel>{t("sidebar.vtubers", "Стримеры")}</SectionLabel>
         )}
-        {compact ? (
-          <>
+        {hosts.map((host) =>
+          compact ? (
             <HostAvatar
-              name={t("host.cinaminnie", "cinaminnie")}
-              avatar="/images/cinaminnie_icon.png"
-              live={liveHosts.includes("cinaminnie")}
-              onClick={() =>
-                openExternalSafely(link("twitch.cinaminnie", "https://twitch.tv/cinaminnie"))
-              }
+              key={host.login}
+              name={host.name}
+              avatar={host.avatar}
+              live={liveHosts.includes(host.login)}
+              onClick={() => openExternalSafely(host.url)}
             />
-            <HostAvatar
-              name={t("host.meowlody", "meowlody_note")}
-              avatar="/images/meowlody_note_icon.png"
-              live={liveHosts.includes("meowlody_note")}
-              onClick={() =>
-                openExternalSafely(link("twitch.meowlody", "https://twitch.tv/meowlody_note"))
-              }
-            />
-          </>
-        ) : (
-          <>
+          ) : (
             <StreamerChip
-              name={t("host.cinaminnie", "cinaminnie")}
-              avatar="/images/cinaminnie_icon.png"
-              live={liveHosts.includes("cinaminnie")}
+              key={host.login}
+              name={host.name}
+              avatar={host.avatar}
+              live={liveHosts.includes(host.login)}
               style={{ width: "100%" }}
-              onClick={() =>
-                openExternalSafely(link("twitch.cinaminnie", "https://twitch.tv/cinaminnie"))
-              }
+              onClick={() => openExternalSafely(host.url)}
             />
-            <StreamerChip
-              name={t("host.meowlody", "meowlody_note")}
-              avatar="/images/meowlody_note_icon.png"
-              live={liveHosts.includes("meowlody_note")}
-              style={{ width: "100%" }}
-              onClick={() =>
-                openExternalSafely(link("twitch.meowlody", "https://twitch.tv/meowlody_note"))
-              }
-            />
-          </>
+          ),
         )}
       </section>
+      ) : null}
 
+      <TopSidebar compact={compact} />
+
+      {sections.community && community.length ? (
       <section className={compact ? "flex flex-col gap-2 items-center" : "flex flex-col gap-2"}>
         {compact ? null : (
           <SectionLabel>{t("sidebar.community", "Сообщество")}</SectionLabel>
         )}
         <div className={compact ? "flex flex-col gap-1.5 items-center" : "flex gap-2"}>
-          {compact ? null : (
-            <SocialButton
-              brand="website"
-              label={t("sidebar.site", "notebuns.inflexus.world")}
-              icon={<Icon name="globe" size={18} />}
-              style={{ flex: 1 }}
-              onClick={() => openExternalSafely(link("site", "https://notebuns.inflexus.world"))}
-            />
+          {community.map((id) =>
+            id === "site" ? (
+              compact ? null : (
+                <SocialButton
+                  key="site"
+                  brand="website"
+                  label={t("sidebar.site", "notebuns.inflexus.world")}
+                  icon={<Icon name="globe" size={18} />}
+                  style={{ flex: 1 }}
+                  onClick={() => openExternalSafely(link("site", "https://notebuns.inflexus.world"))}
+                />
+              )
+            ) : id === "discord" ? (
+              <SocialButton
+                key="discord"
+                brand="discord"
+                style={compact ? { background: "transparent", border: "none" } : { flex: 1 }}
+                onClick={() =>
+                  openExternalSafely(link("discord", config.link_discord || "https://discord.gg/ATrVAemPtA"))
+                }
+              />
+            ) : (
+              <SocialButton
+                key="telegram"
+                brand="telegram"
+                style={compact ? { background: "transparent", border: "none" } : { flex: 1 }}
+                onClick={() =>
+                  openExternalSafely(link("telegram", config.link_telegram || "https://t.me/notebuns_minecraft"))
+                }
+              />
+            ),
           )}
-          <SocialButton
-            brand="discord"
-            style={compact ? { background: "transparent", border: "none" } : { flex: 1 }}
-            onClick={() =>
-              openExternalSafely(link("discord", config.link_discord || "https://discord.gg/ATrVAemPtA"))
-            }
-          />
-          <SocialButton
-            brand="telegram"
-            style={compact ? { background: "transparent", border: "none" } : { flex: 1 }}
-            onClick={() =>
-              openExternalSafely(link("telegram", config.link_telegram || "https://t.me/notebuns_minecraft"))
-            }
-          />
         </div>
       </section>
+      ) : null}
 
-      <NavItem
-        label={compact ? "" : t("nav.settings", "Настройки")}
-        title={t("nav.settings", "Настройки")}
-        active={settingsOpen}
-        onClick={onSettings}
-        style={compact ? { justifyContent: "center", padding: "9px 0", gap: 0 } : undefined}
-        icon={<Icon name="settings" size={18} />}
-      />
-
-      {compact ? null : (
-        <div className="px-2 pb-0.5 text-[11px] text-gray-500 tabular-nums select-none">
-          {t("sidebar.version", "Версия")} {APP_VERSION}
-        </div>
-      )}
     </aside>
   );
 };

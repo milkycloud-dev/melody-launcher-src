@@ -24,9 +24,11 @@ import { X, Monitor, Cpu, FolderOpen } from "lucide-react";
 import { IoMdSettings } from "react-icons/io";
 import { Portal } from "../Portal";
 import { useLaunch } from "../../context/LaunchContext";
-import { useUiText } from "../../context/UiTextContext";
+import { uiText, useUiText } from "../../context/UiTextContext";
 import { toFriendlyError } from "../../utils/friendlyError";
 import MaintenanceOverlay from "../maintenance/MaintenanceOverlay";
+import { useLive } from "../../context/LiveContext";
+import { readHiddenSettings, readMemoryUi } from "../../live/schema";
 
 // Тип пользовательского конфига (совпадает с Rust UserConfig)
 // User config type (matches Rust UserConfig)
@@ -56,17 +58,54 @@ const PRESETS = [
   { label: "1920×1080", w: 1920, h: 1080 },
 ];
 
-// Фиксированные значения RAM (MB): жёсткий пол 4096 — ниже нельзя ни
+// Фиксированные значения RAM (MB): жёсткий пол 4096, ниже нельзя ни
 // автоматически, ни вручную; оптимально 6144-8192; авто-дефолт 5120 (< 16 GB
 // системной RAM) или 6144 (>= 16 GB)
-// Fixed RAM values (MB): hard floor 4096 — nothing lower, neither auto nor
+// Fixed RAM values (MB): hard floor 4096, nothing lower, neither auto nor
 // manual; optimal 6144-8192; auto-default 5120 (< 16 GB system RAM) or
 // 6144 (>= 16 GB)
-const APP_VERSION = "6.0.4";
-const RAM_MIN = 3584;
-const RAM_MAX = 12288;
+const APP_VERSION = __APP_VERSION__;
+const RAM_MIN = 1024;
+const RAM_MAX = 65536;
 const RAM_DEFAULT = 5120;
 
+
+type WhitelistStatus = {
+  state: string;
+  reason: string;
+  expires: number;
+  nicknames: number;
+  packs: number;
+};
+
+type ResetInfo = { dir: string; root: boolean; entries: string[]; foreign: number };
+
+const PLAYER_DATA: Record<string, [string, string]> = {
+  saves: ["reset.data.saves", "одиночные миры"],
+  screenshots: ["reset.data.screenshots", "скриншоты"],
+  schematics: ["reset.data.schematics", "схемы"],
+  xaero: ["reset.data.xaero", "карты Xaero"],
+  journeymap: ["reset.data.journeymap", "карты JourneyMap"],
+};
+
+function playerDataName(entry: string): string {
+  const known = PLAYER_DATA[entry.toLowerCase()];
+  return known ? uiText(known[0], known[1]) : "";
+}
+
+function whitelistLine(w: WhitelistStatus | null): string {
+  if (!w || w.state === "unknown") return uiText("whitelist.unknown", "Вайтлист античита проверяется при запуске игры.");
+  const until = w.expires ? new Date(w.expires * 1000).toLocaleDateString("ru-RU") : "";
+  if (w.state === "ok") {
+    return until
+      ? uiText("whitelist.ok_until", "Вайтлист античита принят, действует до {until}.", { until })
+      : uiText("whitelist.ok", "Вайтлист античита принят.");
+  }
+  if (w.state === "cached") {
+    return uiText("whitelist.cached", "Вайтлист взят из сохранённой копии: свежий не получен ({reason}).", { reason: w.reason });
+  }
+  return uiText("whitelist.refused", "Вайтлист не принят, причина: {reason}. Античит работает в строгом режиме.", { reason: w.reason });
+}
 
 // Лимиты памяти от Rust (учитывают реальный объём RAM системы)
 // Memory limits from Rust (aware of the actual system RAM)
@@ -124,9 +163,14 @@ function validateConfig(c: Partial<UserConfig>): UserConfig {
 export default function SettingsModal({ open, onClose }: Props) {
   const { reloadConfig } = useLaunch();
   const { t } = useUiText();
+  const liveNow = useLive();
+  const hidden = readHiddenSettings(liveNow);
+  const memoryUi = readMemoryUi(liveNow);
+  const [whitelist, setWhitelist] = useState<WhitelistStatus | null>(null);
+  const [resetInfo, setResetInfo] = useState<ResetInfo | null>(null);
   const [cfg, setCfg] = useState<UserConfig>(DEFAULT_CONFIG);
   const [saved, setSaved] = useState(false);
-  const [defaultPath, setDefaultPath] = useState<string>("Загрузка пути...");
+  const [defaultPath, setDefaultPath] = useState<string>(() => uiText("settings.path_loading", "Загрузка пути..."));
   // Текст ошибки для показа пользователю (перевод «сырых» ошибок Rust).
   // Error text to show the user (translation of raw Rust errors).
   const [errorText, setErrorText] = useState<string>("");
@@ -134,23 +178,34 @@ export default function SettingsModal({ open, onClose }: Props) {
   const [showRamConfirmModal, setShowRamConfirmModal] = useState(false);
   const [relocating, setRelocating] = useState<RelocateEvent | null>(null);
   const [showResetModal, setShowResetModal] = useState(false);
-  /** Результат создания ярлыка — показывается под кнопкой.
-   *  Result of creating the shortcut — shown under the button. */
+  /** Результат создания ярлыка, показывается под кнопкой.
+   *  Result of creating the shortcut, shown under the button. */
   const [shortcutDone, setShortcutDone] = useState("");
   const [maintenanceMode, setMaintenanceMode] = useState<"verify" | "reset" | null>(null);
   const [unlocked35GB, setUnlocked35GB] = useState(false);
   const clickCount4GB = useRef(0);
 
   function handle4GBClick() {
-    setField("memory_mb", 4096);
+    setField("memory_mb", memoryUi.steps[0]);
     clickCount4GB.current += 1;
-    if (clickCount4GB.current >= 8) {
+    if (memoryUi.secretClicks > 0 && clickCount4GB.current >= memoryUi.secretClicks) {
       setUnlocked35GB(true);
-      setField("memory_mb", 3584);
+      setField("memory_mb", memoryUi.secretSteps[0]);
     }
   }
 
 
+
+  useEffect(() => {
+    if (!open) return;
+    invoke<WhitelistStatus>("whitelist_status").then(setWhitelist).catch(() => setWhitelist(null));
+  }, [open, maintenanceMode]);
+
+  useEffect(() => {
+    if (!showResetModal) return;
+    setResetInfo(null);
+    invoke<ResetInfo>("describe_reset").then(setResetInfo).catch(() => setResetInfo(null));
+  }, [showResetModal]);
 
   useEffect(() => {
     if (open) {
@@ -160,7 +215,7 @@ export default function SettingsModal({ open, onClose }: Props) {
         .then((c) => {
           const validated = validateConfig(c);
           setCfg(validated);
-          if (validated.memory_mb <= 3584) {
+          if (validated.memory_mb < memoryUi.steps[0]) {
             setUnlocked35GB(true);
           }
         })
@@ -206,7 +261,7 @@ export default function SettingsModal({ open, onClose }: Props) {
 
   function setField<K extends keyof UserConfig>(key: K, value: UserConfig[K]) {
     setCfg((prev) => {
-      // Любое изменение RAM слайдером — явный ручной выбор (в т.ч. 4 GB).
+      // Любое изменение RAM слайдером считается явным ручным выбором (в т.ч. 4 GB).
       // Any RAM slider change is an explicit manual choice (including 4 GB).
       if (key === "memory_mb") {
         return { ...prev, memory_mb: value as number, memory_manual: true };
@@ -224,7 +279,7 @@ export default function SettingsModal({ open, onClose }: Props) {
       const selectedPath = await openDialog({
         directory: true,
         multiple: false,
-        title: "Выберите папку для игры",
+        title: t("settings.pick_folder", "Выберите папку для игры"),
         defaultPath: cfg.game_dir || defaultPath,
       });
 
@@ -236,7 +291,7 @@ export default function SettingsModal({ open, onClose }: Props) {
       setRelocating({
         phase: "scan",
         progress: 0,
-        detail: "Подготовка переноса...",
+        detail: t("settings.move_preparing", "Подготовка переноса..."),
         done: false,
         error: null,
       });
@@ -275,7 +330,7 @@ export default function SettingsModal({ open, onClose }: Props) {
   }
 
   function handleSave() {
-    if (cfg.memory_mb < 5120) {
+    if (cfg.memory_mb < memoryUi.criticalBelow) {
       setShowRamConfirmModal(true);
       return;
     }
@@ -284,15 +339,14 @@ export default function SettingsModal({ open, onClose }: Props) {
 
   if (!open) return null;
 
-  const isCriticalRAM = cfg.memory_mb < 5120;
+  const isCriticalRAM = cfg.memory_mb < memoryUi.criticalBelow;
 
 
-  const ramSteps = unlocked35GB
-    ? [3584, 4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192, 9216, 10240, 11264, 12288]
-    : [4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192, 9216, 10240, 11264, 12288];
+  const ramSteps = unlocked35GB ? memoryUi.secretSteps : memoryUi.steps;
+  const defaultStep = Math.max(0, ramSteps.indexOf(memoryUi.criticalBelow));
 
   const currentStepIdx = ramSteps.indexOf(cfg.memory_mb);
-  const activeStepIdx = currentStepIdx !== -1 ? currentStepIdx : (unlocked35GB ? 3 : 2);
+  const activeStepIdx = currentStepIdx !== -1 ? currentStepIdx : defaultStep;
   const ramPercent = Math.min(100, Math.max(0, (activeStepIdx / (ramSteps.length - 1)) * 100));
 
   return (
@@ -313,7 +367,7 @@ export default function SettingsModal({ open, onClose }: Props) {
         >
           <div className="flex items-center justify-between px-6 py-4 border-b border-white/[.06]">
             <span className="text-white font-bold text-[15px] tracking-tight">
-              Настройки
+              {t("settings.title", "Настройки")}
             </span>
             <button
               onClick={onClose}
@@ -325,8 +379,7 @@ export default function SettingsModal({ open, onClose }: Props) {
 
           <div className="px-6 py-5 flex flex-col gap-6 flex-1 min-h-0 overflow-y-auto pr-4 custom-scrollbar">
 
-            {/* Секция: Папка игры / Section: Game directory */}
-            <section>
+            <section hidden={hidden.has("folder")}>
               <div className="flex items-center gap-2 mb-3 text-gray-200 text-[11px] font-semibold uppercase tracking-[.08em]">
                 <FolderOpen size={13} />
                 <span>{t("settings.game_dir", "Папка игры")}</span>
@@ -343,7 +396,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                   disabled={!!relocating}
                   className="px-3.5 h-[38px] rounded-2xl bg-white/[.07] border border-white/10 text-white text-[13px] hover:bg-white/[.13] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  {relocating ? "Перенос..." : "Изменить"}
+                  {relocating ? t("settings.moving", "Перенос...") : t("settings.change", "Изменить")}
                 </button>
               </div>
 
@@ -352,7 +405,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                 <div className="mt-3 space-y-1.5">
                   <div className="flex justify-between items-center">
                     <p className="text-xs text-gray-300 line-clamp-1 pr-2">
-                      {relocating.detail || "Перенос файлов..."}
+                      {relocating.detail || t("settings.moving_files", "Перенос файлов...")}
                     </p>
                     <span className="text-xs text-[#38bdf8] font-mono shrink-0">
                       {relocating.progress}%
@@ -365,14 +418,13 @@ export default function SettingsModal({ open, onClose }: Props) {
                     />
                   </div>
                   <p className="text-[10px] text-gray-300">
-                    Не закрывайте лаунчер: файлы копируются и проверяются по SHA-256
+                    {t("settings.moving_hint", "Не закрывайте лаунчер: файлы копируются и проверяются по SHA-256")}
                   </p>
                 </div>
               )}
             </section>
 
-            {/* Секция: Оперативная память / Section: RAM */}
-            <section>
+            <section hidden={hidden.has("memory")}>
               <div className="flex items-center gap-2 mb-3 text-gray-200 text-[11px] font-semibold uppercase tracking-[.08em]">
                 <Cpu size={13} />
                 <span>{t("settings.memory", "Оперативная память")}</span>
@@ -388,8 +440,8 @@ export default function SettingsModal({ open, onClose }: Props) {
                 </div>
                 <span className="text-gray-200 text-xs">
                   {memInfo && memInfo.system_total_mb > 0
-                    ? `В системе ${(memInfo.system_total_mb / 1024).toFixed(0)} GB · рекомендуется 5 GB`
-                    : `Рекомендуется 5 GB`}
+                    ? t("settings.memory_system", "В системе {total} GB · рекомендуется {recommended} GB", { total: (memInfo.system_total_mb / 1024).toFixed(0), recommended: memoryUi.recommendedGb })
+                    : t("settings.memory_recommended", "Рекомендуется {recommended} GB", { recommended: memoryUi.recommendedGb })}
                 </span>
               </div>
 
@@ -401,7 +453,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                 value={activeStepIdx}
                 onChange={(e) => {
                   const idx = Number(e.target.value);
-                  const selected = ramSteps[idx] || 5120;
+                  const selected = ramSteps[idx] || ramSteps[defaultStep];
                   setField("memory_mb", selected);
                 }}
                 className={`w-full h-1.5 appearance-none rounded-full outline-none cursor-pointer
@@ -424,11 +476,11 @@ export default function SettingsModal({ open, onClose }: Props) {
               />
 
               <div className="relative w-full h-5 mt-2 select-none">
-                {(unlocked35GB ? [3584, 4096, 5120, 6144, 8192, 12288] : [4096, 5120, 6144, 8192, 12288]).map((v) => {
+                {(unlocked35GB ? memoryUi.secretMarks : memoryUi.marks).map((v) => {
                   const stepIdx = ramSteps.indexOf(v);
                   const pct = stepIdx !== -1 ? (stepIdx / (ramSteps.length - 1)) * 100 : 0;
                   const isSelected = cfg.memory_mb === v;
-                  const isLow = v < 5120;
+                  const isLow = v < memoryUi.criticalBelow;
 
                   let transformClass = "-translate-x-1/2";
                   if (pct === 0) transformClass = "translate-x-0";
@@ -438,7 +490,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                     <span
                       key={v}
                       onClick={() => {
-                        if (v === 4096) {
+                        if (v === memoryUi.steps[0]) {
                           handle4GBClick();
                         } else {
                           setField("memory_mb", v);
@@ -465,21 +517,22 @@ export default function SettingsModal({ open, onClose }: Props) {
               {isCriticalRAM && (
                 <div className="mt-3.5 rounded-xl border border-red-500/60 bg-red-950/40 p-4 shadow-[0_0_20px_rgba(239,68,68,0.2)] animate-pulse">
                   <div className="flex items-center gap-2 mb-1.5 text-red-400 font-bold text-xs uppercase tracking-wide">
-                    <span className="text-base">⚠️</span> КРИТИЧЕСКИЙ РЕЖИМ ПАМЯТИ ({cfg.memory_mb >= 1024 ? `${(cfg.memory_mb / 1024).toFixed(cfg.memory_mb % 1024 === 0 ? 0 : 1)} ГБ` : `${cfg.memory_mb} МБ`}) — МЕНЕЕ 5 ГБ
+                    <span className="text-base">⚠️</span> {t("memory.critical_title", "КРИТИЧЕСКИЙ РЕЖИМ ПАМЯТИ ({amount}): МЕНЕЕ {limit} ГБ", { limit: (memoryUi.criticalBelow / 1024).toFixed(0), amount: cfg.memory_mb >= 1024 ? `${(cfg.memory_mb / 1024).toFixed(cfg.memory_mb % 1024 === 0 ? 0 : 1)} ГБ` : `${cfg.memory_mb} МБ` })}
                   </div>
                   <p className="text-xs text-red-200 leading-relaxed font-medium">
-                    Сообщения о проблемах и багах <span className="underline font-bold text-white bg-red-600/60 px-1 rounded">НЕ ПРИНИМАЮТСЯ</span> при выделении менее 5 ГБ ОЗУ!
+                    {t("memory.critical_reports_before", "Сообщения о проблемах и багах")}{" "}
+                    <span className="underline font-bold text-white bg-red-600/60 px-1 rounded">{t("memory.not_accepted", "НЕ ПРИНИМАЮТСЯ")}</span>{" "}
+                    {t("memory.critical_reports_after", "при выделении менее {limit} ГБ ОЗУ!", { limit: (memoryUi.criticalBelow / 1024).toFixed(0) })}
                   </p>
                   <p className="text-[11px] text-red-300/80 mt-1.5">
-                    Высокая вероятность вылетов, критических зависаний и ошибок памяти Java. Для стабильной работы сборки настойчиво рекомендуется выделять от 5–6 ГБ.
+                    {t("memory.critical_risk", "Высокая вероятность вылетов, критических зависаний и ошибок памяти Java. Для стабильной работы сборки настойчиво рекомендуется выделять от 5-6 ГБ.")}
                   </p>
                 </div>
               )}
             </section>
 
 
-            {/* Секция: Разрешение / Section: Resolution */}
-            <section>
+            <section hidden={hidden.has("resolution")}>
               <div className="flex items-center gap-2 mb-3 text-gray-200 text-[11px] font-semibold uppercase tracking-[.08em]">
                 <Monitor size={13} />
                 <span>{t("settings.resolution", "Разрешение окна при запуске")}</span>
@@ -544,12 +597,18 @@ export default function SettingsModal({ open, onClose }: Props) {
             </section>
 
             {/* Секция: Дополнительно / Section: Additional */}
-            <section>
+            <section
+              hidden={
+                hidden.has("extra")
+                || (hidden.has("fullscreen") && hidden.has("crash_reports") && hidden.has("whitelist"))
+              }
+            >
               <div className="flex items-center gap-2 mb-3 text-gray-200 text-[11px] font-semibold uppercase tracking-[.08em]">
                 <IoMdSettings size={13} className="text-gray-300" />
                 <span>{t("settings.extra", "Дополнительно")}</span>
               </div>
               <div className="flex flex-col gap-3">
+                {hidden.has("fullscreen") ? null : (
                 <label className="flex items-center justify-between cursor-pointer">
                   <span className="text-sm text-gray-100">{t("settings.fullscreen", "Полноэкранный режим")}</span>
                   <div className={`w-10 h-5 rounded-full p-0.5 transition-colors ${cfg.fullscreen ? "bg-[#38bdf8]" : "bg-white/10"}`}>
@@ -562,7 +621,9 @@ export default function SettingsModal({ open, onClose }: Props) {
                     onChange={(e) => setField("fullscreen", e.target.checked)}
                   />
                 </label>
+                )}
 
+                {hidden.has("crash_reports") ? null : (
                 <label className="flex items-center justify-between cursor-pointer">
                   <span className="text-sm text-gray-100">{t("settings.crash_reports", "Отправка отчётов о крашах")}</span>
                   <div className={`w-10 h-5 rounded-full p-0.5 transition-colors ${cfg.send_crash_reports !== false ? "bg-[#38bdf8]" : "bg-white/10"}`}>
@@ -575,16 +636,27 @@ export default function SettingsModal({ open, onClose }: Props) {
                     onChange={(e) => setField("send_crash_reports", e.target.checked)}
                   />
                 </label>
+                )}
+                {hidden.has("whitelist") ? null : (
+                  <p className="text-[12px] text-gray-400 leading-relaxed">{whitelistLine(whitelist)}</p>
+                )}
               </div>
             </section>
 
             {/* Секция: Обслуживание и исправление проблем */}
-            <section className="pt-2 border-t border-white/5">
+            <section
+              className="pt-2 border-t border-white/5"
+              hidden={
+                hidden.has("maintenance")
+                || (hidden.has("verify") && hidden.has("reset") && hidden.has("shortcut"))
+              }
+            >
               <div className="flex items-center gap-2 mb-3 text-gray-200 text-[11px] font-semibold uppercase tracking-[.08em]">
                 <span>{t("settings.maintenance", "Обслуживание и Исправление")}</span>
               </div>
               <div className="flex flex-col gap-2.5">
                 <div className="flex gap-2">
+                  {hidden.has("verify") ? null : (
                   <button
                     type="button"
                     onClick={() => setMaintenanceMode("verify")}
@@ -592,6 +664,8 @@ export default function SettingsModal({ open, onClose }: Props) {
                   >
                     <span>{t("settings.verify", "Проверить целостность")}</span>
                   </button>
+                  )}
+                  {hidden.has("reset") ? null : (
 
                   <button
                     type="button"
@@ -600,31 +674,34 @@ export default function SettingsModal({ open, onClose }: Props) {
                   >
                     <span>{t("settings.reset", "Сброс и переустановка")}</span>
                   </button>
+                  )}
                 </div>
 
                 {/* Ярлык создаётся автоматически ровно один раз, при первом
                     запуске. Удаливший его игрок больше не получает ярлык
-                    обратно на каждом старте — на это жаловались. Кнопка
+                    обратно на каждом старте, на это жаловались. Кнопка
                     возвращает его тем, кому он действительно нужен.
 
                     The shortcut is created automatically exactly once, on first
                     start. A player who deleted it no longer gets it back on
-                    every launch — that was the complaint. This button brings it
+                    every launch, and that was the complaint. This button brings it
                     back for those who actually want it. */}
+                {hidden.has("shortcut") ? null : (
                 <button
                   type="button"
                   onClick={async () => {
                     try {
                       await invoke<string>("create_desktop_shortcut");
-                      setShortcutDone("Ярлык создан на рабочем столе");
+                      setShortcutDone(t("settings.shortcut_done", "Ярлык создан на рабочем столе"));
                     } catch (e) {
-                      setShortcutDone(`Не удалось создать ярлык: ${e}`);
+                      setShortcutDone(t("settings.shortcut_failed", "Не удалось создать ярлык: {error}", { error: String(e) }));
                     }
                   }}
                   className="w-full py-2.5 px-3 rounded-xl bg-white/[0.04] border border-white/10 hover:bg-white/[0.08] text-gray-300 text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-2"
                 >
                   <span>{t("settings.shortcut", "Создать ярлык на рабочем столе")}</span>
                 </button>
+                )}
                 {shortcutDone && (
                   <p className="text-[11px] text-gray-300 text-center">{shortcutDone}</p>
                 )}
@@ -676,20 +753,26 @@ export default function SettingsModal({ open, onClose }: Props) {
           >
             <div className="w-[28rem] rounded-2xl bg-[#141417] border border-red-500/50 p-6 shadow-[0_0_30px_rgba(239,68,68,0.3)] text-left">
               <div className="flex items-center gap-2 mb-3 text-red-400 font-bold text-sm tracking-wide uppercase">
-                <span className="text-xl">⚠️</span> Режим «НА СВОЙ СТРАХ И РИСК»
+                <span className="text-xl">⚠️</span> {t("memory.risk_title", "Режим «НА СВОЙ СТРАХ И РИСК»")}
               </div>
               <p className="text-xs text-gray-200 leading-relaxed mb-3">
-                Вы выбрали <span className="font-bold text-red-400">{cfg.memory_mb >= 1024 ? `${(cfg.memory_mb / 1024).toFixed(cfg.memory_mb % 1024 === 0 ? 0 : 1)} ГБ (${cfg.memory_mb} МБ)` : `${cfg.memory_mb} МБ`}</span> оперативной памяти.
+                {t("memory.risk_chosen_before", "Вы выбрали")}{" "}
+                <span className="font-bold text-red-400">{cfg.memory_mb >= 1024 ? `${(cfg.memory_mb / 1024).toFixed(cfg.memory_mb % 1024 === 0 ? 0 : 1)} ГБ (${cfg.memory_mb} МБ)` : `${cfg.memory_mb} МБ`}</span>{" "}
+                {t("memory.risk_chosen_after", "оперативной памяти.")}
               </p>
               <div className="rounded-xl border border-red-500/40 bg-red-950/40 p-3.5 mb-5 text-[11px] text-red-300 leading-relaxed">
-                Сообщения об ошибках и багах при таком объёме RAM <strong className="underline font-bold text-white">НЕ ПРИНИМАЮТСЯ</strong>. Вы продолжаете <strong className="text-white">НА СВОЙ СТРАХ И РИСК</strong>. Игра может аварийно вылетать или не грузить чанки.
+                {t("memory.risk_reports_before", "Сообщения об ошибках и багах при таком объёме RAM")}{" "}
+                <strong className="underline font-bold text-white">{t("memory.not_accepted", "НЕ ПРИНИМАЮТСЯ")}</strong>.{" "}
+                {t("memory.risk_continue", "Вы продолжаете")}{" "}
+                <strong className="text-white">{t("memory.risk_own", "НА СВОЙ СТРАХ И РИСК")}</strong>.{" "}
+                {t("memory.risk_consequences", "Игра может аварийно вылетать или не грузить чанки.")}
               </div>
               <div className="flex gap-3">
                 <button
                   onClick={() => setShowRamConfirmModal(false)}
                   className="flex-1 py-2.5 rounded-xl text-xs text-gray-300 border border-white/10 hover:bg-white/5 transition-colors font-medium"
                 >
-                  Изменить память
+                  {t("memory.change", "Изменить память")}
                 </button>
                 <button
                   onClick={() => {
@@ -698,7 +781,7 @@ export default function SettingsModal({ open, onClose }: Props) {
                   }}
                   className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-500 text-white transition-all shadow-[0_0_12px_rgba(220,38,38,0.5)] cursor-pointer"
                 >
-                  Да, я понимаю риски
+                  {t("memory.accept_risk", "Да, я понимаю риски")}
                 </button>
               </div>
             </div>
@@ -715,26 +798,50 @@ export default function SettingsModal({ open, onClose }: Props) {
           >
             <div className="w-[28rem] rounded-2xl bg-[#141417] border border-red-500/50 p-6 shadow-[0_0_30px_rgba(239,68,68,0.3)] text-left">
               <div className="flex items-center gap-2 mb-3 text-red-400 font-bold text-sm tracking-wide uppercase">
-                <span className="text-xl">🚨</span> Сброс и переустановка данных
+                <span className="text-xl">⚠️</span> {t("reset.title", "Сброс и переустановка файлов игры")}
               </div>
-              <p className="text-xs text-gray-200 leading-relaxed mb-3">
-                <strong className="text-red-400">ВНИМАНИЕ:</strong> Это действие принудительно и полностью очистит папку игры и внутриигровые настройки. Все файлы сборки будут заново загружены с сервера прямо сейчас.
+              <p className="text-xs text-gray-200 leading-relaxed mb-2">
+                {t("reset.body", "Файлы игры в этой папке будут удалены и скачаны с сервера заново:")}
               </p>
+              <p className="text-[11px] font-mono text-sky-200 bg-black/40 border border-white/10 rounded-lg px-2.5 py-1.5 mb-3 break-all">
+                {resetInfo ? resetInfo.dir : "..."}
+              </p>
+              {resetInfo && resetInfo.entries.some((e) => playerDataName(e)) ? (
+                <div className="rounded-xl border border-red-500/40 bg-red-950/40 p-3 mb-3 text-[11px] text-red-200 leading-relaxed">
+                  {t("reset.player_data", "Вместе с ними пропадут {list}. Если они нужны, скопируйте их до сброса.", {
+                    list: resetInfo.entries.map(playerDataName).filter(Boolean).join(", "),
+                  })}
+                </div>
+              ) : null}
+              {resetInfo ? (
+                <p className="text-[11px] text-gray-400 leading-relaxed mb-4">
+                  {t("reset.count", "Будет удалено записей игры: {count}.", { count: resetInfo.entries.length })}
+                  {resetInfo.foreign > 0
+                    ? ` ${t("reset.foreign", "Посторонние файлы в папке ({count}) останутся на месте.", { count: resetInfo.foreign })}`
+                    : ""}
+                </p>
+              ) : null}
+              {resetInfo?.root ? (
+                <p className="text-[11px] text-red-300 mb-4">
+                  {t("reset.root", "Папка игры указана как корень диска. Сброс в таком случае запрещён, выберите отдельную папку.")}
+                </p>
+              ) : null}
               <div className="flex gap-3">
                 <button
                   onClick={() => setShowResetModal(false)}
                   className="flex-1 py-2.5 rounded-xl text-xs text-gray-300 border border-white/10 hover:bg-white/5 transition-colors font-medium cursor-pointer"
                 >
-                  Отмена
+                  {t("common.cancel", "Отмена")}
                 </button>
                 <button
+                  disabled={!resetInfo || resetInfo.root}
                   onClick={() => {
                     setShowResetModal(false);
                     setMaintenanceMode("reset");
                   }}
                   className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-500 text-white transition-all shadow-[0_0_15px_rgba(239,68,68,0.4)] cursor-pointer"
                 >
-                  Подтвердить сброс
+                  {t("reset.confirm", "Подтвердить сброс")}
                 </button>
               </div>
             </div>

@@ -4,6 +4,8 @@ import { NewsDeck } from "../../design/ds";
 import { openExternalSafely } from "../../utils/safeOpen";
 import NewsFullModal, { type NewsFull } from "./NewsFullModal";
 import { useUiText } from "../../context/UiTextContext";
+import { useLive } from "../../context/LiveContext";
+import { readTimings } from "../../live/schema";
 
 export type NewsCard = {
   id: string;
@@ -23,7 +25,6 @@ export type NewsV6Data = {
   cards: NewsCard[];
 };
 
-const REFRESH_MS = 60000;
 
 export const EMPTY_NEWS: NewsV6Data = {
   version: 6,
@@ -91,6 +92,7 @@ export const buildPages = (cards: NewsCard[]): (Slide | Slide[])[] => {
 
 export const useNewsV6 = () => {
   const { mirrors } = useUiText();
+  const timings = readTimings(useLive());
   const [news, setNews] = useState<NewsV6Data>(EMPTY_NEWS);
   const [loading, setLoading] = useState(true);
 
@@ -104,14 +106,14 @@ export const useNewsV6 = () => {
 
   useEffect(() => {
     reload();
-    const id = setInterval(reload, REFRESH_MS);
+    const id = setInterval(reload, timings.newsRefreshSec * 1000);
     const onFocus = () => reload();
     window.addEventListener("focus", onFocus);
     return () => {
       clearInterval(id);
       window.removeEventListener("focus", onFocus);
     };
-  }, [reload]);
+  }, [reload, timings.newsRefreshSec]);
 
   return { news, loading, reload };
 };
@@ -119,6 +121,7 @@ export const useNewsV6 = () => {
 const NewsV6 = () => {
   const { news, loading } = useNewsV6();
   const { t } = useUiText();
+  const slideSec = readTimings(useLive()).newsSlideSec;
   const pages = useMemo(() => buildPages(news.cards), [news.cards]);
   const [full, setFull] = useState<NewsFull | null>(null);
 
@@ -135,7 +138,7 @@ const NewsV6 = () => {
       <NewsDeck
         pages={pages}
         height="fill"
-        interval={7000}
+        interval={slideSec * 1000}
         onOpen={(item: Slide) => {
           if (!item) return;
           // Ссылка есть — уходим по ней, её и ждут. Ссылки нет — карточка всё

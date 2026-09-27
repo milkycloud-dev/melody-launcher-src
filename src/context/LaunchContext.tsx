@@ -30,6 +30,9 @@ import {
   type ReactNode,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { uiText } from "./UiTextContext";
+import { useLive } from "./LiveContext";
+import { DEFAULT_NICK_RULES, readLaunch, readTimings, type NickRules } from "../live/schema";
 import { listen } from "@tauri-apps/api/event";
 import { exit } from "@tauri-apps/plugin-process";
 import { toFriendlyError } from "../utils/friendlyError";
@@ -74,12 +77,12 @@ const DEFAULT_USER_CONFIG: UserConfig = {
 /// сказать об этом до загрузки сборки, а не после.
 /// The nickname rules match the server's: it would refuse anyway, and saying so
 /// before the pack downloads beats saying it afterwards.
-export function validateUsername(value: string): string {
+export function validateUsername(value: string, rules: NickRules = DEFAULT_NICK_RULES): string {
   const v = value.trim();
   if (!v) return "";
-  if (v.length < 3) return "Минимум 3 символа";
-  if (v.length > 16) return "Максимум 16 символов";
-  if (!/^[a-zA-Z0-9_]+$/.test(v)) return "Только a–z, A–Z, 0–9 и _";
+  if (v.length < rules.min) return uiText("nick.too_short", "Минимум {min} символа", { min: rules.min });
+  if (v.length > rules.max) return uiText("nick.too_long", "Максимум {max} символов", { max: rules.max });
+  if (!new RegExp(`^[${rules.chars}]+$`).test(v)) return uiText("nick.bad_chars", "Допустимы символы {chars}", { chars: rules.chars });
   return "";
 }
 
@@ -117,9 +120,6 @@ const SIMULATED_BAN: BanInfo | null = SIM_BAN_MODE
     }
   : null;
 
-/// Как часто переспрашивать блокировку: её могут снять, и кнопка должна ожить
-/// сама, без перезапуска лаунчера.
-const BAN_RECHECK_MS = 60_000;
 
 /// Пауза перед проверкой после правки ника. Без неё запрос уходил на каждое
 /// нажатие клавиши, и сервер отвечал «слишком много попыток».
@@ -151,6 +151,12 @@ type LaunchValue = {
 const LaunchCtx = createContext<LaunchValue | null>(null);
 
 export const LaunchProvider = ({ children }: { children: ReactNode }) => {
+  // Как часто переспрашивать блокировку: её могут снять, и кнопка должна ожить
+  // сама, без перезапуска лаунчера.
+  const liveNow = useLive();
+  const banRecheckSec = readTimings(liveNow).banRecheckSec;
+  const nickRules = readLaunch(liveNow).nick;
+  const nickRulesKey = `${nickRules.min}|${nickRules.max}|${nickRules.chars}`;
   const [status, setStatus] = useState<LaunchStatus>("idle");
   const [progress, setProgress] = useState<LaunchEvent | null>(null);
   const [userConfig, setUserConfig] = useState<UserConfig>(DEFAULT_USER_CONFIG);
@@ -164,10 +170,10 @@ export const LaunchProvider = ({ children }: { children: ReactNode }) => {
     invoke<UserConfig>("get_config")
       .then((c) => {
         setUserConfig(c);
-        setNickError(validateUsername(c.username));
+        setNickError(validateUsername(c.username, nickRules));
       })
       .catch(() => { });
-  }, []);
+  }, [nickRulesKey]);
 
   useEffect(() => {
     reloadConfig();
@@ -230,19 +236,19 @@ export const LaunchProvider = ({ children }: { children: ReactNode }) => {
         .catch(() => { });
     };
     const firstAsk = setTimeout(ask, BAN_CHECK_DEBOUNCE_MS);
-    const id = setInterval(ask, BAN_RECHECK_MS);
+    const id = setInterval(ask, banRecheckSec * 1000);
     return () => {
       alive = false;
       clearTimeout(firstAsk);
       clearInterval(id);
     };
-  }, [userConfig.username]);
+  }, [userConfig.username, banRecheckSec]);
 
   const setNick = useCallback(
     (value: string) => {
       setUserConfig((prev) => {
         const updated = { ...prev, username: value };
-        const err = validateUsername(value);
+        const err = validateUsername(value, nickRules);
         setNickError(err);
         // Сохраняем только годный ник: иначе в конфиг попадал бы огрызок,
         // набранный по пути к правильному.
@@ -254,7 +260,7 @@ export const LaunchProvider = ({ children }: { children: ReactNode }) => {
         return updated;
       });
     },
-    [],
+    [nickRulesKey],
   );
 
   const play = useCallback(async () => {
@@ -271,9 +277,9 @@ export const LaunchProvider = ({ children }: { children: ReactNode }) => {
     // "access denied", and the player got a complaint about permissions instead
     // of a refusal on the merits.
     if (status === "loading" || status === "launched") return;
-    const err = validateUsername(userConfig.username);
+    const err = validateUsername(userConfig.username, nickRules);
     if (err || !userConfig.username.trim()) {
-      setErrorModal(err || "Введите никнейм перед запуском");
+      setErrorModal(err || uiText("nick.empty", "Введите никнейм перед запуском"));
       return;
     }
     window.dispatchEvent(new Event("play-started"));
@@ -286,7 +292,7 @@ export const LaunchProvider = ({ children }: { children: ReactNode }) => {
       setStatus("idle");
       setProgress(null);
     }
-  }, [userConfig.username, ban, status]);
+  }, [userConfig.username, ban, status, nickRulesKey]);
 
   const openBanNotice = useCallback(() => setBanNoticeOpen(true), []);
   const closeBanNotice = useCallback(() => setBanNoticeOpen(false), []);

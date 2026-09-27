@@ -97,7 +97,7 @@ pub async fn run_local_migration<R: tauri::Runtime>(
     index: &IndexV3,
     app: &AppHandle<R>,
 ) -> Result<(), String> {
-    crate::emit_launch(app, "Миграция клиента v2 → v3...", 40);
+    crate::emit_launch(app, crate::launcher::tuning::text("launch.migrate", "Миграция клиента v2 на v3..."), 40);
     tracing::info!("Запуск миграции v2 -> v3 в {}", game_dir.display());
 
     // --- Шаг 1: распаковка легаси-архивов / Step 1: unpack legacy archives ---
@@ -153,14 +153,14 @@ pub async fn run_local_migration<R: tauri::Runtime>(
     // (JDK 21.0.9) is no longer needed.
     let old_java = game_dir.join("runtime").join("java");
     if old_java.is_dir() {
-        crate::emit_launch(app, "Удаление устаревшей Java (v2)...", 44);
+        crate::emit_launch(app, crate::launcher::tuning::text("launch.migrate_java", "Удаление устаревшей Java (v2)..."), 44);
         let p = old_java.clone();
         let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&p)).await;
         tracing::info!("Старый runtime/java удалён");
     }
 
     // --- Шаг 4: локальная таблица SHA-256 / Step 4: local SHA-256 table ---
-    crate::emit_launch(app, "Построение локальной таблицы SHA-256...", 46);
+    crate::emit_launch(app, crate::launcher::tuning::text("launch.migrate_hashes", "Построение локальной таблицы SHA-256..."), 46);
     let cache = tokio::sync::Mutex::new(HashCache::load(game_dir).await);
     let mut hashed = 0usize;
     for rel in index.files.keys() {
@@ -197,7 +197,7 @@ pub async fn run_local_migration<R: tauri::Runtime>(
     }
     save_archive_markers(game_dir, &markers).await;
 
-    crate::emit_launch(app, "Миграция подготовлена, сверка с сервером...", 50);
+    crate::emit_launch(app, crate::launcher::tuning::text("launch.migrate_done", "Миграция подготовлена, сверка с сервером..."), 50);
     Ok(())
 }
 

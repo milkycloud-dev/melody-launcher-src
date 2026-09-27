@@ -5,7 +5,7 @@
 // Лаунчер получает три файла с сервера: настройки, новости и индекс сборки.
 // Раньше индекс и новости были жёстко привязаны к одному домену: если он падал,
 // игрок не мог запустить игру вообще. Теперь у каждого файла есть список
-// зеркал, а порядок задаётся в settings.json — то есть его можно изменить без
+// зеркал, а порядок задаётся в settings.json, то есть его можно изменить без
 // выпуска новой версии лаунчера.
 //
 // The launcher fetches three files from the server: settings, news and the
@@ -14,9 +14,9 @@
 // mirror list whose order is set in settings.json, so it can be changed without
 // shipping a new launcher build.
 //
-// ЗАПРОСЫ ИДУТ ПАРАЛЛЕЛЬНО, А ВЫБОР — ПО ПРИОРИТЕТУ.
+// ЗАПРОСЫ ИДУТ ПАРАЛЛЕЛЬНО, А ВЫБОР ПО ПРИОРИТЕТУ.
 // Последовательный перебор означал ожидание таймаута каждого мёртвого зеркала
-// по очереди: три недоступных домена по 5 секунд — это 15 секунд ожидания на
+// по очереди: три недоступных домена по 5 секунд дают 15 секунд ожидания на
 // пустом месте. Здесь все зеркала опрашиваются одновременно, а из ответивших
 // берётся то, что стоит выше в списке приоритета.
 //
@@ -43,7 +43,7 @@ pub const SETTINGS_MIRRORS: &[&str] = &[
 ];
 
 /// Зеркала новостей. Новости живут на сайте и должны раздаваться оттуда;
-/// milkycloud — первый резерв, GitHub — аварийный последний.
+/// milkycloud идёт первым резервом, GitHub аварийным последним.
 /// News mirrors. News lives on the site and should be served from there;
 /// milkycloud is the first fallback, GitHub the last-resort one.
 pub const NEWS_MIRRORS: &[&str] = &[
@@ -52,7 +52,7 @@ pub const NEWS_MIRRORS: &[&str] = &[
 ];
 
 /// Зеркала индекса сборки. Основной сайт первым: индекс большой, меняется часто
-/// и генерируется на сервере автоматически, поэтому GitHub здесь — аварийный
+/// и генерируется на сервере автоматически, поэтому GitHub здесь аварийный
 /// вариант, а не рабочий источник.
 /// Modpack index mirrors. The main site first: the index is large, changes often
 /// and is generated on the server automatically, so GitHub is an emergency path
@@ -98,13 +98,13 @@ pub fn resolve_mirrors(from_settings: &[String], builtin: &[&str]) -> Vec<String
 /// приоритетного из тех, что ответили успешно.
 ///
 /// Возвращает `(адрес, тело)`, чтобы вызывающий код мог записать в лог, какое
-/// зеркало сработало — это единственный способ заметить, что основной источник
+/// зеркало сработало. Это единственный способ заметить, что основной источник
 /// молча лежит уже неделю.
 ///
 /// Queries every mirror at once and returns the body from the highest-priority
 /// one that responded successfully.
 ///
-/// Returns `(url, body)` so the caller can log which mirror served the request —
+/// Returns `(url, body)` so the caller can log which mirror served the request:
 /// the only way to notice that the primary source has been quietly down for a
 /// week.
 pub async fn fetch_first_available(
@@ -147,15 +147,75 @@ pub async fn fetch_first_available(
         }
     });
 
-    // join_all сохраняет порядок исходного списка, поэтому первый Some — это
+    // join_all сохраняет порядок исходного списка, поэтому первый Some и есть
     // самое приоритетное успешное зеркало.
     // join_all preserves the input order, so the first Some is the
     // highest-priority successful mirror.
     join_all(requests).await.into_iter().flatten().next()
 }
 
-/// Текущее время в секундах — используется для обхода кэша CDN.
-/// Current time in seconds — used to bypass CDN caching.
+/// Текущее время в секундах, нужно для обхода кэша CDN.
+/// Current time in seconds, used to bypass CDN caching.
+async fn fetch_text(client: &Client, url: &str, cache_buster: u64) -> Option<String> {
+    let separator = if url.contains('?') { '&' } else { '?' };
+    let full = format!("{}{}t={}", url, separator, cache_buster);
+    let attempt = async {
+        match client.get(&full).send().await {
+            Ok(resp) if resp.status().is_success() => resp.text().await.ok(),
+            Ok(resp) => {
+                tracing::debug!("[Mirrors] {} вернул {}", url, resp.status());
+                None
+            }
+            Err(e) => {
+                tracing::debug!("[Mirrors] {} недоступен: {}", url, e);
+                None
+            }
+        }
+    };
+    tokio::time::timeout(MIRROR_REQUEST_TIMEOUT, attempt).await.ok().flatten()
+}
+
+pub struct VerifiedBody {
+    pub source: String,
+    pub body: String,
+    pub signature: String,
+    pub kid: String,
+}
+
+pub async fn fetch_first_verified(
+    client: &Client,
+    mirrors: &[String],
+    cache_buster: u64,
+    keys: &[(&str, &str)],
+) -> Option<VerifiedBody> {
+    let requests = mirrors.iter().map(|url| {
+        let client = client.clone();
+        let url = url.clone();
+        async move {
+            let sig_url = crate::utils::signing::signature_url(&url);
+            let (body, signature) = futures::join!(
+                fetch_text(&client, &url, cache_buster),
+                fetch_text(&client, &sig_url, cache_buster)
+            );
+            Some((url, body?, signature))
+        }
+    });
+
+    for (source, body, signature) in join_all(requests).await.into_iter().flatten() {
+        let Some(signature) = signature else {
+            tracing::warn!("[Mirrors] {} без подписи, пропущен", source);
+            continue;
+        };
+        match crate::utils::signing::verify_detached(keys, body.as_bytes(), &signature) {
+            Ok(kid) => {
+                return Some(VerifiedBody { source, body, signature, kid });
+            }
+            Err(e) => tracing::warn!("[Mirrors] {} не прошёл проверку подписи: {}", source, e),
+        }
+    }
+    None
+}
+
 pub fn cache_buster() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -178,8 +238,8 @@ mod tests {
         // The server-provided mirror comes first
         assert_eq!(resolved[0], "https://mirror.example/settings.json");
 
-        // Встроенные адреса никуда не деваются — страховка от опечатки в настройках
-        // The built-ins remain — insurance against a typo in the settings
+        // Встроенные адреса никуда не деваются: страховка от опечатки в настройках
+        // The built-ins remain as insurance against a typo in the settings
         assert!(resolved.iter().any(|u| u.contains("raw.githubusercontent.com")));
         assert!(resolved.iter().any(|u| u.contains("download.inflexus.world")));
 

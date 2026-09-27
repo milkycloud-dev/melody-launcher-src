@@ -29,8 +29,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter};
 
-/// Глобальный флаг «идёт перенос» — блокирует параллельный запуск игры/переноса.
-/// Global "relocation in progress" flag — blocks parallel game launch/relocation.
+/// Глобальный флаг «идёт перенос» блокирует параллельный запуск игры/переноса.
+/// Global "relocation in progress" flag that blocks parallel game launch/relocation.
 pub static RELOCATING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Serialize, Clone)]
@@ -145,18 +145,18 @@ fn hash_file(path: &Path) -> Result<String, String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
-/// Синхронная (блокирующая) часть переноса — выполняется в spawn_blocking.
-/// The synchronous (blocking) part of the move — runs inside spawn_blocking.
+/// Синхронная (блокирующая) часть переноса, выполняется в spawn_blocking.
+/// The synchronous (blocking) part of the move, runs inside spawn_blocking.
 fn relocate_blocking_impl<R: tauri::Runtime>(
     app: &AppHandle<R>,
     old_dir: &Path,
     new_dir: &Path,
 ) -> Result<(), String> {
-    emit(app, "scan", 1, "Подсчёт файлов...");
+    emit(app, "scan", 1, crate::launcher::tuning::text("move.scan", "Подсчёт файлов..."));
     let (files, total_bytes) = enumerate_files(old_dir)?;
     let total_files = files.len();
     if total_files == 0 {
-        return Err("Старая папка пуста — переносить нечего".to_string());
+        return Err(crate::launcher::tuning::text("move.empty", "Старая папка пуста, переносить нечего"));
     }
 
     // Проверка свободного места косвенно не выполняем: ошибки записи обработаны ниже.
@@ -180,10 +180,10 @@ fn relocate_blocking_impl<R: tauri::Runtime>(
                 app,
                 "copy",
                 pct.min(70),
-                format!(
-                    "Копирование: {} / {} файлов",
-                    i + 1,
-                    total_files
+                crate::launcher::tuning::text_with(
+                    "move.copy",
+                    "Копирование: {done} / {total} файлов",
+                    &[("done", &(i + 1).to_string()), ("total", &total_files.to_string())],
                 ),
             );
         }
@@ -204,7 +204,11 @@ fn relocate_blocking_impl<R: tauri::Runtime>(
                 app,
                 "verify",
                 pct.min(95),
-                format!("Проверка целостности: {} / {}", i + 1, total_files),
+                crate::launcher::tuning::text_with(
+                    "move.verify",
+                    "Проверка целостности: {done} / {total}",
+                    &[("done", &(i + 1).to_string()), ("total", &total_files.to_string())],
+                ),
             );
         }
     }
@@ -251,8 +255,8 @@ async fn relocate_inner(app: &AppHandle, new_dir_str: String) -> Result<(), Stri
     }
     let old_canon = old_dir.canonicalize().unwrap_or_else(|_| old_dir.clone());
     if !old_canon.is_dir() {
-        // Старой папки нет — просто переключаем конфиг (нечего переносить)
-        // No old folder — just switch the config (nothing to move)
+        // Старой папки нет, просто переключаем конфиг (нечего переносить)
+        // No old folder, just switch the config (nothing to move)
         let mut cfg = config.clone();
         cfg.game_dir = Some(new_dir.to_string_lossy().to_string());
         crate::launcher::config::save_config(app.clone(), cfg)?;
@@ -274,8 +278,8 @@ async fn relocate_inner(app: &AppHandle, new_dir_str: String) -> Result<(), Stri
         return Err("Текущая папка не может находиться внутри новой".to_string());
     }
 
-    // Тяжёлая работа в отдельном блокирующем потоке — UI не зависает
-    // Heavy lifting in a dedicated blocking thread — the UI never freezes
+    // Тяжёлая работа в отдельном блокирующем потоке, чтобы UI не зависал
+    // Heavy lifting in a dedicated blocking thread so the UI never freezes
     let app2 = app.clone();
     let old2 = old_canon.clone();
     let new2 = new_dir.clone();
@@ -295,13 +299,13 @@ async fn relocate_inner(app: &AppHandle, new_dir_str: String) -> Result<(), Stri
     //
     // Если игрок указал папкой игры корень диска, то рядом с игрой лежит всё
     // остальное, что на этом диске есть. Снести корень после переезда значит
-    // забрать с собой чужое — поэтому там удаляются только наши записи.
+    // забрать с собой чужое, поэтому там удаляются только наши записи.
     //
     // The old folder is removed wholesale only when the whole of it is ours.
     //
     // If the player pointed the game folder at a drive root, everything else on
     // that drive sits next to the game. Removing the root after a move would
-    // take those along — so there only our own entries are deleted.
+    // take those along, so there only our own entries are deleted.
     let old3 = old_canon.clone();
     let at_root = crate::minecraft::sync::is_filesystem_root(&old3);
     let removal = tokio::task::spawn_blocking(move || {

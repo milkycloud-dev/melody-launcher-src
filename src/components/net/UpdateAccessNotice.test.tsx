@@ -2,10 +2,10 @@
 // Окно «связи с основным сервером нет» / The "no link to the main server" window
 // =============================================================================
 //
-// Случая два, и они говорят разное: при жёлтом играть можно, при красном —
+// Случая два, и они говорят разное: при жёлтом играть можно, при красном
 // нельзя, и человек должен понять это из текста, а не из поведения кнопки.
 // Плюс три выхода: проверить снова, скачать вручную (с GitHub или с
-// российского зеркала) и спросить помощи.
+// зеркала) и спросить помощи.
 // =============================================================================
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,12 +17,16 @@ vi.mock("../../utils/safeOpen", () => ({
   openExternalSafely: (...args: unknown[]) => openExternalSafely(...args),
 }));
 
-vi.mock("../../context/UiTextContext", () => ({
-  useUiText: () => ({
-    t: (_key: string, fallback: string) => fallback,
-    link: (_key: string, fallback: string) => fallback,
-  }),
-}));
+vi.mock("../../context/UiTextContext", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../context/UiTextContext")>();
+  return {
+    ...actual,
+    useUiText: () => ({
+      t: (_key: string, fallback: string, vars?: Record<string, string | number>) => actual.fillText(fallback, vars),
+      link: (_key: string, fallback: string) => fallback,
+    }),
+  };
+});
 
 vi.mock("../../context/RemoteConfigContext", () => ({
   useRemoteConfig: () => ({ config: { link_discord: "https://discord.example" } }),
@@ -80,7 +84,7 @@ describe("данных нет вовсе", () => {
     expect(
       await screen.findByRole("heading", { name: /Ошибка проверки обновлений/ }),
     ).toBeTruthy();
-    expect(screen.getByText(/необходим доступ к github\.com/)).toBeTruthy();
+    expect(screen.getByText(/нужен доступ к github\.com/)).toBeTruthy();
     expect(screen.getByText(/запуск игры закрыт/)).toBeTruthy();
     expect(screen.getByText(/api\.github\.com: соединение не установлено/)).toBeTruthy();
   });
@@ -140,11 +144,11 @@ describe("выходы из окна", () => {
     );
   });
 
-  it("российское зеркало ведёт в папку с установщиком", async () => {
+  it("зеркало ведёт в папку с установщиком", async () => {
     const user = userEvent.setup();
     show();
 
-    await user.click(screen.getByText("Скачать с российского сервера"));
+    await user.click(screen.getByText("Скачать с зеркала"));
     expect(openExternalSafely).toHaveBeenCalledWith(
       "https://download.inflexus.world/cloud/exe-mirror/",
     );

@@ -71,7 +71,7 @@ pub async fn fetch_news_v6(mirrors: Vec<String>) -> NewsV6 {
 
 #[tauri::command]
 pub async fn is_news_editor() -> bool {
-    let client = match crate::utils::fetchmanifest::build_client() {
+    let client = match crate::utils::fetchmanifest::build_api_client() {
         Ok(c) => c,
         Err(_) => return false,
     };
@@ -81,7 +81,13 @@ pub async fn is_news_editor() -> bool {
         crate::minecraft::gate::gate_url(""),
         urlencoding_lite(&hwid)
     );
-    match client.get(&url).timeout(Duration::from_secs(12)).send().await {
+    let request = crate::utils::install_key::apply(
+        client.get(&url).timeout(Duration::from_secs(12)),
+        "GET",
+        &url,
+        b"",
+    );
+    match request.send().await {
         Ok(r) => match r.json::<serde_json::Value>().await {
             Ok(v) => v["editor"].as_bool().unwrap_or(false),
             Err(_) => false,
@@ -116,7 +122,7 @@ pub async fn publish_news_v6(
     nick: String,
     news: NewsV6,
 ) -> PublishResult {
-    let client = match crate::utils::fetchmanifest::build_client() {
+    let client = match crate::utils::fetchmanifest::build_api_client() {
         Ok(c) => c,
         Err(e) => {
             return PublishResult {
@@ -127,7 +133,7 @@ pub async fn publish_news_v6(
         }
     };
 
-    let url = if endpoint.trim().starts_with("https://") {
+    let url = if crate::utils::fetchmanifest::is_api_url(endpoint.trim()) {
         endpoint.trim().to_string()
     } else {
         PUBLISH_ENDPOINT.to_string()
@@ -137,14 +143,20 @@ pub async fn publish_news_v6(
     let mut payload = news;
     payload.version = 6;
 
-    let response = client
+    let body = match serde_json::to_vec(&payload) {
+        Ok(b) => b,
+        Err(e) => {
+            return PublishResult { ok: false, status: "bad_payload".into(), detail: e.to_string() }
+        }
+    };
+    let request = client
         .post(&url)
         .timeout(PUBLISH_TIMEOUT)
         .header("X-Editor-Hwid", hwid)
         .header("X-Editor-Nick", nick)
-        .json(&payload)
-        .send()
-        .await;
+        .header("Content-Type", "application/json")
+        .body(body.clone());
+    let response = crate::utils::install_key::apply(request, "POST", &url, &body).send().await;
 
     match response {
         Ok(r) => {
@@ -154,9 +166,10 @@ pub async fn publish_news_v6(
                 .ok()
                 .and_then(|v| v["status"].as_str().map(|s| s.to_string()))
                 .unwrap_or_else(|| code.as_u16().to_string());
+            let pending = code.as_u16() == 409 && status.contains("подтвержд");
             PublishResult {
-                ok: code.is_success(),
-                status,
+                ok: code.is_success() || pending,
+                status: if pending { "pending".to_string() } else { status },
                 detail: body.chars().take(400).collect(),
             }
         }
@@ -204,27 +217,26 @@ pub async fn upload_news_image(endpoint: String, nick: String, path: String) -> 
         Err(e) => return upload_failed("no_file", e.to_string()),
     };
 
-    let client = match crate::utils::fetchmanifest::build_client() {
+    let client = match crate::utils::fetchmanifest::build_api_client() {
         Ok(c) => c,
         Err(e) => return upload_failed("no_client", e),
     };
 
-    let url = if endpoint.trim().starts_with("https://") {
+    let url = if crate::utils::fetchmanifest::is_api_url(endpoint.trim()) {
         endpoint.trim().to_string()
     } else {
         UPLOAD_ENDPOINT.to_string()
     };
 
     let hwid = crate::utils::crash_log_handler::generate_hwid();
-    let response = client
+    let request = client
         .post(&url)
         .timeout(UPLOAD_TIMEOUT)
         .header("X-Editor-Hwid", hwid)
         .header("X-Editor-Nick", nick)
         .header("Content-Type", "application/octet-stream")
-        .body(bytes)
-        .send()
-        .await;
+        .body(bytes.clone());
+    let response = crate::utils::install_key::apply(request, "POST", &url, &bytes).send().await;
 
     match response {
         Ok(r) => {

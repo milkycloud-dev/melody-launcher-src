@@ -137,13 +137,13 @@ pub const PROTECTED_PATHS: &[&str] = &[
 /// незнакомое оставлять нетронутым.
 ///
 /// Поводом стал игрок, указавший папкой игры корень диска D. Сброс перебирал
-/// содержимое папки игры и удалял всё подряд — вместе с диском. Список
+/// содержимое папки игры и удалял всё подряд вместе с диском. Список
 /// перечисляет то, что мы сами и создали, поэтому чужие файлы под удаление не
 /// попадают ни при какой настройке.
 ///
 /// Хвост из папок, которые заводят отдельные моды, здесь заведомо неполон, и
 /// это осознанно: после сброса сборка скачивается заново, а лишняя папка от
-/// мода — куда меньшая беда, чем удалённые чужие файлы.
+/// мода куда меньшая беда, чем удалённые чужие файлы.
 ///
 /// Top-level entries owned by the game and the launcher.
 ///
@@ -151,7 +151,7 @@ pub const PROTECTED_PATHS: &[&str] = &[
 /// anything unfamiliar is left alone.
 ///
 /// The reason was a player who pointed the game folder at the root of drive D.
-/// Reset walked the game folder and deleted everything in it — the drive
+/// Reset walked the game folder and deleted everything in it, the drive
 /// included. This list names what we created ourselves, so someone else's files
 /// cannot be caught by it under any setting.
 ///
@@ -185,6 +185,22 @@ pub const GAME_OWNED_ENTRIES: &[&str] = &[
     "xaero",
     "voicechat",
     "emotes",
+    "texturepacks",
+    "resourcepacks-quarantine",
+    "cache",
+    "data",
+    "debug",
+    "downloads",
+    "dynamic-resource-pack-cache",
+    "easy_npc",
+    "emojiful",
+    "fancymenu_data",
+    "farsightpreview",
+    "moddata",
+    "moonlight-global-datapacks",
+    "notebuns",
+    "spiffy_instance_data",
+    "distant_horizons_server_data",
     // Отдельные файлы / individual files
     "options.txt",
     "optionsof.txt",
@@ -195,19 +211,26 @@ pub const GAME_OWNED_ENTRIES: &[&str] = &[
     "usernamecache.json",
     "realms_persistence.json",
     "hotbar.nbt",
+    "command_history.txt",
+    "ponders_watched.json",
+    "launcher_debug_game.log",
     // Служебные отметки лаунчера / the launcher's own markers
     ".v3_migrated",
     ".v3_archives.json",
     ".v3_hash_cache.json",
     ".fabric",
     ".mixin.out",
+    ".v3_index_signed.json",
 ];
+
+const GAME_OWNED_PREFIXES: &[&str] = &["xaerowaypoints", "xaeroworldmap", "distant_horizons"];
 
 /// Наша ли это запись в папке игры.
 /// Whether this entry in the game folder is ours.
 pub fn is_game_owned(name: &str) -> bool {
     let lower = name.to_lowercase();
     GAME_OWNED_ENTRIES.iter().any(|e| *e == lower)
+        || GAME_OWNED_PREFIXES.iter().any(|p| lower.starts_with(p))
 }
 
 /// Корень диска или файловой системы: `D:\`, `C:/`, `/`.
@@ -255,7 +278,7 @@ pub fn is_protected(rel: &str) -> bool {
 /// перезапись как раз и выглядит для него как «сбросились настройки».
 ///
 /// Сюда НЕЛЬЗЯ добавлять игровые/балансные конфиги модов: они управляются
-/// сервером, и их обновление — штатный сценарий. Разделение именно
+/// сервером, и их обновление это штатный сценарий. Разделение именно
 /// пофайловое, а не по каталогу `config/`: например у голосового чата рядом
 /// лежат и клиентский, и серверный файлы.
 ///
@@ -269,7 +292,7 @@ pub fn is_protected(rel: &str) -> bool {
 ///
 /// Gameplay/balance mod configs must NOT be added here: those are server-managed
 /// and updating them is the intended scenario. The split is deliberately
-/// per-file rather than by the `config/` directory — voice chat, for example,
+/// per-file rather than by the `config/` directory: voice chat, for example,
 /// keeps a client file and a server file side by side.
 pub const USER_OWNED_FALLBACK: &[&str] = &[
     // Ванильные настройки: клавиши, графика, звук
@@ -351,10 +374,83 @@ pub async fn fetch_index_v3_from(mirrors: &[String]) -> Result<IndexV3, String> 
         .map_err(|e| format!("Ошибка парсинга index_v3.json с {}: {}", source, e))
 }
 
-/// Совместимость с вызовами без списка зеркал — используются встроенные.
-/// Compatibility for callers without a mirror list — the built-ins are used.
 pub async fn fetch_index_v3() -> Result<IndexV3, String> {
     fetch_index_v3_from(&[]).await
+}
+
+pub const SIGNED_INDEX_CACHE: &str = ".v3_index_signed.json";
+
+#[derive(Serialize, Deserialize, Clone)]
+struct SignedIndex {
+    body: String,
+    signature: String,
+}
+
+fn parse_signed_index(signed: &SignedIndex) -> Result<IndexV3, String> {
+    crate::utils::signing::verify_detached(
+        crate::utils::signing::CONTENT_KEYS,
+        signed.body.as_bytes(),
+        &signed.signature,
+    )?;
+    let index: IndexV3 = serde_json::from_str(&signed.body)
+        .map_err(|e| format!("индекс не разобран: {}", e))?;
+    let hashed = index.files.values().filter(|m| !m.sha256.is_empty()).count();
+    if hashed < 50 {
+        return Err(format!("в индексе {} файлов, это не сборка", hashed));
+    }
+    Ok(index)
+}
+
+pub enum IndexSource {
+    Fresh,
+    Cached,
+}
+
+pub async fn fetch_index_v3_verified(
+    game_dir: &Path,
+    mirrors: &[String],
+) -> Result<(IndexV3, IndexSource), String> {
+    let client = crate::utils::fetchmanifest::build_client()?;
+    let list = crate::utils::mirrors::resolve_mirrors(mirrors, crate::utils::mirrors::INDEX_MIRRORS);
+    let ts = crate::utils::mirrors::cache_buster();
+    let cache_path = game_dir.join(SIGNED_INDEX_CACHE);
+
+    if let Some(verified) = crate::utils::mirrors::fetch_first_verified(
+        &client,
+        &list,
+        ts,
+        crate::utils::signing::CONTENT_KEYS,
+    )
+    .await
+    {
+        let signed = SignedIndex { body: verified.body, signature: verified.signature };
+        match parse_signed_index(&signed) {
+            Ok(index) => {
+                tracing::info!("[Sync] Индекс с {}, подпись {}", verified.source, verified.kid);
+                let _ = fs::create_dir_all(game_dir).await;
+                if let Ok(json) = serde_json::to_string(&signed) {
+                    let tmp = cache_path.with_extension("json.tmp");
+                    if fs::write(&tmp, json).await.is_ok() {
+                        let _ = fs::rename(&tmp, &cache_path).await;
+                    }
+                }
+                return Ok((index, IndexSource::Fresh));
+            }
+            Err(e) => tracing::warn!("[Sync] Подписанный индекс отвергнут: {}", e),
+        }
+    }
+
+    let text = fs::read_to_string(&cache_path).await.map_err(|_| {
+        "Сервер сборки недоступен, а проверенной копии индекса на этом компьютере нет. \
+         Проверьте подключение к интернету."
+            .to_string()
+    })?;
+    let signed: SignedIndex =
+        serde_json::from_str(&text).map_err(|e| format!("копия индекса повреждена: {}", e))?;
+    let index = parse_signed_index(&signed)
+        .map_err(|e| format!("копия индекса не прошла проверку: {}", e))?;
+    tracing::warn!("[Sync] Сервер сборки недоступен, работаем по проверенной копии индекса");
+    Ok((index, IndexSource::Cached))
 }
 
 // =============================================================================
@@ -578,7 +674,7 @@ pub async fn download_atomic<R: tauri::Runtime>(
     let tmp = dest.with_file_name(format!("{}.tmp", file_name));
 
     let mut last_err = String::new();
-    for attempt in 0u32..3 {
+    for attempt in 0u32..crate::launcher::tuning::sync().retries {
         if attempt > 0 {
             tokio::time::sleep(std::time::Duration::from_secs(2u64.pow(attempt))).await;
         }
@@ -689,10 +785,10 @@ pub fn extract_zip(archive_path: &Path, dest_dir: &Path) -> Result<(), String> {
         let mut entry = zip.by_index(i).map_err(|e| format!("Запись #{}: {}", i, e))?;
 
         // Zip-slip защита: enclosed_name() отбрасывает абсолютные пути, `..` и
-        // корневые/UNC префиксы. Простая проверка на ".." недостаточна —
+        // корневые/UNC префиксы. Простая проверка на ".." недостаточна:
         // PathBuf::join отбрасывает базовый путь, если аргумент абсолютный.
         // Zip-slip protection: enclosed_name() rejects absolute paths, `..` and
-        // root/UNC prefixes. A plain ".." check is not enough — PathBuf::join
+        // root/UNC prefixes. A plain ".." check is not enough: PathBuf::join
         // discards the base path entirely when the argument is absolute.
         let safe_rel = match entry.enclosed_name() {
             Some(p) => p,
@@ -901,7 +997,7 @@ async fn move_aside_for_next_launch(path: &Path) -> bool {
     let parked = path.with_file_name(format!("{}.{}.tmp", name, stamp));
     match fs::rename(path, &parked).await {
         Ok(()) => {
-            tracing::info!("[Sync] {} занят — отложен до следующего запуска", name);
+            tracing::info!("[Sync] {} занят, отложен до следующего запуска", name);
             true
         }
         Err(_) => false,
@@ -917,7 +1013,7 @@ pub async fn sync_v3<R: tauri::Runtime>(
         .await
         .map_err(|e| format!("mkdir game_dir: {}", e))?;
 
-    emit_launch(app, "Сверка файлов с сервером...", 56);
+    emit_launch(app, crate::launcher::tuning::text("launch.sync_compare", "Сверка файлов с сервером..."), 56);
 
     let cache = tokio::sync::Mutex::new(HashCache::load(game_dir).await);
     let plan = build_sync_plan(game_dir, index, &cache).await;
@@ -933,7 +1029,7 @@ pub async fn sync_v3<R: tauri::Runtime>(
     let client = Arc::new(crate::utils::fetchmanifest::build_download_client()?);
     let progress = Arc::new(DownloadProgress::new(app.clone(), plan.download_bytes));
 
-    // Фаза 1: архивы (последовательно — они большие) / Phase 1: archives (sequential — they are big)
+    // Фаза 1: архивы (последовательно, они большие) / Phase 1: archives (sequential, they are big)
     let mut markers = load_archive_markers(game_dir).await;
     for name in &plan.archives_to_fetch {
         let meta = &index.archives[name];
@@ -969,7 +1065,7 @@ pub async fn sync_v3<R: tauri::Runtime>(
     {
         *progress.status_text.lock().await = "Загрузка файлов...".to_string();
     }
-    let sem = Arc::new(Semaphore::new(8));
+    let sem = Arc::new(Semaphore::new(crate::launcher::tuning::sync().parallel));
     let tasks: Vec<_> = plan
         .to_download
         .iter()
@@ -1022,6 +1118,74 @@ pub async fn sync_v3<R: tauri::Runtime>(
     cache.lock().await.save(game_dir).await;
 
     Ok(())
+}
+
+#[derive(Serialize, Debug, Default)]
+pub struct IntegrityReport {
+    pub checked: usize,
+    pub restored: Vec<String>,
+    pub removed: Vec<String>,
+    pub archives: Vec<String>,
+    pub java_reinstall: bool,
+}
+
+pub async fn verify_and_repair<R: tauri::Runtime>(
+    game_dir: &Path,
+    index: &IndexV3,
+    app: &AppHandle<R>,
+) -> Result<IntegrityReport, String> {
+    emit_launch(app, crate::launcher::tuning::text("launch.verify_hashes", "Пересчёт контрольных сумм всех файлов сборки..."), 20);
+
+    let mut markers = load_archive_markers(game_dir).await;
+    let mut archive_dir_missing = Vec::new();
+    for (name, meta) in &index.archives {
+        let target = if meta.extract_to.is_empty() {
+            game_dir.to_path_buf()
+        } else {
+            game_dir.join(normalize_path(&meta.extract_to))
+        };
+        let empty = std::fs::read_dir(&target).map(|mut d| d.next().is_none()).unwrap_or(true);
+        if empty && markers.remove(name).is_some() {
+            archive_dir_missing.push(name.clone());
+        }
+    }
+    if !archive_dir_missing.is_empty() {
+        save_archive_markers(game_dir, &markers).await;
+    }
+
+    let fresh = tokio::sync::Mutex::new(HashCache::default());
+    let plan = build_sync_plan(game_dir, index, &fresh).await;
+    fresh.lock().await.save(game_dir).await;
+
+    let mut report = IntegrityReport {
+        checked: index.files.len(),
+        restored: plan.to_download.clone(),
+        removed: plan
+            .to_delete
+            .iter()
+            .filter_map(|p| p.strip_prefix(game_dir).ok())
+            .map(|p| normalize_path(&p.to_string_lossy()))
+            .collect(),
+        archives: plan.archives_to_fetch.clone(),
+        java_reinstall: false,
+    };
+
+    if !plan.to_download.is_empty() || !plan.to_delete.is_empty() || !plan.archives_to_fetch.is_empty() {
+        sync_v3(game_dir, index, app).await?;
+    }
+
+    let jre_dir = game_dir.join("runtime").join(crate::launcher::tuning::java().dir_name);
+    if jre_dir.exists() && !crate::java::download::validate_jre(&jre_dir) {
+        let _ = std::fs::remove_dir_all(&jre_dir);
+        report.java_reinstall = true;
+    }
+
+    emit_launch(app, crate::launcher::tuning::text("launch.verify_libraries", "Проверка ванильных библиотек..."), 95);
+    download_missing_vanilla_libraries(game_dir, app)
+        .await
+        .map_err(|e| format!("библиотеки не докачаны: {}", e))?;
+
+    Ok(report)
 }
 
 // =============================================================================
@@ -1143,7 +1307,7 @@ mod cleanup_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Сценарий: отложенный файл должен убраться сам на следующем запуске —
+    /// Сценарий: отложенный файл должен убраться сам на следующем запуске:
     /// иначе `.tmp` копились бы в mods/ вечно.
     #[tokio::test]
     async fn parked_file_is_planned_for_deletion_next_time() {

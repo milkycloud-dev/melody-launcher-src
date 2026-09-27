@@ -20,25 +20,25 @@ static GUARD_RUNNING: AtomicBool = AtomicBool::new(false);
 
 static INDEX_LOOKS_LIKE_REAL_PACK: AtomicBool = AtomicBool::new(false);
 
-const MIN_FILES_FOR_REAL_PACK: usize = 50;
-const STRIKES_BEFORE_ENFORCING: u32 = 3;
-const SESSION_GRACE: Duration = Duration::from_secs(30);
+pub const MIN_FILES_FOR_REAL_PACK: usize = 50;
+pub const STRIKES_BEFORE_ENFORCING: u32 = 3;
+pub const SESSION_GRACE: Duration = Duration::from_secs(30);
 
 pub fn enforcement_allowed() -> bool {
     INDEX_LOOKS_LIKE_REAL_PACK.load(Ordering::SeqCst)
 }
 
-fn index_looks_like_pack(files_with_hash: usize) -> bool {
-    files_with_hash >= MIN_FILES_FOR_REAL_PACK
+pub(crate) fn index_looks_like_pack(files_with_hash: usize) -> bool {
+    files_with_hash >= crate::launcher::tuning::anticheat().min_index_files
 }
 
 /// Единственное место, где решается судьба файла.
 ///
 /// Мера применяется только когда сошлось всё: файл действительно чужой, он
 /// выглядит таким несколько проверок подряд, игра уже устоялась после запуска и
-/// индекс сборки похож на настоящий. Любое одиночное совпадение — повод для
+/// индекс сборки похож на настоящий. Любое одиночное совпадение становится поводом для
 /// записи в журнал, а не для закрытия игры.
-fn should_enforce(
+pub(crate) fn should_enforce(
     verdict: FileVerdict,
     strikes: u32,
     session_settled: bool,
@@ -47,7 +47,7 @@ fn should_enforce(
     verdict == FileVerdict::Foreign
         && session_settled
         && index_ok
-        && strikes >= STRIKES_BEFORE_ENFORCING
+        && strikes >= crate::launcher::tuning::anticheat().strikes
 }
 
 /// Ожидаемые характеристики файла из серверного индекса.
@@ -60,14 +60,14 @@ pub struct ExpectedFile {
 
 /// Индекс разрешённого в ОЗУ клиента.
 ///
-/// Раньше это было просто множество строк — имена и пути. Проверялось только
+/// Раньше это было просто множество строк: имена и пути. Проверялось только
 /// НАЗВАНИЕ файла, но не его содержимое, поэтому во время игры можно было
 /// подменить содержимое любого разрешённого мода, сохранив имя, и античит
 /// этого не замечал до следующей синхронизации.
 ///
 /// The index of what is allowed, in client RAM.
 ///
-/// This used to be a plain set of strings — names and paths. Only the file NAME
+/// This used to be a plain set of strings: names and paths. Only the file NAME
 /// was checked, never its content, so during a game session the content of any
 /// allowed mod could be swapped while keeping the name, and the anti-cheat did
 /// not notice until the next sync.
@@ -122,9 +122,9 @@ pub fn normalize_ram_path(path_str: &str) -> String {
 pub fn update_allowed_ram_index(index: &IndexV3) {
     let mut allowed = AllowedIndex::default();
 
-    // 1. Файлы из серверного индекса — вместе с ожидаемым размером и SHA-256,
+    // 1. Файлы из серверного индекса вместе с ожидаемым размером и SHA-256,
     // чтобы во время игры можно было ловить подмену содержимого.
-    // 1. Files from the server index — together with the expected size and
+    // 1. Files from the server index together with the expected size and
     // SHA-256, so a content swap can be caught during a game session.
     for (rel_path, meta) in &index.files {
         let norm = normalize_ram_path(rel_path);
@@ -175,7 +175,7 @@ pub fn update_allowed_ram_index(index: &IndexV3) {
         );
     } else {
         tracing::warn!(
-            "[AntiCheat] Индекс сборки содержит всего {} файлов — меры не применяются, \
+            "[AntiCheat] Индекс сборки содержит всего {} файлов, меры не применяются, \
              только журнал",
             with_hash
         );
@@ -235,14 +235,14 @@ pub enum ContentVerdict {
 
 /// Сверяет содержимое файла с серверным индексом.
 ///
-/// Сначала сравнивается размер — это дешёвая проверка по метаданным, которая
+/// Сначала сравнивается размер: это дешёвая проверка по метаданным, которая
 /// ловит большинство подмен без чтения файла. Хэш считается только когда размер
 /// совпал: полное хэширование всех модов каждые 5 секунд было бы слишком
 /// дорогим для горячего пути.
 ///
 /// Verifies a file's content against the server index.
 ///
-/// The size is compared first — a cheap metadata-only check that catches most
+/// The size is compared first: a cheap metadata-only check that catches most
 /// swaps without reading the file. The hash is computed only when the size
 /// matches: fully hashing every mod every 5 seconds would be far too expensive
 /// for the hot path.
@@ -268,7 +268,7 @@ pub async fn verify_known_content(rel_path: &str, full_path: &Path) -> ContentVe
 }
 
 /// Разрешён ли файл: сперва RAM индекс (O(1)), затем подписанный вайтлист по SHA-256.
-/// Хэш считается только для файлов, не найденных в индексе, — на горячем пути
+/// Хэш считается только для файлов, не найденных в индексе: на горячем пути
 /// (каждые 5 секунд) лишнего чтения с диска не возникает.
 ///
 /// Whether a file is allowed: RAM index first (O(1)), then the signed whitelist
@@ -306,7 +306,7 @@ async fn classify_file(rel_path: &str, file_name: &str, full_path: &Path) -> Fil
         }
         Err(e) => {
             tracing::warn!(
-                "[AntiCheat] {} не прочитан ({}) — вердикт отложен",
+                "[AntiCheat] {} не прочитан ({}), вердикт отложен",
                 file_name,
                 e
             );
@@ -341,12 +341,12 @@ pub(crate) fn is_excluded_from_runtime_check(rel_path: &str) -> bool {
         || norm.starts_with("screenshots/")
         || norm.starts_with("crash-reports/")
         || norm.starts_with("shaderpacks/")
-        // Раньше здесь стояло `norm.contains("alltheleaks")` — подстрока в ЛЮБОМ
+        // Раньше здесь стояло `norm.contains("alltheleaks")`, подстрока в ЛЮБОМ
         // месте пути. Достаточно было назвать чит `alltheleaks_bypass.jar`,
         // чтобы он полностью выпал из проверок античита. Теперь совпадение
         // только по имени файла целиком.
         //
-        // This used to be `norm.contains("alltheleaks")` — a substring match
+        // This used to be `norm.contains("alltheleaks")`, a substring match
         // ANYWHERE in the path. Naming a cheat `alltheleaks_bypass.jar` was
         // enough to drop it out of the anti-cheat checks entirely. The match is
         // now against the complete file name.
@@ -385,9 +385,11 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
         let mut strikes: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
         let mut watched_pid: u32 = 0;
         let mut session_started = std::time::Instant::now();
+        let mut observed: std::collections::HashSet<String> = std::collections::HashSet::new();
 
         loop {
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            let tuning = crate::launcher::tuning::anticheat();
+            tokio::time::sleep(Duration::from_secs(tuning.interval_secs)).await;
             let active_pid = crate::ACTIVE_MINECRAFT_PID.load(Ordering::SeqCst);
             if active_pid == 0 {
                 watched_pid = 0;
@@ -398,11 +400,16 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
             if active_pid != watched_pid {
                 watched_pid = active_pid;
                 session_started = std::time::Instant::now();
+                observed.clear();
                 strikes.clear();
                 verified_mtimes.clear();
             }
 
-            let session_settled = session_started.elapsed() >= SESSION_GRACE;
+            let session_settled = session_started.elapsed() >= Duration::from_secs(tuning.grace_secs);
+
+            if !tuning.enabled {
+                continue;
+            }
 
             // Ник берётся из конфига, а не подставляется заглушкой: иначе все
             // отчёты безопасности из фонового монитора уходили под именем "Player".
@@ -417,29 +424,31 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
             }
 
             // 1. Быстрое сканирование процессов на наличие инжекторов
-            if let Some(bad_proc) = scan_cheat_processes_in(&mut system) {
+            if let Some(bad_proc) = tuning.process_scan.then(|| scan_cheat_processes_in(&mut system)).flatten() {
                 let key = format!("proc:{}", bad_proc);
-                let seen = strikes.entry(key).and_modify(|c| *c += 1).or_insert(1);
-                if *seen >= STRIKES_BEFORE_ENFORCING {
+                let seen = *strikes.entry(key.clone()).and_modify(|c| *c += 1).or_insert(1);
+                if seen < tuning.strikes {
+                    tracing::warn!(
+                        "[AntiCheat] Подозрительный процесс {} ({}/{}), ждём подтверждения",
+                        bad_proc,
+                        seen,
+                        tuning.strikes
+                    );
+                } else if observed.insert(key) {
                     tracing::error!(
                         "[AntiCheat] Обнаружен чит-процесс во время игры: {}",
                         bad_proc
                     );
                     trigger_anticheat_ban(&app, active_pid, username, &bad_proc, "Запущен запрещенный процесс/инжектор во время игры").await;
-                } else {
-                    tracing::warn!(
-                        "[AntiCheat] Подозрительный процесс {} ({}/{}) — ждём подтверждения",
-                        bad_proc,
-                        seen,
-                        STRIKES_BEFORE_ENFORCING
-                    );
                 }
                 continue;
             }
 
             // 2. Автономная сверка папок mods/, resourcepacks/, texturepacks/ с RAM индексом (шейдеры разрешены!)
-            let check_dirs = ["mods", "resourcepacks", "texturepacks"];
-            for dir_name in &check_dirs {
+            if !tuning.runtime_check {
+                continue;
+            }
+            for dir_name in tuning.watch_dirs.iter().map(String::as_str) {
                 let folder = game_dir.join(dir_name);
                 if !folder.is_dir() {
                     continue;
@@ -470,37 +479,37 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
                             strikes.remove(&normalize_ram_path(&rel_path));
                         }
 
-                        // 2. Если разрешён — не подменили ли содержимое.
+                        // 2. Если разрешён, не подменили ли содержимое.
                         //
                         // Хэшируем только когда изменилось время модификации: без
                         // этого пришлось бы пересчитывать SHA-256 для всех модов
                         // каждые 5 секунд. Файл, который никто не трогал с прошлой
                         // проверки, пропускаем по метаданным.
                         //
-                        // 2. If allowed — check the content was not swapped.
+                        // 2. If allowed, check the content was not swapped.
                         //
                         // Hash only when the modification time changed: otherwise
                         // SHA-256 would be recomputed for every mod every 5
                         // seconds. A file untouched since the last check is
                         // skipped on metadata alone.
-                        // Расхождение содержимого файла СБОРКИ во время игры —
+                        // Расхождение содержимого файла СБОРКИ во время игры
                         // повод починить сборку, а не обвинять игрока.
                         //
                         // Жалобы приходили именно на это: античит забирал мод,
                         // который пришёл с сервера и до того работал. Причина
-                        // почти всегда одна — на диске лежит не та версия, что в
+                        // почти всегда одна: на диске лежит не та версия, что в
                         // индексе: обновление докачалось наполовину, зеркала
                         // разошлись, файл побился.
                         //
                         // Удалять его посреди сессии бессмысленно вдвойне. JVM
                         // держит jar открытым: подменённый файл в эту игру уже
-                        // не загрузится, а удаление чаще всего не проходит —
+                        // не загрузится, а удаление чаще всего не проходит,
                         // и игрок получает «сторонний файл заблокирован» и
                         // закрытую игру за то, чего не делал.
                         //
                         // Поэтому здесь только запись в журнал. Файл приводится
                         // в порядок при следующем запуске, где сверка со сборкой
-                        // и докачка и происходят — до старта JVM, когда файл
+                        // и докачка и происходят до старта JVM, когда файл
                         // ещё свободен.
                         //
                         // Чужие файлы это не касается: незнакомый мод по-прежнему
@@ -513,19 +522,19 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
                         // This is exactly what the complaints were about: the
                         // anti-cheat took away a mod that came from the server
                         // and had worked until then. The cause is nearly always
-                        // the same — the version on disk is not the one in the
+                        // the same: the version on disk is not the one in the
                         // index: a half-finished update, mirrors out of step, a
                         // damaged file.
                         //
                         // Deleting it mid-session is doubly pointless. The JVM
                         // holds the jar open: a swapped file will not be loaded
                         // in this session anyway, and the deletion usually fails
-                        // — leaving the player with "a foreign file is locked"
+                        // and leaves the player with "a foreign file is locked"
                         // and a closed game over something they did not do.
                         //
                         // So this only writes to the log. The file is put right
                         // on the next launch, where verification against the pack
-                        // and re-download already happen — before the JVM starts,
+                        // and re-download already happen before the JVM starts,
                         // while the file is still free.
                         //
                         // Foreign files are untouched by this: an unfamiliar mod
@@ -548,7 +557,7 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
                                             break;
                                         }
                                         tracing::warn!(
-                                            "[AntiCheat] {} не совпадает со сборкой — \
+                                            "[AntiCheat] {} не совпадает со сборкой, \
                                              будет восстановлен при следующем запуске",
                                             rel_path
                                         );
@@ -575,16 +584,20 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
                             if !should_enforce(verdict, seen, session_settled, enforcement_allowed())
                             {
                                 tracing::warn!(
-                                    "[AntiCheat] Незнакомый файл {} ({}/{}) — мер пока нет",
+                                    "[AntiCheat] Незнакомый файл {} ({}/{}), мер пока нет",
                                     rel_path,
                                     seen,
-                                    STRIKES_BEFORE_ENFORCING
+                                    tuning.strikes
                                 );
                                 continue;
                             }
 
                             tracing::error!("[AntiCheat] Вредоносный файл в {}: {}", dir_name, file_name);
-                            let removed = remove_with_retries(&path);
+                            let removed = if dir_name == "mods" {
+                                remove_with_retries(&path)
+                            } else {
+                                park_pack(&game_dir, &path)
+                            };
                             verified_mtimes.remove(&key);
                             strikes.remove(&key);
 
@@ -608,26 +621,27 @@ pub fn start_inmemory_runtime_guard<R: tauri::Runtime>(
 ///
 /// Раньше здесь на каждом тике создавался `System::new_all()` с последующим
 /// `refresh_all()`. Это читало для КАЖДОГО процесса в системе командную строку,
-/// окружение, диск и память — то есть лаунчер каждые 5 секунд открывал хэндлы к
+/// окружение, диск и память, то есть лаунчер каждые 5 секунд открывал хэндлы к
 /// чужим процессам. Для эвристик антивирусов это неотличимо от разведки
 /// вредоносного ПО и было одной из причин ложных срабатываний.
 ///
 /// Теперь запрашиваются ТОЛЬКО имена процессов (`ProcessRefreshKind::nothing()`),
 /// а экземпляр `System` переиспользуется между тиками. Набор детектируемых
-/// процессов не изменился — поведение античита прежнее.
+/// процессов не изменился, поведение античита прежнее.
 ///
 /// Scans running processes for cheat clients.
 ///
 /// This used to build a `System::new_all()` and `refresh_all()` on every tick,
 /// reading the command line, environment, disk and memory of EVERY process on
-/// the machine — meaning the launcher opened handles into unrelated processes
+/// the machine, meaning the launcher opened handles into unrelated processes
 /// every 5 seconds. To antivirus heuristics that is indistinguishable from
 /// malware reconnaissance, and it was one cause of the false positives.
 ///
 /// Only process NAMES are requested now (`ProcessRefreshKind::nothing()`), and
 /// the `System` instance is reused across ticks. The detected process set is
-/// unchanged — anti-cheat behaviour is identical.
+/// unchanged; anti-cheat behaviour is identical.
 pub fn scan_cheat_processes_in(system: &mut System) -> Option<String> {
+    let tuning = crate::launcher::tuning::anticheat();
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
@@ -636,10 +650,7 @@ pub fn scan_cheat_processes_in(system: &mut System) -> Option<String> {
 
     for process in system.processes().values() {
         let proc_name = process.name().to_string_lossy().to_lowercase();
-        if PROHIBITED_PROCESSES
-            .iter()
-            .any(|&bad| process_name_matches(&proc_name, bad))
-        {
+        if is_prohibited(&proc_name, &tuning) {
             return Some(proc_name);
         }
     }
@@ -649,10 +660,18 @@ pub fn scan_cheat_processes_in(system: &mut System) -> Option<String> {
 /// Совпадает ли имя процесса с запрещённым.
 ///
 /// Раньше проверялось вхождение подстроки где угодно, и под «vape» попадал
-/// любой `vaporizer.exe`, под «wurst» — немецкое приложение, под «meteor» —
+/// любой `vaporizer.exe`, под «wurst» немецкое приложение, под «meteor»
 /// чужая игра. Теперь совпадение считается только по началу или концу имени и
 /// только на границе слова, поэтому `vape-v4.exe` и `Meteor Client.exe` ловятся
-/// по-прежнему, а посторонние имена — нет.
+/// по-прежнему, а посторонние имена нет.
+fn is_prohibited(proc_name: &str, tuning: &crate::launcher::tuning::AnticheatTuning) -> bool {
+    PROHIBITED_PROCESSES
+        .iter()
+        .filter(|&&bad| !tuning.ignored_processes.iter().any(|i| i == bad))
+        .any(|&bad| process_name_matches(proc_name, bad))
+        || tuning.extra_processes.iter().any(|bad| process_name_matches(proc_name, bad))
+}
+
 fn process_name_matches(proc_name: &str, bad: &str) -> bool {
     let stem = proc_name
         .rsplit_once('.')
@@ -701,6 +720,54 @@ fn remove_with_retries(path: &Path) -> bool {
     false
 }
 
+pub const QUARANTINE_DIR: &str = "resourcepacks-quarantine";
+
+pub(crate) fn park_pack(game_dir: &Path, path: &Path) -> bool {
+    if crate::launcher::tuning::anticheat().quarantine_packs && quarantine_pack(game_dir, path) {
+        return true;
+    }
+    remove_with_retries(path)
+}
+
+fn quarantine_pack(game_dir: &Path, path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
+    let dir = game_dir.join(QUARANTINE_DIR);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    let mut target = dir.join(name);
+    let mut n = 1;
+    while target.exists() {
+        target = dir.join(format!("{}.{}", n, name));
+        n += 1;
+    }
+    let moved = std::fs::rename(path, &target).is_ok();
+    if moved {
+        tracing::warn!("[AntiCheat] {} убран в {}", name, QUARANTINE_DIR);
+    }
+    moved
+}
+
+async fn release_allowed_from_quarantine(game_dir: &Path) {
+    let dir = game_dir.join(QUARANTINE_DIR);
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Ok(digest) = crate::utils::hash::compute_sha256(&path).await else { continue };
+        if !whitelist::is_pack_hash_allowed(&digest) {
+            continue;
+        }
+        let name = entry.file_name();
+        let target = game_dir.join("resourcepacks").join(&name);
+        if !target.exists() && std::fs::rename(&path, &target).is_ok() {
+            tracing::info!("[AntiCheat] {:?} разрешён вайтлистом и возвращён", name);
+        }
+    }
+}
+
 /// Стартовая проверка целостности сборки и инициализация RAM индекса
 pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
     app: &AppHandle<R>,
@@ -712,6 +779,11 @@ pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
     // 1. Инициализация In-Memory RAM индекса разрешенных файлов
     update_allowed_ram_index(index);
 
+    let tuning = crate::launcher::tuning::anticheat();
+    if !tuning.enabled {
+        return true;
+    }
+
     // 1.5. Подписанный вайтлист: ники администраторов/тестеров полностью
     // освобождаются от проверок. Подпись Ed25519 проверяется вшитым публичным
     // ключом, поэтому подменить список локально (hosts/прокси) невозможно.
@@ -721,21 +793,24 @@ pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
     // cannot be spoofed locally (hosts/proxy).
     if whitelist::is_nickname_exempt(username) {
         tracing::info!(
-            "[AntiCheat] Ник '{}' в подписанном вайтлисте — проверки пропущены",
+            "[AntiCheat] Ник '{}' в подписанном вайтлисте, проверки пропущены",
             username
         );
         return true;
     }
 
     // 2. Сканирование процессов при запуске
-    if let Some(bad_proc) = scan_cheat_processes() {
+    if let Some(bad_proc) = tuning.process_scan.then(scan_cheat_processes).flatten() {
         tracing::error!("[AntiCheat] Обнаружен запрещенный процесс: {}", bad_proc);
-        trigger_anticheat_ban(app, minecraft_pid, username, &bad_proc, "Запущен запрещенный процесс/инжектор").await;
-        return false;
+        return !trigger_anticheat_ban(app, minecraft_pid, username, &bad_proc, "Запущен запрещенный процесс/инжектор").await;
     }
 
-    // 3. Сканирование ресурпаков и текстурпаков при старте (Алерт ТОЛЬКО для них, шейдеры и конфиги молча разрешены!)
-    let rp_dirs = ["resourcepacks", "texturepacks"];
+    release_allowed_from_quarantine(game_dir).await;
+
+    let rp_dirs: Vec<&str> = ["resourcepacks", "texturepacks"]
+        .into_iter()
+        .filter(|d| tuning.watch_dirs.iter().any(|w| w == d))
+        .collect();
     for rp_name in &rp_dirs {
         let rp_dir = game_dir.join(rp_name);
         if rp_dir.is_dir() {
@@ -751,20 +826,21 @@ pub async fn check_and_enforce_integrity<R: tauri::Runtime>(
                         FileVerdict::Allowed => register_allowed_ram_file(&rel_path),
                         FileVerdict::Undecided => {
                             tracing::warn!(
-                                "[AntiCheat] {} не удалось прочитать — пропущен без мер",
+                                "[AntiCheat] {} не удалось прочитать, пропущен без мер",
                                 rel_path
                             );
                         }
                         FileVerdict::Foreign => {
                             if !enforcement_allowed() {
                                 tracing::warn!(
-                                    "[AntiCheat] {} незнаком, но индекс сборки неполон — мер нет",
+                                    "[AntiCheat] {} незнаком, но индекс сборки неполон, мер нет",
                                     rel_path
                                 );
                                 continue;
                             }
-                            if !remove_with_retries(&path) {
-                                trigger_anticheat_ban(app, minecraft_pid, username, name, "Неавторизованный ресурспак/текстурпак не может быть удален").await;
+                            if !park_pack(game_dir, &path)
+                                && trigger_anticheat_ban(app, minecraft_pid, username, name, "Неавторизованный ресурспак занят другой программой и не может быть убран").await
+                            {
                                 return false;
                             }
                         }
@@ -784,7 +860,16 @@ pub async fn trigger_anticheat_ban<R: tauri::Runtime>(
     username: &str,
     file_or_proc: &str,
     reason: &str,
-) {
+) -> bool {
+    let tuning = crate::launcher::tuning::anticheat();
+    if !tuning.close_game {
+        tracing::warn!("[AntiCheat] Режим наблюдения: {} ({}) записан, игра не закрыта", file_or_proc, reason);
+        if tuning.report {
+            report_security_event(username, file_or_proc, reason).await;
+        }
+        return false;
+    }
+
     // 1. Флаг подавления обычного диалога краша
     KILLED_BY_ANTICHEAT.store(true, Ordering::SeqCst);
 
@@ -794,7 +879,9 @@ pub async fn trigger_anticheat_ban<R: tauri::Runtime>(
     }
 
     // 3. Отправка отчета безопасности
-    report_security_event(username, file_or_proc, reason).await;
+    if tuning.report {
+        report_security_event(username, file_or_proc, reason).await;
+    }
 
     // 4. Отправка события в React UI
     let _ = app.emit(
@@ -805,6 +892,7 @@ pub async fn trigger_anticheat_ban<R: tauri::Runtime>(
             "reason": reason,
         }),
     );
+    true
 }
 
 #[cfg(test)]
@@ -841,7 +929,7 @@ mod tests {
         pack_index(&pairs)
     }
 
-    /// Сценарий: обычная игра на настоящей сборке. Чужого нет — мер нет.
+    /// Сценарий: обычная игра на настоящей сборке. Чужого нет, мер нет.
     #[test]
     fn scenario_pack_file_is_never_touched() {
         let _guard = RAM_INDEX_TEST_LOCK.lock().unwrap();
@@ -854,7 +942,7 @@ mod tests {
     }
 
     /// Сценарий: зеркало отдало валидный, но пустой индекс. Своя же сборка
-    /// целиком выглядит чужой — мер быть не должно ни при каких страйках.
+    /// целиком выглядит чужой, но мер быть не должно ни при каких страйках.
     #[test]
     fn scenario_empty_index_disarms_enforcement() {
         let _guard = RAM_INDEX_TEST_LOCK.lock().unwrap();
@@ -868,7 +956,7 @@ mod tests {
         assert!(!should_enforce(FileVerdict::Foreign, 99, true, false));
     }
 
-    /// Сценарий: обрезанный индекс — десяток файлов вместо сотен.
+    /// Сценарий: обрезанный индекс, десяток файлов вместо сотен.
     #[test]
     fn scenario_truncated_index_disarms_enforcement() {
         let _guard = RAM_INDEX_TEST_LOCK.lock().unwrap();
@@ -879,7 +967,7 @@ mod tests {
         assert!(!enforcement_allowed());
     }
 
-    /// Сценарий: файл занят антивирусом и не читается. Улики нет — страйк не
+    /// Сценарий: файл занят антивирусом и не читается. Улики нет, страйк не
     /// ставится, мер нет никогда, сколько бы проверок ни прошло.
     #[tokio::test]
     async fn scenario_unreadable_file_is_never_evidence() {
@@ -996,6 +1084,112 @@ mod tests {
                 cheat
             );
         }
+    }
+
+    fn with_live<T>(section: serde_json::Value, body: impl FnOnce() -> T) -> T {
+        crate::launcher::tuning::apply(&serde_json::json!({ "anticheat": section }));
+        let out = body();
+        crate::launcher::tuning::apply(&serde_json::json!({}));
+        out
+    }
+
+    #[test]
+    fn live_thresholds_change_enforcement() {
+        let _guard = crate::launcher::tuning::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (four, five, small, enough) = with_live(serde_json::json!({ "strikes": 5, "min_index_files": 100 }), || {
+            (
+                should_enforce(FileVerdict::Foreign, 4, true, true),
+                should_enforce(FileVerdict::Foreign, 5, true, true),
+                index_looks_like_pack(99),
+                index_looks_like_pack(100),
+            )
+        });
+        assert!(!four && five && !small && enough);
+        assert!(should_enforce(FileVerdict::Foreign, 3, true, true));
+        assert!(index_looks_like_pack(50));
+    }
+
+    #[test]
+    fn quarantine_switch_parks_or_deletes() {
+        let _guard = crate::launcher::tuning::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let packs = dir.path().join("resourcepacks");
+        std::fs::create_dir_all(&packs).unwrap();
+        std::fs::write(packs.join("parked.zip"), b"x").unwrap();
+        std::fs::write(packs.join("deleted.zip"), b"y").unwrap();
+        assert!(with_live(serde_json::json!({}), || park_pack(dir.path(), &packs.join("parked.zip"))));
+        assert!(with_live(serde_json::json!({ "quarantine_packs": false }), || park_pack(dir.path(), &packs.join("deleted.zip"))));
+        let quarantine = dir.path().join(QUARANTINE_DIR);
+        assert!(quarantine.join("parked.zip").exists());
+        assert!(!quarantine.join("deleted.zip").exists());
+        assert!(!packs.join("parked.zip").exists() && !packs.join("deleted.zip").exists());
+    }
+
+    #[tokio::test]
+    async fn observe_mode_keeps_the_game_running() {
+        let _guard = crate::launcher::tuning::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let app = tauri::test::mock_app();
+        crate::launcher::tuning::apply(&serde_json::json!({ "anticheat": { "close_game": false, "report": false } }));
+        KILLED_BY_ANTICHEAT.store(false, Ordering::SeqCst);
+        let closed = trigger_anticheat_ban(app.handle(), 0, "Sylvan", "x.jar", "тест").await;
+        let flag_after_observe = KILLED_BY_ANTICHEAT.load(Ordering::SeqCst);
+        crate::launcher::tuning::apply(&serde_json::json!({ "anticheat": { "report": false } }));
+        let closed_normally = trigger_anticheat_ban(app.handle(), 0, "Sylvan", "x.jar", "тест").await;
+        let flag_after_close = KILLED_BY_ANTICHEAT.swap(false, Ordering::SeqCst);
+        crate::launcher::tuning::apply(&serde_json::json!({}));
+        assert!(!closed && !flag_after_observe);
+        assert!(closed_normally && flag_after_close);
+    }
+
+    #[tokio::test]
+    async fn master_switch_and_watch_dirs_decide_the_startup_check() {
+        let _guard = crate::launcher::tuning::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ram = RAM_INDEX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let app = tauri::test::mock_app();
+        let dir = tempfile::tempdir().unwrap();
+        let packs = dir.path().join("resourcepacks");
+        std::fs::create_dir_all(&packs).unwrap();
+        let foreign = packs.join("xray.zip");
+        std::fs::write(&foreign, b"xray").unwrap();
+        let index = full_pack();
+        let quarantine = dir.path().join(QUARANTINE_DIR).join("xray.zip");
+
+        for section in [
+            serde_json::json!({ "enabled": false }),
+            serde_json::json!({ "process_scan": false, "report": false, "watch_dirs": ["mods"] }),
+        ] {
+            crate::launcher::tuning::apply(&serde_json::json!({ "anticheat": section }));
+            assert!(check_and_enforce_integrity(app.handle(), dir.path(), &index, "Sylvan", 0).await);
+            assert!(foreign.exists(), "{}", section);
+        }
+
+        crate::launcher::tuning::apply(&serde_json::json!({ "anticheat": { "process_scan": false, "report": false } }));
+        let passed = check_and_enforce_integrity(app.handle(), dir.path(), &index, "Sylvan", 0).await;
+        crate::launcher::tuning::apply(&serde_json::json!({}));
+        assert!(passed);
+        assert!(!foreign.exists() && quarantine.exists());
+    }
+
+    #[test]
+    fn live_process_list_reaches_the_real_scan() {
+        let _guard = crate::launcher::tuning::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let found = with_live(serde_json::json!({ "extra_processes": ["cargo"] }), scan_cheat_processes);
+        assert!(found.as_deref().is_some_and(|p| p.starts_with("cargo")), "{:?}", found);
+        let found = scan_cheat_processes();
+        assert!(!found.as_deref().is_some_and(|p| p.starts_with("cargo")));
+    }
+
+    #[test]
+    fn live_can_add_and_forgive_process_names() {
+        let mut tuning = crate::launcher::tuning::AnticheatTuning::default();
+        assert!(is_prohibited("vape.exe", &tuning));
+        assert!(!is_prohibited("freshcheat.exe", &tuning));
+        tuning.extra_processes = vec!["freshcheat".into()];
+        tuning.ignored_processes = vec!["vape".into()];
+        assert!(is_prohibited("freshcheat.exe", &tuning));
+        assert!(is_prohibited("freshcheat-v2.exe", &tuning));
+        assert!(!is_prohibited("vape.exe", &tuning));
+        assert!(!is_prohibited("explorer.exe", &tuning));
     }
 
     #[test]

@@ -7,6 +7,7 @@ const JAR: &[u8] = include_bytes!("../../assets/NoteBunsLock.jar");
 pub const JAR_NAME: &str = "notebuns_lock.jar";
 const CONFIG_NAME: &str = "notebuns_lock.json";
 pub const JAR_REL_PATH: &str = "mods/notebuns_lock.jar";
+pub const SERVER_NAME: &str = "NoteBuns Minecraft Server";
 
 static JAR_SHA256: OnceLock<String> = OnceLock::new();
 
@@ -94,7 +95,7 @@ fn nbt_string(out: &mut Vec<u8>, name: &str, value: &str) {
 }
 
 /// Пишет servers.dat со единственным сервером, чтобы он был в списке для
-/// повторного входа. Формат — несжатый NBT, как его пишет сам клиент.
+/// повторного входа. Формат: несжатый NBT, как его пишет сам клиент.
 pub fn write_servers_dat(game_dir: &Path, address: &str, name: &str) {
     let mut entry = Vec::new();
     nbt_string(&mut entry, "ip", address);
@@ -163,7 +164,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("notebuns_srv_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        write_servers_dat(&dir, "play.inflexus.world:25565", "NoteBuns");
+        write_servers_dat(&dir, "play.inflexus.world:25565", SERVER_NAME);
         let bytes = fs::read(dir.join("servers.dat")).unwrap();
         assert_eq!(bytes[0], 0x0A);
         let text = String::from_utf8_lossy(&bytes);

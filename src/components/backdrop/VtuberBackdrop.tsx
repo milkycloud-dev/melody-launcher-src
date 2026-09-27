@@ -1,5 +1,5 @@
 // =============================================================================
-// Фон окна — ведущие / Window backdrop — the hosts
+// Фон окна: ведущие / Window backdrop: the hosts
 // =============================================================================
 //
 // Плоский скриншот игры на фоне заменён на артворки ведущих. На каждого
@@ -7,9 +7,10 @@
 // плывущая, и поверх неё чёткая картинка, левый край которой растворяется в
 // подложке. Иначе прямоугольник артворка резал бы окно пополам.
 //
-// Ведущие сменяют друг друга плавно, раз в несколько секунд.
+// Картинки берутся только из live.json (раздел backdrops), встроенных нет.
+// Каждая появляется, когда загрузилась, и они плавно сменяют друг друга.
 //
-// Затемнение слева — не украшение, а защита: под ним лежат боковое меню и
+// Затемнение слева нужно для защиты, а не для красоты: под ним лежат боковое меню и
 // новости, и без него текст читался бы поверх светлой части картинки.
 //
 // The flat game screenshot behind the window is replaced by host artwork. Each
@@ -17,7 +18,8 @@
 // slowly, and the crisp artwork on top whose left edge dissolves into that wash.
 // Otherwise the rectangle of the artwork would cut the window in half.
 //
-// Hosts cross-fade into one another every few seconds.
+// Pictures come only from live.json (the backdrops section); none are built in.
+// Each fades in once loaded, and they cross-fade into one another.
 //
 // The scrim on the left is protection rather than decoration: the sidebar and
 // the news live under it, and without it the text would sit on the bright part
@@ -25,7 +27,8 @@
 // =============================================================================
 
 import { useEffect, useMemo, useState } from "react";
-import { useRemoteConfig } from "../../context/RemoteConfigContext";
+import { useLive } from "../../context/LiveContext";
+import { readBackdrops } from "../../live/schema";
 
 export type Host = {
   name: string;
@@ -35,18 +38,6 @@ export type Host = {
   position: string;
 };
 
-export const DEFAULT_HOSTS: Host[] = [
-  {
-    name: "cinaminnie",
-    backdrop: "/images/hosts/cinaminnie.jpg",
-    position: "right center",
-  },
-  {
-    name: "meowlody_note",
-    backdrop: "/images/hosts/meowlody_note_background.png",
-    position: "center",
-  },
-];
 
 const DEFAULT_INTERVAL = 30;
 
@@ -58,40 +49,39 @@ type Props = {
 };
 
 const VtuberBackdrop = ({ hosts, interval }: Props) => {
-  const { config } = useRemoteConfig();
+  const live = useLive();
+  const remote = useMemo(() => readBackdrops(live), [live]);
   const [active, setActive] = useState(0);
   const [broken, setBroken] = useState<Record<string, boolean>>({});
+  const [loaded, setLoaded] = useState<Record<string, boolean>>({});
 
   const list = useMemo(() => {
-    const remote = Array.isArray(config.backdrops) ? config.backdrops : [];
-    const usable = remote
-      .filter((h): h is { name?: string; image: string; position?: string } =>
-        Boolean(h && typeof h.image === "string" && h.image.startsWith("https://")))
+    const usable = remote.list
       .filter((h) => !broken[h.image])
-      .map((h) => ({
-        name: String(h.name || h.image),
-        backdrop: h.image,
-        position: typeof h.position === "string" ? h.position : "center",
-      }));
+      .map((h) => ({ name: h.name, backdrop: h.image, position: h.position }));
     if (usable.length) return usable;
-    return hosts && hosts.length ? hosts : DEFAULT_HOSTS;
-  }, [config.backdrops, hosts, broken]);
+    return hosts ?? [];
+  }, [remote, hosts, broken]);
 
-  const every = Math.max(
-    5,
-    interval ?? (Number(config.backdrop_interval) || DEFAULT_INTERVAL),
-  );
+  const every = Math.max(5, interval ?? (live ? remote.interval : DEFAULT_INTERVAL));
 
   useEffect(() => {
     if (list.length < 2) return;
     setActive((i) => i % list.length);
-    const id = setInterval(() => setActive((i) => (i + 1) % list.length), every * 1000);
+    const step = () =>
+      setActive((i) => {
+        if (!remote.shuffle) return (i + 1) % list.length;
+        const next = Math.floor(Math.random() * (list.length - 1));
+        return next >= i ? next + 1 : next;
+      });
+    const id = setInterval(step, every * 1000);
     return () => clearInterval(id);
-  }, [list.length, every]);
+  }, [list.length, every, remote.shuffle]);
 
   useEffect(() => {
     for (const host of list) {
       const probe = new Image();
+      probe.onload = () => setLoaded((was) => ({ ...was, [host.backdrop]: true }));
       probe.onerror = () => setBroken((was) => ({ ...was, [host.backdrop]: true }));
       probe.src = host.backdrop;
     }
@@ -106,14 +96,15 @@ const VtuberBackdrop = ({ hosts, interval }: Props) => {
         <div
           key={host.name}
           className="absolute inset-0 transition-opacity duration-[1400ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-          style={{ opacity: i === active ? 1 : 0 }}
+          style={{ opacity: i === active && loaded[host.backdrop] ? 1 : 0 }}
         >
           {/* Подложка: та же картинка, увеличенная и размытая. Насыщенность
-              поднята — без неё размытие выглядит грязно-серым.
+              поднята: без неё размытие выглядит грязно-серым.
               The wash: the same picture, enlarged and blurred. Saturation is
-              raised — without it the blur reads as dirty grey. */}
+              raised: without it the blur reads as dirty grey. */}
           <div
             className="absolute animate-[nb-drift_20s_ease-in-out_infinite_alternate]"
+            data-wash=""
             style={{
               inset: "-12%",
               backgroundImage: `url('${host.backdrop}')`,

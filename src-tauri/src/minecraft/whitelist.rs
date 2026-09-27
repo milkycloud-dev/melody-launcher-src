@@ -2,7 +2,7 @@
 // Подписанный вайтлист античита / Signed anti-cheat whitelist
 // =============================================================================
 //
-// Вайтлист — это канал ОБХОДА античита, поэтому он обязан быть подписан.
+// Вайтлист это канал ОБХОДА античита, поэтому он обязан быть подписан.
 // Без подписи любой игрок мог бы подменить файл через hosts/локальный прокси
 // и отключить античит себе: TLS от этого не защищает, так как перенаправление
 // происходит на машине самого игрока.
@@ -15,9 +15,9 @@
 // Формат файла на сервере / Server-side file format:
 //   {"v":1,"alg":"ed25519","sig":"<b64 подпись по raw payload>","payload":"<b64 json>"}
 //
-// Подпись считается по СЫРЫМ байтам payload (не по base64) — та же схема,
+// Подпись считается по СЫРЫМ байтам payload (не по base64), та же схема,
 // что использовалась для manifest V2.1.
-// The signature covers the RAW payload bytes (not the base64) — the same scheme
+// The signature covers the RAW payload bytes (not the base64), the same scheme
 // that was used for the V2.1 manifest.
 //
 // ВАЖНО: при любой ошибке (нет сети, битая подпись, истёк срок) вайтлист
@@ -29,31 +29,25 @@
 use std::sync::RwLock;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use ed25519_dalek::{Signature, VerifyingKey};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-/// Публичный ключ проверки подписи вайтлиста (base64, 32 байта raw).
-/// Приватная половина живёт ТОЛЬКО на сервере в /etc/notebuns/keys/ (chmod 600).
-///
-/// Whitelist signature verification public key (base64, 32 raw bytes).
-/// The private half lives ONLY on the server in /etc/notebuns/keys/ (chmod 600).
-pub const WHITELIST_PUBLIC_KEY_B64: &str = "1373BxWd3wFtH8mH5hfMGqMY+cPTc3OEfFqLUU1di5c=";
-
-/// Точка входа за вайтлистом. Кэш обходится параметром ?t=.
-/// Whitelist endpoint. Cache is bypassed via the ?t= parameter.
 pub const WHITELIST_URL: &str =
     "https://download.inflexus.world/cloud/anticheat_whitelist.json";
 
-/// Внешняя оболочка с подписью / Outer signed envelope
+pub(crate) fn cache_max_age_secs() -> u64 {
+    crate::launcher::tuning::anticheat().whitelist_cache_days * 24 * 3600
+}
+
 #[derive(Deserialize)]
 struct SignedEnvelope {
     #[serde(default)]
     alg: String,
+    #[serde(default)]
+    kid: String,
     sig: String,
     payload: String,
 }
 
-/// Полезная нагрузка вайтлиста / Whitelist payload
 #[derive(Deserialize, Debug, Default, Clone)]
 pub struct WhitelistPayload {
     #[serde(default)]
@@ -83,114 +77,150 @@ pub struct AllowedPack {
 /// Verified whitelist in RAM. None = not loaded yet, anti-cheat defaults to strict.
 pub static WHITELIST: RwLock<Option<WhitelistPayload>> = RwLock::new(None);
 
-/// Разбирает и проверяет подпись вайтлиста.
-/// Parses and verifies the whitelist signature.
-///
-/// Выделено в отдельную функцию без сети, чтобы полностью покрыть тестами.
-/// Split out as a network-free function so it can be fully unit-tested.
-pub fn verify_and_parse(body: &str, now_unix: u64) -> Result<WhitelistPayload, String> {
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct WhitelistStatus {
+    pub state: String,
+    pub reason: String,
+    pub generated: u64,
+    pub expires: u64,
+    pub nicknames: usize,
+    pub packs: usize,
+}
+
+pub static STATUS: RwLock<Option<WhitelistStatus>> = RwLock::new(None);
+
+#[derive(Serialize, Deserialize)]
+struct CachedWhitelist {
+    body: String,
+    fetched_at: u64,
+}
+
+pub fn verify_and_parse_with(
+    keys: &[(&str, &str)],
+    body: &str,
+    now_unix: u64,
+) -> Result<WhitelistPayload, String> {
     let envelope: SignedEnvelope =
-        serde_json::from_str(body).map_err(|e| format!("Некорректный JSON вайтлиста: {}", e))?;
-
+        serde_json::from_str(body).map_err(|e| format!("файл не разобран: {}", e))?;
     if !envelope.alg.is_empty() && envelope.alg != "ed25519" {
-        return Err(format!("Неподдерживаемый алгоритм подписи: {}", envelope.alg));
+        return Err(format!("алгоритм {} не поддерживается", envelope.alg));
     }
-
-    let key_bytes = B64
-        .decode(WHITELIST_PUBLIC_KEY_B64)
-        .map_err(|e| format!("Некорректный встроенный публичный ключ: {}", e))?;
-    let key_arr: [u8; 32] = key_bytes
-        .as_slice()
-        .try_into()
-        .map_err(|_| "Публичный ключ должен быть длиной 32 байта".to_string())?;
-    let verifying_key = VerifyingKey::from_bytes(&key_arr)
-        .map_err(|e| format!("Некорректный публичный ключ: {}", e))?;
-
     let raw = B64
         .decode(&envelope.payload)
-        .map_err(|e| format!("Некорректный base64 payload: {}", e))?;
-    let sig_bytes = B64
-        .decode(&envelope.sig)
-        .map_err(|e| format!("Некорректный base64 подписи: {}", e))?;
-    let sig_arr: [u8; 64] = sig_bytes
-        .as_slice()
-        .try_into()
-        .map_err(|_| "Подпись должна быть длиной 64 байта".to_string())?;
-    let signature = Signature::from_bytes(&sig_arr);
-
-    // Подпись считается по сырым байтам payload / Signature covers raw payload bytes
-    verifying_key
-        .verify_strict(&raw, &signature)
-        .map_err(|_| "Подпись вайтлиста неверна — файл подменён".to_string())?;
-
+        .map_err(|e| format!("содержимое не base64: {}", e))?;
+    crate::utils::signing::verify(keys, &raw, &envelope.kid, &envelope.sig)
+        .map_err(|e| format!("подпись: {}", e))?;
     let payload: WhitelistPayload = serde_json::from_slice(&raw)
-        .map_err(|e| format!("Некорректная структура вайтлиста: {}", e))?;
-
-    // Срок действия защищает от повторного проигрывания старого вайтлиста,
-    // в котором ник ещё был разрешён (rollback-атака).
-    // The expiry guards against replaying an old whitelist in which a nickname
-    // was still allowed (rollback attack).
+        .map_err(|e| format!("содержимое не разобрано: {}", e))?;
     if payload.expires > 0 && now_unix > payload.expires {
-        return Err(format!(
-            "Срок действия вайтлиста истёк ({} < {})",
-            payload.expires, now_unix
-        ));
+        return Err(format!("истёк срок действия ({})", payload.expires));
     }
-
     Ok(payload)
 }
 
-/// Загружает вайтлист с сервера. Любая ошибка -> пустой вайтлист (fail-closed).
-/// Loads the whitelist from the server. Any error -> empty whitelist (fail-closed).
-pub async fn load_whitelist() {
-    let now = std::time::SystemTime::now()
+pub fn verify_and_parse(body: &str, now_unix: u64) -> Result<WhitelistPayload, String> {
+    verify_and_parse_with(crate::utils::signing::WHITELIST_KEYS, body, now_unix)
+}
+
+fn cache_path() -> Option<std::path::PathBuf> {
+    let dir = dirs::data_local_dir()?.join("NoteBuns");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("whitelist_signed.json"))
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+fn apply(payload: WhitelistPayload, state: &str, reason: String) {
+    let status = WhitelistStatus {
+        state: state.to_string(),
+        reason,
+        generated: payload.generated,
+        expires: payload.expires,
+        nicknames: payload.bypass_nicknames.len(),
+        packs: payload.allowed_resourcepacks.len(),
+    };
+    if let Ok(mut lock) = WHITELIST.write() {
+        *lock = Some(payload);
+    }
+    if let Ok(mut lock) = STATUS.write() {
+        *lock = Some(status);
+    }
+}
+
+pub async fn load_whitelist() {
+    let now = unix_now();
     let url = format!("{}?t={}", WHITELIST_URL, now);
 
-    let result = async {
+    let fetched: Result<(String, WhitelistPayload), String> = async {
         let client = crate::utils::fetchmanifest::build_client()?;
         let resp = client
             .get(&url)
             .send()
             .await
-            .map_err(|e| format!("Соединение с сервером вайтлиста: {}", e))?;
+            .map_err(|e| format!("сервер недоступен: {}", e))?;
         if !resp.status().is_success() {
-            return Err(format!("Сервер вернул {}", resp.status()));
+            return Err(format!("сервер ответил {}", resp.status()));
         }
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| format!("Чтение вайтлиста: {}", e))?;
-        verify_and_parse(&body, now)
+        let body = resp.text().await.map_err(|e| format!("чтение: {}", e))?;
+        let payload = verify_and_parse(&body, now)?;
+        Ok((body, payload))
     }
     .await;
 
-    match result {
-        Ok(payload) => {
+    match fetched {
+        Ok((body, payload)) => {
             tracing::info!(
-                "[AntiCheat] Вайтлист проверен (подписан {}): {} ников без античита, {} разрешённых ресурспаков",
-                payload.generated,
+                "[AntiCheat] Вайтлист проверен: {} ников без античита, {} ресурспаков",
                 payload.bypass_nicknames.len(),
                 payload.allowed_resourcepacks.len()
             );
-            if let Ok(mut lock) = WHITELIST.write() {
-                *lock = Some(payload);
+            if let Some(path) = cache_path() {
+                let cached = CachedWhitelist { body, fetched_at: now };
+                if let Ok(json) = serde_json::to_string(&cached) {
+                    let _ = std::fs::write(path, json);
+                }
             }
+            apply(payload, "ok", String::new());
         }
-        Err(e) => {
-            // Не откатываемся на старое значение: строгий режим безопаснее.
-            // Do not fall back to a previous value: strict mode is safer.
-            tracing::warn!(
-                "[AntiCheat] Вайтлист не загружен ({}). Античит работает в строгом режиме.",
-                e
-            );
-            if let Ok(mut lock) = WHITELIST.write() {
-                *lock = Some(WhitelistPayload::default());
+        Err(reason) => {
+            let from_cache = cache_path()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|t| serde_json::from_str::<CachedWhitelist>(&t).ok())
+                .filter(|c| now.saturating_sub(c.fetched_at) <= cache_max_age_secs())
+                .and_then(|c| verify_and_parse(&c.body, now).ok());
+            match from_cache {
+                Some(payload) => {
+                    tracing::warn!("[AntiCheat] Вайтлист не загружен ({}), взята проверенная копия", reason);
+                    apply(payload, "cached", reason);
+                }
+                None => {
+                    tracing::warn!("[AntiCheat] Вайтлист не принят ({}), строгий режим", reason);
+                    apply(WhitelistPayload::default(), "rejected", reason);
+                }
             }
         }
     }
+}
+
+pub fn has_verified_whitelist() -> bool {
+    STATUS
+        .read()
+        .ok()
+        .and_then(|s| s.as_ref().map(|s| s.state == "ok" || s.state == "cached"))
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn whitelist_status() -> WhitelistStatus {
+    STATUS.read().ok().and_then(|s| s.clone()).unwrap_or_else(|| WhitelistStatus {
+        state: "unknown".to_string(),
+        ..Default::default()
+    })
 }
 
 /// Отключён ли античит для этого ника.
@@ -199,6 +229,13 @@ pub fn is_nickname_exempt(username: &str) -> bool {
     let needle = username.trim().to_lowercase();
     if needle.is_empty() {
         return false;
+    }
+    if crate::launcher::tuning::anticheat()
+        .bypass_nicknames
+        .iter()
+        .any(|n| n.to_lowercase() == needle)
+    {
+        return true;
     }
     WHITELIST
         .read()
@@ -220,6 +257,13 @@ pub fn is_pack_hash_allowed(sha256: &str) -> bool {
     if needle.len() != 64 {
         return false;
     }
+    if crate::launcher::tuning::anticheat()
+        .allowed_resourcepacks
+        .iter()
+        .any(|p| p.sha256 == needle)
+    {
+        return true;
+    }
     WHITELIST
         .read()
         .ok()
@@ -233,10 +277,17 @@ pub fn is_pack_hash_allowed(sha256: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Имя разрешённого ресурспака по хэшу — для понятных записей в логе.
-/// Name of an allowed resourcepack by hash — for readable log entries.
+/// Имя разрешённого ресурспака по хэшу, для понятных записей в логе.
+/// Name of an allowed resourcepack by hash, for readable log entries.
 pub fn allowed_pack_name(sha256: &str) -> Option<String> {
     let needle = sha256.trim().to_lowercase();
+    if let Some(p) = crate::launcher::tuning::anticheat()
+        .allowed_resourcepacks
+        .into_iter()
+        .find(|p| p.sha256 == needle)
+    {
+        return Some(if p.name.is_empty() { "(без имени)".to_string() } else { p.name });
+    }
     WHITELIST.read().ok().and_then(|lock| {
         lock.as_ref().and_then(|w| {
             w.allowed_resourcepacks

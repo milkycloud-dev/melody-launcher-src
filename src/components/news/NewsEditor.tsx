@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
 import { Portal } from "../Portal";
 import { NewsDeck } from "../../design/ds";
-import { useUiText } from "../../context/UiTextContext";
+import { uiText, useUiText } from "../../context/UiTextContext";
 import { useLaunch } from "../../context/LaunchContext";
 import {
   blankCard,
@@ -24,7 +24,7 @@ type UploadResult = { ok: boolean; status: string; url: string; detail: string }
 
 const UPLOAD_ERRORS: Record<string, string> = {
   not_editor: "Нет прав на загрузку картинок",
-  rate_limited: "Слишком много загрузок за час — подождите",
+  rate_limited: "Слишком много загрузок за час, подождите",
   banned: "Загрузки временно закрыты",
   not_an_image: "Это не картинка",
   too_big: "Картинка тяжелее 6 МиБ",
@@ -32,9 +32,16 @@ const UPLOAD_ERRORS: Record<string, string> = {
   network: "Сервер загрузки недоступен",
 };
 
+function uploadError(status: string): string {
+  const known = UPLOAD_ERRORS[status];
+  return known
+    ? uiText(`editor.upload.${status}`, known)
+    : uiText("editor.upload.failed", "Не загрузилось ({status})", { status });
+}
+
 const KINDS: { value: string; label: string }[] = [
-  { value: "wide", label: "Широкая" },
-  { value: "square", label: "Квадратная" },
+  { value: "wide", label: "editor.kind.wide|Широкая" },
+  { value: "square", label: "editor.kind.square|Квадратная" },
 ];
 
 const field =
@@ -42,8 +49,9 @@ const field =
   "text-white outline-none focus:border-emerald-400/60 transition-colors";
 
 const NewsEditor = ({ open, onClose, onPublished }: Props) => {
-  const { mirrors, endpoint } = useUiText();
+  const { mirrors, endpoint, t } = useUiText();
   const { userConfig } = useLaunch();
+  const [pendingApproval, setPendingApproval] = useState(false);
   const [draft, setDraft] = useState<NewsV6Data>(EMPTY_NEWS);
   const [selected, setSelected] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -105,7 +113,7 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
   const pickImage = async () => {
     const picked = await openFile({
       multiple: false,
-      filters: [{ name: "Картинки", extensions: ["png", "jpg", "jpeg", "gif", "webp"] }],
+      filters: [{ name: t("editor.images", "Картинки"), extensions: ["png", "jpg", "jpeg", "gif", "webp"] }],
     });
     if (typeof picked !== "string") return;
 
@@ -119,12 +127,12 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
       });
       if (res.ok) {
         patch({ image: res.url });
-        setResult("Картинка загружена");
+        setResult(t("editor.uploaded", "Картинка загружена"));
       } else {
-        setResult(UPLOAD_ERRORS[res.status] || `Не загрузилось (${res.status})`);
+        setResult(uploadError(res.status));
       }
     } catch (e) {
-      setResult(`Ошибка загрузки: ${String(e).slice(0, 120)}`);
+      setResult(t("editor.upload_error", "Ошибка загрузки: {error}", { error: String(e).slice(0, 120) }));
     } finally {
       setUploading(false);
     }
@@ -134,22 +142,26 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
     setBusy(true);
     setResult("");
     setPublished(false);
+    setPendingApproval(false);
     try {
       const res = await invoke<PublishResult>("publish_news_v6", {
         endpoint: endpoint("news_publish", ""),
         nick: userConfig.username || "",
         news: { ...draft, version: 6 },
       });
-      if (res.ok) {
+      if (res.ok && res.status === "pending") {
+        setResult("");
+        setPendingApproval(true);
+      } else if (res.ok) {
         setResult("");
         setPublished(true);
         setDirty(false);
         onPublished();
       } else {
-        setResult(`Не опубликовано (${res.status}). ${res.detail.slice(0, 160)}`);
+        setResult(t("editor.not_published", "Не опубликовано ({status}). {detail}", { status: res.status, detail: res.detail.slice(0, 160) }));
       }
     } catch (e) {
-      setResult(`Ошибка отправки: ${String(e).slice(0, 160)}`);
+      setResult(t("editor.send_error", "Ошибка отправки: {error}", { error: String(e).slice(0, 160) }));
     } finally {
       setBusy(false);
     }
@@ -174,10 +186,12 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
         >
           <header className="flex items-center gap-3 px-6 py-4 border-b border-white/10">
             <span className="text-lg">📰</span>
-            <h2 className="font-bold text-[15px] text-white">Редактор новостей</h2>
+            <h2 className="font-bold text-[15px] text-white">{t("editor.title", "Редактор новостей")}</h2>
             <span className="text-[12px] text-gray-500">
-              {cards.length} {cards.length === 1 ? "карточка" : "карточек"}
-              {dirty ? " · есть несохранённые правки" : ""}
+              {cards.length === 1
+                ? t("editor.cards_one", "{count} карточка", { count: cards.length })
+                : t("editor.cards_many", "{count} карточек", { count: cards.length })}
+              {dirty ? ` · ${t("editor.unsaved", "есть несохранённые правки")}` : ""}
             </span>
             <div className="flex-1" />
             <button
@@ -202,10 +216,10 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
                     }`}
                   >
                     <div className="truncate font-medium">
-                      {c.title || "Без заголовка"}
+                      {c.title || t("editor.untitled", "Без заголовка")}
                     </div>
                     <div className="text-[11px] text-gray-500">
-                      {c.kind === "square" ? "квадратная" : "широкая"}
+                      {c.kind === "square" ? t("editor.kind.square_short", "квадратная") : t("editor.kind.wide_short", "широкая")}
                     </div>
                   </button>
                 ))}
@@ -214,7 +228,7 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
                 onClick={addCard}
                 className="m-2 py-2 rounded-xl text-[13px] text-emerald-300 bg-emerald-400/10 border border-emerald-400/35 hover:bg-emerald-400/20 transition-colors cursor-pointer"
               >
-                + Добавить карточку
+                + {t("editor.add", "Добавить карточку")}
               </button>
             </aside>
 
@@ -224,7 +238,7 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
                   <NewsDeck pages={pages} height="fill" interval={3600000} />
                 ) : (
                   <div className="h-full grid place-items-center text-[13px] text-gray-500">
-                    Добавьте карточку — предпросмотр появится здесь
+                    {t("editor.preview_empty", "Добавьте карточку, и здесь появится предпросмотр")}
                   </div>
                 )}
               </div>
@@ -243,7 +257,7 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
                               : "text-gray-400 border-white/10 hover:bg-white/5"
                           }`}
                         >
-                          {k.label}
+                          {t(k.label.split("|")[0], k.label.split("|")[1])}
                         </button>
                       ))}
                       <div className="flex-1" />
@@ -263,7 +277,7 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
                         onClick={() => removeCard(selected)}
                         className="px-3 py-1.5 rounded-lg text-[12px] text-red-300 border border-red-400/30 hover:bg-red-500/10 cursor-pointer"
                       >
-                        Удалить
+                        {t("editor.delete", "Удалить")}
                       </button>
                     </div>
 
@@ -271,14 +285,14 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
                       className={field}
                       value={current.title}
                       onChange={(e) => patch({ title: e.target.value })}
-                      placeholder="Заголовок"
+                      placeholder={t("editor.field.title", "Заголовок")}
                       maxLength={80}
                     />
                     <textarea
                       className={`${field} min-h-[84px] resize-none`}
                       value={current.text}
                       onChange={(e) => patch({ text: e.target.value })}
-                      placeholder="Текст карточки"
+                      placeholder={t("editor.field.text", "Текст карточки")}
                       maxLength={400}
                     />
                     <div className="grid grid-cols-2 gap-3">
@@ -286,14 +300,14 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
                         className={field}
                         value={current.tag}
                         onChange={(e) => patch({ tag: e.target.value })}
-                        placeholder="Метка (например, Обновление)"
+                        placeholder={t("editor.field.tag", "Метка (например, Обновление)")}
                         maxLength={24}
                       />
                       <input
                         className={field}
                         value={current.date}
                         onChange={(e) => patch({ date: e.target.value })}
-                        placeholder="Дата (2026-08-02)"
+                        placeholder={t("editor.field.date", "Дата (2026-08-02)")}
                         maxLength={10}
                       />
                     </div>
@@ -302,15 +316,15 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
                         className={field}
                         value={current.image}
                         onChange={(e) => patch({ image: e.target.value })}
-                        placeholder="Ссылка на картинку (https://...)"
+                        placeholder={t("editor.field.image", "Ссылка на картинку (https://...)")}
                       />
                       <button
                         onClick={pickImage}
                         disabled={uploading}
-                        title="Загрузить картинку с компьютера"
+                        title={t("editor.upload_hint", "Загрузить картинку с компьютера")}
                         className="shrink-0 px-3 rounded-xl text-[12px] text-emerald-300 bg-emerald-400/10 border border-emerald-400/35 hover:bg-emerald-400/20 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        {uploading ? "Гружу..." : "Своя"}
+                        {uploading ? t("editor.uploading", "Гружу...") : t("editor.upload", "Своя")}
                       </button>
                     </div>
                     {current.image ? (
@@ -327,12 +341,12 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
                       className={field}
                       value={current.link}
                       onChange={(e) => patch({ link: e.target.value })}
-                      placeholder="Куда ведёт нажатие (https://...)"
+                      placeholder={t("editor.field.link", "Куда ведёт нажатие (https://...)")}
                     />
                   </div>
                 ) : (
                   <div className="h-full grid place-items-center text-[13px] text-gray-500">
-                    Карточек нет
+                    {t("editor.no_cards", "Карточек нет")}
                   </div>
                 )}
               </div>
@@ -347,21 +361,32 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
                 border: "1px solid rgba(74,222,128,.40)",
               }}
             >
-              Новость опубликована. В лаунчере она появится в течение 5 минут —
-              после проверки подписи и разбора зеркалами.
+              {t("editor.published", "Новость опубликована. В лаунчере она появится в течение 5 минут.")}
+            </div>
+          ) : null}
+
+          {pendingApproval ? (
+            <div
+              className="mx-6 mb-1 mt-3 px-4 py-3 rounded-2xl text-[13px] text-amber-100"
+              style={{
+                background: "rgba(251,191,36,.12)",
+                border: "1px solid rgba(251,191,36,.40)",
+              }}
+            >
+              {t("editor.pending", "Отправлено на подтверждение. Новость появится, когда администратор её одобрит. Черновик сохранён здесь, пока заявку не рассмотрят.")}
             </div>
           ) : null}
 
           <footer className="flex items-center gap-3 px-6 py-4 border-t border-white/10">
             <span className="text-[12px] text-gray-500 truncate">
-              {result || (draft.updated ? `Последняя публикация: ${draft.updated}` : "")}
+              {result || (draft.updated ? t("editor.last_published", "Последняя публикация: {date}", { date: draft.updated }) : "")}
             </span>
             <div className="flex-1" />
             <button
               onClick={onClose}
               className="px-4 py-2 rounded-xl text-[13px] text-gray-300 border border-white/10 hover:bg-white/5 transition-colors cursor-pointer"
             >
-              Закрыть
+              {t("common.close", "Закрыть")}
             </button>
             <button
               onClick={publish}
@@ -372,7 +397,7 @@ const NewsEditor = ({ open, onClose, onPublished }: Props) => {
                 border: "1px solid rgba(74,222,128,.50)",
               }}
             >
-              {busy ? "Публикую..." : "Опубликовать"}
+              {busy ? t("editor.publishing", "Публикую...") : t("editor.publish", "Опубликовать")}
             </button>
           </footer>
         </div>

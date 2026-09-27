@@ -96,12 +96,6 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Ключи единого manifest V2.1 (build.rs зашивает их в бинарник, XOR-обфускация).
-          # Приватный ключ Ed25519 сюда НЕ добавляется — подпись делает только admin-panel.
-          # Unified V2.1 manifest keys (build.rs embeds them into the binary, XOR-obfuscated).
-          # The Ed25519 private key is NOT added here — only admin-panel signs the manifest.
-          MANIFEST_SYM_KEY: ${{ secrets.MANIFEST_SYM_KEY }}
-          MANIFEST_ED25519_PUB: ${{ secrets.MANIFEST_ED25519_PUB }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "NoteBuns Launcher ${{ github.ref_name }}"
@@ -116,6 +110,7 @@ jobs:
             - Конфиги Voice Chat, эмодзи и других клиентских модов переживают обновление сборки
             - Скачивается только то, что изменилось, а не вся сборка целиком
             - Лаунчер обновляется сам, без консольных окон и ручной переустановки
+            - Обновления подписаны: подменённый файл лаунчер не установит
             - Java уже внутри, ставить ничего не нужно
             - Объём памяти подбирается под вашу систему, точнее можно выставить ползунком
             - Папку игры можно перенести на другой диск без потери файлов
@@ -156,14 +151,26 @@ jobs:
             -SourceExe "src-tauri/target/release/NoteBuns.exe" `
             -Thumbprint $env:CERT_THUMBPRINT
 
+      - name: Set up Python for release signing
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install signing dependency
+        shell: bash
+        run: python -m pip install --quiet cryptography
+
       - name: Upload Windows compressed portable EXE
         if: matrix.os == 'windows-latest'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ED25519_KEY: ${{ secrets.RELEASE_ED25519_KEY }}
         run: |
           EXE_NAME="NoteBuns-Portable-${{ github.ref_name }}.exe"
+          python .github/scripts/sign_release.py "$EXE_NAME"
           gh release upload ${{ github.ref_name }} "$EXE_NAME" --clobber
+          gh release upload ${{ github.ref_name }} "$EXE_NAME.sig" --clobber
 
           # Публикуем SHA-256 sidecar: лаунчер обязан сверить его перед самообновлением.
           # Publish the SHA-256 sidecar: the launcher verifies it before self-updating.
@@ -191,18 +198,34 @@ jobs:
             gh release delete-asset ${{ github.ref_name }} "$ASSET" -y || true
           done
 
+      - name: Sign and upload Linux AppImage
+        if: matrix.os == 'ubuntu-22.04'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ED25519_KEY: ${{ secrets.RELEASE_ED25519_KEY }}
+        run: |
+          for APPIMAGE in $(find src-tauri/target -path '*bundle/appimage/*.AppImage' -type f); do
+            python .github/scripts/sign_release.py "$APPIMAGE"
+            gh release upload ${{ github.ref_name }} "$APPIMAGE" --clobber
+            gh release upload ${{ github.ref_name }} "$APPIMAGE.sig" --clobber
+          done
+
       - name: Package and Upload macOS Bundles & DMG Installer
         if: matrix.os == 'macos-latest'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ED25519_KEY: ${{ secrets.RELEASE_ED25519_KEY }}
         run: |
           echo "Packaging macOS releases for target ${{ matrix.target }}..."
           APP_PATH=$(find src-tauri/target -name "NoteBuns.app" -type d | head -n 1)
           if [ -d "$APP_PATH" ]; then
             ZIP_NAME="NoteBuns-Portable-macOS-${{ matrix.target }}-${{ github.ref_name }}.zip"
             ditto -c -k --sequesterRsrc "$APP_PATH" "$ZIP_NAME"
+            python .github/scripts/sign_release.py "$ZIP_NAME"
             gh release upload ${{ github.ref_name }} "$ZIP_NAME" --clobber
+            gh release upload ${{ github.ref_name }} "$ZIP_NAME.sig" --clobber
             # SHA-256 sidecar для самообновления / SHA-256 sidecar for self-update
             shasum -a 256 "$ZIP_NAME" | awk '{print $1"  '"$ZIP_NAME"'"}' > "$ZIP_NAME.sha256"
             gh release upload ${{ github.ref_name }} "$ZIP_NAME.sha256" --clobber
@@ -227,8 +250,20 @@ jobs:
           PUBLIC_REPO="milkycloud-dev/melody-launcher-minecraft"
           PRIVATE_REPO="milkycloud-dev/melody-launcher-src"
 
-          echo "Waiting 60s for all assets to be uploaded to private release..."
-          sleep 60
+          echo "Waiting until every signed asset is in the private release..."
+          READY=0
+          for i in $(seq 1 60); do
+            NAMES=$(gh release view "$TAG" --repo "$PRIVATE_REPO" --json assets -q '.assets[].name')
+            if echo "$NAMES" | grep -q '\.exe\.sig$'               && echo "$NAMES" | grep -q '\.AppImage\.sig$'               && [ "$(echo "$NAMES" | grep -c 'macOS.*\.zip\.sig$')" -ge 2 ]; then
+              READY=1
+              break
+            fi
+            sleep 30
+          done
+          if [ "$READY" != "1" ]; then
+            echo "Signed assets did not all arrive in 30 minutes, not mirroring"
+            exit 1
+          fi
 
           # Fetch the release body from the private repo
           gh release view "$TAG" --repo "$PRIVATE_REPO" --json body -q '.body' > /tmp/release_body.md
@@ -255,9 +290,19 @@ jobs:
           # latest.json is the fallback release feed for players who cannot reach
           # api.github.com. While it was updated by hand it fell two releases
           # behind, and those players never learned an update existed.
-          gh api "repos/$PRIVATE_REPO/releases/tags/$TAG" \
+          gh api "repos/$PUBLIC_REPO/releases/tags/$TAG" \
             --jq '{tag_name: .tag_name, assets: [.assets[] | {name: .name, browser_download_url: .browser_download_url}]}' \
             > /tmp/latest.json
+          if grep -q "$PRIVATE_REPO" /tmp/latest.json; then
+            echo "latest.json points to the private repository, refusing to publish it"
+            exit 1
+          fi
+          for NEED in ".exe.sig" ".AppImage.sig"; do
+            if ! grep -q "$NEED" /tmp/latest.json; then
+              echo "latest.json has no $NEED asset: signed self-update would break"
+              exit 1
+            fi
+          done
 
           for REPO in "$PUBLIC_REPO" "$PRIVATE_REPO"; do
             SHA=$(gh api "repos/$REPO/contents/latest.json" --jq '.sha' 2>/dev/null || true)

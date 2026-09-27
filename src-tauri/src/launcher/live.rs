@@ -1,12 +1,12 @@
 // =============================================================================
-// live.json — единый источник всего, что лаунчер узнаёт от сервера
-// live.json — the single source of everything the launcher learns from the server
+// live.json: единый источник всего, что лаунчер узнаёт от сервера
+// live.json: the single source of everything the launcher learns from the server
 // =============================================================================
 //
 // До него настройки приезжали двумя файлами: settings.json со ссылками и
 // зеркалами и config-v6.json с надписями, адресами и своим собственным разделом
 // settings. Одно и то же поле жило в двух местах, и какое из них победит,
-// зависело от порядка наложения — в этом и был источник путаницы.
+// зависело от порядка наложения, в этом и был источник путаницы.
 //
 // Правило здесь одно: если live.json прочитан, он единственный. Старые файлы в
 // этом случае не читаются вовсе, поэтому спорить им не с чем. Они остаются
@@ -16,7 +16,7 @@
 // Before it, settings arrived in two files: settings.json with links and mirrors
 // and config-v6.json with captions, addresses and a settings section of its own.
 // The same field lived in two places, and which one won depended on the overlay
-// order — that was the source of the confusion.
+// order, and that was the source of the confusion.
 //
 // There is one rule here: if live.json was read, it is the only source. The old
 // files are then not read at all, so there is nothing for them to contradict.
@@ -28,8 +28,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub const LIVE_MIRRORS: &[&str] = &[
-    "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/live.json",
     "https://download.inflexus.world/live.json",
+    "https://raw.githubusercontent.com/milkycloud-dev/melody-launcher-minecraft/main/live.json",
 ];
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -71,7 +71,7 @@ pub struct Live {
 impl Live {
     /// Пригоден ли файл к использованию.
     ///
-    /// Пустой объект разбирается без ошибки — все поля необязательные, — и без
+    /// Пустой объект разбирается без ошибки (все поля необязательные) и без
     /// этой проверки такой ответ зеркала стёр бы настройки в ноль.
     pub fn looks_real(&self) -> bool {
         !self.settings.is_empty() || !self.ui.is_empty() || !self.mirrors.is_empty()
@@ -101,41 +101,169 @@ fn only_live_urls(mirrors: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Читает live.json с зеркал. Ошибок не возвращает: недоступный файл означает
-/// «работаем на прежних источниках», а не пустой лаунчер.
-pub async fn fetch_live(extra_mirrors: &[String]) -> Option<Live> {
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SignedLive {
+    pub body: String,
+    pub signature: String,
+}
+
+impl SignedLive {
+    pub fn verify(&self) -> Option<(Live, serde_json::Value)> {
+        crate::utils::signing::verify_detached(
+            crate::utils::signing::CONTENT_KEYS,
+            self.body.as_bytes(),
+            &self.signature,
+        )
+        .ok()?;
+        let live = serde_json::from_str::<Live>(&self.body).ok()?;
+        if !live.looks_real() {
+            return None;
+        }
+        let raw = serde_json::from_str::<serde_json::Value>(&self.body).ok()?;
+        Some((live, raw))
+    }
+}
+
+static CURRENT: std::sync::Mutex<Option<(std::time::Instant, SignedLive)>> =
+    std::sync::Mutex::new(None);
+const REFRESH_REUSE: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn cache_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    let dir = app.path().app_config_dir().ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("live_signed.json"))
+}
+
+fn revision_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    cache_path(app).map(|p| p.with_file_name("live_max_revision"))
+}
+
+fn max_seen_revision(app: &tauri::AppHandle) -> u32 {
+    revision_path(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+pub(crate) fn accept_revision(max_seen: u32, candidate: u32) -> bool {
+    candidate >= max_seen
+}
+
+pub fn cached(app: &tauri::AppHandle) -> Option<SignedLive> {
+    if let Some((_, signed)) = CURRENT.lock().ok()?.as_ref() {
+        return Some(signed.clone());
+    }
+    let text = std::fs::read_to_string(cache_path(app)?).ok()?;
+    let signed: SignedLive = serde_json::from_str(&text).ok()?;
+    let (live, _) = signed.verify()?;
+    if !accept_revision(max_seen_revision(app), live.revision) {
+        tracing::warn!("[Live] Сохранённая редакция {} старше уже виденной, не принята", live.revision);
+        return None;
+    }
+    Some(signed)
+}
+
+fn remember(app: &tauri::AppHandle, signed: &SignedLive) {
+    let revision = signed.verify().map(|(live, _)| live.revision).unwrap_or(0);
+    let max_seen = max_seen_revision(app);
+    if !accept_revision(max_seen, revision) {
+        tracing::warn!("[Live] Редакция {} старше уже виденной {}, откат не принят", revision, max_seen);
+        return;
+    }
+    if let Ok(mut slot) = CURRENT.lock() {
+        *slot = Some((std::time::Instant::now(), signed.clone()));
+    }
+    if let Some(path) = cache_path(app) {
+        let _ = crate::launcher::config::write_json_atomic(&path, signed);
+    }
+    if revision > max_seen {
+        if let Some(path) = revision_path(app) {
+            let _ = std::fs::write(path, revision.to_string());
+        }
+    }
+}
+
+async fn fetch_signed(extra_mirrors: &[String]) -> Option<SignedLive> {
     let client = crate::utils::fetchmanifest::build_client().ok()?;
     let list = crate::utils::mirrors::resolve_mirrors(&only_live_urls(extra_mirrors), LIVE_MIRRORS);
     let ts = crate::utils::mirrors::cache_buster();
+    let verified = crate::utils::mirrors::fetch_first_verified(
+        &client,
+        &list,
+        ts,
+        crate::utils::signing::CONTENT_KEYS,
+    )
+    .await?;
+    let signed = SignedLive { body: verified.body, signature: verified.signature };
+    let (live, _) = signed.verify()?;
+    tracing::info!(
+        "[Live] live.json с {} · ключ {} · редакция {} · строк {} · настроек {}",
+        verified.source,
+        verified.kid,
+        live.revision,
+        live.ui.len(),
+        live.settings.len()
+    );
+    Some(signed)
+}
 
-    let (source, body) =
-        crate::utils::mirrors::fetch_first_available(&client, &list, ts).await?;
-
-    match serde_json::from_str::<Live>(&body) {
-        Ok(live) if live.looks_real() => {
-            tracing::info!(
-                "[Live] Единый конфиг с {} · редакция {} · строк {} · настроек {}",
-                source,
-                live.revision,
-                live.ui.len(),
-                live.settings.len()
-            );
-            Some(live)
-        }
-        Ok(_) => {
-            tracing::warn!("[Live] Пустой live.json с {} — игнорируем", source);
-            None
-        }
-        Err(e) => {
-            tracing::warn!("[Live] Некорректный live.json с {}: {}", source, e);
-            None
+pub async fn current(app: &tauri::AppHandle, network: bool) -> Option<(Live, serde_json::Value)> {
+    if network {
+        let fresh_enough = CURRENT
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|(at, _)| at.elapsed() < REFRESH_REUSE))
+            .unwrap_or(false);
+        if !fresh_enough {
+            let known = cached(app)
+                .and_then(|s| s.verify())
+                .map(|(live, _)| live.mirror_list("live"))
+                .unwrap_or_default();
+            if let Some(signed) = fetch_signed(&known).await {
+                remember(app, &signed);
+            }
         }
     }
+    let signed = cached(app)?;
+    let result = signed.verify()?;
+    crate::launcher::tuning::apply(&result.1);
+    if let Some(gate) = result.0.endpoints.get("gate") {
+        crate::minecraft::gate::set_gate_base(gate);
+    }
+    Some(result)
+}
+
+#[tauri::command]
+pub fn get_live(app: tauri::AppHandle) -> serde_json::Value {
+    apply_cached(&app).unwrap_or(serde_json::Value::Null)
+}
+
+pub fn apply_cached(app: &tauri::AppHandle) -> Option<serde_json::Value> {
+    let (_, raw) = cached(app)?.verify()?;
+    crate::launcher::tuning::apply(&raw);
+    Some(raw)
+}
+
+#[tauri::command]
+pub async fn refresh_live(app: tauri::AppHandle) -> serde_json::Value {
+    current(&app, true)
+        .await
+        .map(|(_, raw)| raw)
+        .unwrap_or(serde_json::Value::Null)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_revision_never_replaces_a_newer_one() {
+        assert!(accept_revision(0, 5));
+        assert!(accept_revision(5, 5));
+        assert!(accept_revision(5, 6));
+        assert!(!accept_revision(6, 5));
+    }
 
     const SAMPLE: &str = r#"{
         "schema": "notebuns.live.v1",
@@ -145,7 +273,7 @@ mod tests {
         "mirrors": { "live": ["https://a/live.json"], "news": ["https://b/news.json"] },
         "endpoints": { "gate": "https://auth.example" },
         "links": { "discord": "https://d" },
-        "ui": { "dock.play.idle": "Играть" }
+        "ui": { "dock.play.idle": "Запустить" }
     }"#;
 
     /// Живой файл с зеркала. Запускается вручную: сеть в обычном прогоне не
@@ -164,7 +292,7 @@ mod tests {
         let live: Live = serde_json::from_str(&text).expect("живой live.json не разобрался");
 
         assert!(live.looks_real());
-        assert_eq!(live.schema, "notebuns.live.v1");
+        assert!(live.schema.starts_with("notebuns.live."));
         assert!(!live.mirror_list("live").is_empty());
         assert!(live.endpoints.contains_key("gate"));
         println!(
@@ -189,7 +317,7 @@ mod tests {
         assert_eq!(live.mirror_list("live"), vec!["https://a/live.json".to_string()]);
         assert!(live.mirror_list("отсутствует").is_empty());
         assert_eq!(live.endpoints.get("gate").unwrap(), "https://auth.example");
-        assert_eq!(live.ui.get("dock.play.idle").unwrap(), "Играть");
+        assert_eq!(live.ui.get("dock.play.idle").unwrap(), "Запустить");
     }
 
     /// Условия сильнее настроек: одно и то же имя в двух разделах должно
@@ -244,7 +372,7 @@ mod tests {
         );
     }
 
-    /// Сценарий: файл только с текстами интерфейса — тоже настоящий.
+    /// Сценарий: файл только с текстами интерфейса тоже настоящий.
     #[test]
     fn ui_only_file_is_real() {
         let live: Live = serde_json::from_str(r#"{"ui":{"dock.play.idle":"Вперёд"}}"#).unwrap();

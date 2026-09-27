@@ -357,8 +357,24 @@ async fn post_encrypted(payload: &str) -> bool {
 
 /// Отправка обычного текстового события с учётом паузы.
 /// Dispatches a regular text event, honouring the backoff pause.
+#[derive(Clone, Copy)]
+pub(crate) enum Channel {
+    Events,
+    Security,
+    Crash,
+}
+
+pub(crate) fn channel_open(channel: Channel) -> bool {
+    let telemetry = crate::launcher::tuning::get().telemetry;
+    match channel {
+        Channel::Events => telemetry.events,
+        Channel::Security => telemetry.security,
+        Channel::Crash => telemetry.crash_reports,
+    }
+}
+
 async fn dispatch_event(message: &str) {
-    if is_backoff_active() {
+    if is_backoff_active() || !channel_open(Channel::Events) {
         return;
     }
     let payload = serde_json::json!({ "type": "text", "text": message }).to_string();
@@ -371,6 +387,9 @@ async fn dispatch_event(message: &str) {
 /// Dispatches a security event. The backoff is ignored: this is the module's
 /// most important message and a blocked domain must not suppress it.
 async fn dispatch_security_event(message: &str) {
+    if !channel_open(Channel::Security) {
+        return;
+    }
     let payload = serde_json::json!({ "type": "text", "text": message }).to_string();
     if !post_encrypted(&payload).await {
         // Одна немедленная повторная попытка: сеть могла моргнуть на секунду
@@ -516,7 +535,10 @@ pub async fn dispatch_crash_report(
     log_path: &Path,
     exit_code: Option<i32>,
 ) -> Result<(), String> {
-    if is_backoff_active() || !CRASH_REPORTS_ENABLED.load(Ordering::SeqCst) {
+    if is_backoff_active()
+        || !CRASH_REPORTS_ENABLED.load(Ordering::SeqCst)
+        || !channel_open(Channel::Crash)
+    {
         return Ok(());
     }
 

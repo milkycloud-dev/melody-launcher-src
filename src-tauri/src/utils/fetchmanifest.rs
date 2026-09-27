@@ -59,10 +59,29 @@ pub struct GithubRelease {
 /// Creates a standard HTTP client for small API requests (10 min timeout).
 pub fn build_client() -> Result<Client, String> {
     Client::builder()
-        .connect_timeout(Duration::from_secs(5)) // Ждем соединения 5 секунд
-        .timeout(Duration::from_secs(600))       // Ждем ответа до 10 минут
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(600))
         .user_agent("NoteBuns Launcher")
-        .default_headers(get_launcher_headers()) // Прикрепляем токен X-Launcher-Auth
+        .build()
+        .map_err(|e| format!("Не удалось создать HTTP клиент: {}", e))
+}
+
+pub const API_HOSTS: &[&str] = &["auth.inflexus.world", "api.inflexus.world"];
+
+pub fn is_api_url(url: &str) -> bool {
+    url::Url::parse(url)
+        .ok()
+        .filter(|u| u.scheme() == "https")
+        .and_then(|u| u.host_str().map(|h| API_HOSTS.contains(&h)))
+        .unwrap_or(false)
+}
+
+pub fn build_api_client() -> Result<Client, String> {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(600))
+        .user_agent(concat!("NoteBuns Launcher/", env!("CARGO_PKG_VERSION")))
+        .default_headers(get_launcher_headers())
         .build()
         .map_err(|e| format!("Не удалось создать HTTP клиент: {}", e))
 }
@@ -79,7 +98,6 @@ pub fn build_download_client() -> Result<Client, String> {
         .pool_max_idle_per_host(32) // До 32 параллельных соединений к одному серверу
         .tcp_keepalive(Duration::from_secs(30))
         .user_agent("NoteBuns Launcher")
-        .default_headers(get_launcher_headers())
         .no_gzip()    // Отключаем сжатие, чтобы сэкономить CPU (архивы и jar и так сжаты)
         .no_brotli()
         .no_deflate()
@@ -94,7 +112,7 @@ pub fn build_download_client() -> Result<Client, String> {
 /// Источники сведений о свежем выпуске, в порядке доверия.
 ///
 /// GitHub первым: он не зависит от нашей инфраструктуры и переживёт потерю
-/// любого нашего сервера. Дальше — зеркала скачивания с файлом того же вида.
+/// любого нашего сервера. Дальше идут зеркала скачивания с файлом того же вида.
 ///
 /// Несколько источников нужны не для скорости. Единственным был api.github.com,
 /// и у игроков, у которых он недоступен, обновление не приходило никогда: такой
@@ -130,7 +148,7 @@ const GITHUB_PROBES: &[&str] = &[
 ///
 /// Код ответа тут ни при чём: 403 от превышенного лимита обращений и 404 от
 /// переименованного файла означают «GitHub ответил», то есть путь до него
-/// открыт. Недоступность — это отсутствие ответа вообще.
+/// открыт. Недоступность означает отсутствие ответа вообще.
 ///
 /// A server answer means the link is up.
 ///
@@ -143,19 +161,19 @@ pub fn answer_means_reachable(status: Option<u16>) -> bool {
 
 /// Сколько раз обойти весь список, прежде чем объявить путь закрытым.
 ///
-/// Одной попытки мало. На плохой связи — а это ровно те игроки, ради которых
-/// проверка и делается, — первый запрос срывается по времени, а следующий через
+/// Одной попытки мало. На плохой связи (а это ровно те игроки, ради которых
+/// проверка и делается) первый запрос срывается по времени, а следующий через
 /// секунду проходит. Объявлять такую машину заблокированной значило бы показать
 /// окно тому, у кого всё работает.
 ///
-/// Четыре обхода по двум узлам — восемь попыток. Столько же раз надо промахнуться
+/// Четыре обхода по двум узлам дают восемь попыток. Столько же раз надо промахнуться
 /// подряд, чтобы лаунчер сказал «доступа нет».
 const PROBE_ROUNDS: usize = 4;
 
 /// Пауза между обходами: дать сорвавшемуся соединению шанс, а не ударить сразу.
 const PROBE_RETRY_PAUSE_MS: u64 = 700;
 
-/// Отвечает ли GitHub. Вторым значением — короткая причина отказа для окна.
+/// Отвечает ли GitHub. Вторым значением идёт короткая причина отказа для окна.
 pub async fn probe_github() -> (bool, String) {
     probe_hosts(GITHUB_PROBES).await
 }
@@ -266,17 +284,17 @@ pub async fn fetch_github_release() -> Option<GithubRelease> {
 mod probe_tests {
     use super::*;
 
-    /// 403 приходит при исчерпанном лимите обращений к API, 404 — при
+    /// 403 приходит при исчерпанном лимите обращений к API, 404 при
     /// переименованном файле. Оба означают, что до GitHub мы достучались, и
     /// считать их блокировкой значит пугать окном тех, у кого всё в порядке.
     #[test]
     fn any_answer_counts_as_reachable() {
         for code in [200u16, 301, 403, 404, 429, 500] {
-            assert!(answer_means_reachable(Some(code)), "код {} — это ответ", code);
+            assert!(answer_means_reachable(Some(code)), "код {} означает ответ", code);
         }
     }
 
-    /// Молчание — единственный признак закрытого пути: ни соединения, ни ответа.
+    /// Молчание: единственный признак закрытого пути: ни соединения, ни ответа.
     #[test]
     fn silence_counts_as_unreachable() {
         assert!(!answer_means_reachable(None));
@@ -356,7 +374,7 @@ mod probe_tests {
         format!("http://127.0.0.1:{}/latest", port)
     }
 
-    /// Сорвавшееся соединение — не блокировка. С одной попытки их не различить,
+    /// Сорвавшееся соединение не блокировка. С одной попытки их не различить,
     /// и игрок с плохой связью получал бы окно при каждом запуске.
     #[tokio::test]
     async fn a_flaky_link_gets_a_second_chance() {
@@ -369,7 +387,7 @@ mod probe_tests {
         assert!(twice, "вторая попытка обязана пройти: {}", detail);
     }
 
-    /// Закрытый порт — то же, что заблокированный узел: соединение не встаёт.
+    /// Закрытый порт значит то же, что заблокированный узел: соединение не встаёт.
     #[tokio::test]
     async fn closed_door_is_reported_with_a_reason() {
         let (ok, detail) = probe_hosts(&["http://127.0.0.1:1/latest"]).await;
@@ -387,7 +405,7 @@ mod probe_tests {
         assert!(detail.is_empty());
     }
 
-    /// Ошибка на стороне GitHub — не блокировка: путь до него открыт, и окно
+    /// Ошибка на стороне GitHub не блокировка: путь до него открыт, и окно
     /// про «проверьте подключение» тут только запутает.
     #[tokio::test]
     async fn server_error_still_counts_as_reachable() {
@@ -397,7 +415,7 @@ mod probe_tests {
     }
 
     /// Пустой список означает, что проверять нечем: молча считать это успехом
-    /// нельзя — окно тогда не покажется никогда.
+    /// нельзя: окно тогда не покажется никогда.
     #[tokio::test]
     async fn empty_list_is_not_success() {
         let (ok, detail) = probe_hosts(&[]).await;

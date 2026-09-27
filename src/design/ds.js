@@ -13,11 +13,14 @@
 // script rather than by proofreading.
 /* eslint-disable */
 import React from "react";
+import { uiText } from "../context/UiTextContext";
 import {
   LuArrowUpRight, LuCopy, LuCpu, LuExternalLink, LuFileText, LuFolderOpen,
   LuGlobe, LuMonitor, LuNewspaper, LuSettings, LuShoppingBag,
   LuSlidersHorizontal, LuSparkles, LuTriangleAlert,
   LuChevronLeft, LuChevronRight, LuEye, LuEyeOff, LuPencil,
+  LuCheck, LuCrown, LuX, LuLink, LuMap, LuTrophy, LuStar, LuGift, LuHeart,
+  LuCalendar, LuMusic, LuVideo, LuUsers, LuMessageCircle, LuBookOpen, LuDownload, LuTv,
 } from "react-icons/lu";
 import { SiDiscord, SiTelegram, SiTwitch, SiYoutube } from "react-icons/si";
 
@@ -37,6 +40,8 @@ const LucideIcons = {
   LuGlobe, LuMonitor, LuNewspaper, LuSettings, LuShoppingBag,
   LuSlidersHorizontal, LuSparkles, LuTriangleAlert,
   LuChevronLeft, LuChevronRight, LuEye, LuEyeOff, LuPencil,
+  LuCheck, LuCrown, LuX, LuLink, LuMap, LuTrophy, LuStar, LuGift, LuHeart,
+  LuCalendar, LuMusic, LuVideo, LuUsers, LuMessageCircle, LuBookOpen, LuDownload, LuTv,
 };
 const SimpleIcons = { SiDiscord, SiTelegram, SiTwitch, SiYoutube };
 
@@ -1335,7 +1340,7 @@ function NewsDeck({
   }, pages.map((_, i) => /*#__PURE__*/React.createElement("button", {
     key: i,
     type: "button",
-    "aria-label": `Слайд ${i + 1}`,
+    "aria-label": uiText("news.slide", "Слайд {n}", { n: i + 1 }),
     onClick: () => go(i),
     style: {
       height: 6,
@@ -1481,6 +1486,7 @@ function PlayButton({
   label,
   hint,
   onHintClick,
+  palette = {},
   width = 420,
   height = 64,
   onClick,
@@ -1501,19 +1507,20 @@ function PlayButton({
   const inert = disabled && !blocked;
   const pct = Math.min(100, Math.max(0, progress));
   const captions = {
-    idle: "Играть",
-    loading: "Загрузка",
-    launched: "В игре",
-    banned: "Бан",
-    disabled: "Введите никнейм"
+    idle: uiText("dock.play.idle", "Запустить"),
+    loading: uiText("dock.play.loading", "Загрузка"),
+    launched: uiText("dock.play.launched", "В игре"),
+    banned: uiText("dock.play.ban", "Бан"),
+    disabled: uiText("dock.hint.needNick", "Введите никнейм")
   };
+  const look = live ? palette.launched || {} : blocked ? palette.banned || {} : off ? palette.disabled || {} : palette.idle || {};
   const caption = label || captions[off ? "disabled" : state] || captions.idle;
   // Вид «в игре» и «забанен» идут ПЕРЕД погашенным: обе кнопки нажимать
   // нельзя, но выглядеть они должны по-своему. Раньше запущенная игра красила
   // кнопку в общий серый, потому что запуск в этот момент запрещён.
-  const material = live ? "linear-gradient(180deg,rgba(52,211,110,.92),rgba(22,163,74,.96))" : blocked ? `linear-gradient(180deg,rgba(239,68,68,${hover ? ".42" : ".34"}),rgba(185,28,28,${hover ? ".50" : ".42"}))` : off ? "var(--glass-thin)" : press ? "var(--glass-thick)" : hover ? "rgba(255,255,255,.17)" : "var(--glass-regular)";
-  const ring = live ? "rgba(134,239,172,.85)" : blocked ? "rgba(248,113,113,.70)" : off ? "var(--glass-hairline)" : hover ? "var(--glass-hairline-strong)" : "var(--glass-hairline)";
-  const depth = live ? "0 12px 34px rgba(0,0,0,.34),0 0 34px rgba(34,197,94,.55)" : blocked ? "0 12px 34px rgba(0,0,0,.34),0 0 28px rgba(239,68,68,.34)" : off ? "var(--glass-shadow-control)" : `0 12px 34px rgba(0,0,0,.34)${hover && !busy ? ",0 0 0 6px rgba(255,255,255,.05)" : ""}`;
+  const material = look.background ? look.background : live ? "linear-gradient(180deg,rgba(52,211,110,.92),rgba(22,163,74,.96))" : blocked ? `linear-gradient(180deg,rgba(239,68,68,${hover ? ".42" : ".34"}),rgba(185,28,28,${hover ? ".50" : ".42"}))` : off ? "var(--glass-thin)" : press ? "var(--glass-thick)" : hover ? "rgba(255,255,255,.17)" : "var(--glass-regular)";
+  const ring = look.border ? look.border : live ? "rgba(134,239,172,.85)" : blocked ? "rgba(248,113,113,.70)" : off ? "var(--glass-hairline)" : hover ? "var(--glass-hairline-strong)" : "var(--glass-hairline)";
+  const depth = look.glow ? `0 12px 34px rgba(0,0,0,.34),0 0 30px ${look.glow}` : live ? "0 12px 34px rgba(0,0,0,.34),0 0 34px rgba(34,197,94,.55)" : blocked ? "0 12px 34px rgba(0,0,0,.34),0 0 28px rgba(239,68,68,.34)" : off ? "var(--glass-shadow-control)" : `0 12px 34px rgba(0,0,0,.34)${hover && !busy ? ",0 0 0 6px rgba(255,255,255,.05)" : ""}`;
   return /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
@@ -1565,7 +1572,7 @@ function PlayButton({
       bottom: 0,
       left: 0,
       width: `${pct}%`,
-      background: "linear-gradient(180deg,rgba(125,211,252,.42),rgba(14,165,233,.34))",
+      background: palette.progress || "linear-gradient(180deg,rgba(125,211,252,.42),rgba(14,165,233,.34))",
       transition: "width var(--dur-base) var(--ease-out)"
     }
   }), /*#__PURE__*/React.createElement("span", {
@@ -1588,7 +1595,7 @@ function PlayButton({
       fontWeight: "var(--weight-semibold)",
       fontSize: "var(--text-xl)",
       letterSpacing: "-.005em",
-      color: live ? "#062B14" : blocked ? "#FFE4E4" : off ? "var(--text-disabled)" : "var(--text-strong)",
+      color: look.text || (live ? "#062B14" : blocked ? "#FFE4E4" : off ? "var(--text-disabled)" : "var(--text-strong)"),
       textShadow: live ? "0 1px 2px rgba(255,255,255,.28)" : off ? "none" : "0 1px 2px rgba(0,0,0,.35)"
     }
   }, caption), busy && /*#__PURE__*/React.createElement("span", {
@@ -1609,7 +1616,7 @@ function PlayButton({
       borderRadius: onHintClick ? "var(--radius-pill)" : 0,
       background: "transparent",
       font: "var(--type-caption)",
-      color: blocked ? "#FCA5A5" : live ? "var(--text-warning)" : "var(--text-faint)",
+      color: blocked ? (palette.hint && palette.hint.banned) || "#FCA5A5" : live ? (palette.hint && palette.hint.launched) || "var(--text-warning)" : (palette.hint && palette.hint.normal) || "var(--text-faint)",
       textAlign: "center",
       maxWidth: width,
       cursor: onHintClick ? "pointer" : "default",
@@ -1667,12 +1674,15 @@ function ServerStatus({
   players,
   max,
   label,
+  palette = {},
   onClick,
   style,
   ...rest
 }) {
   const [hover, setHover] = React.useState(false);
-  const s = STATES[state] || STATES.checking;
+  const key = STATES[state] ? state : "checking";
+  const s = STATES[key];
+  const dot = palette[key] || s.color;
   const showCount = (state === "online" || state === "maintenance") && typeof players === "number";
   const Tag = onClick ? "button" : "div";
   return /*#__PURE__*/React.createElement(Tag, _extends({
@@ -1711,7 +1721,7 @@ function ServerStatus({
       position: "absolute",
       inset: 0,
       borderRadius: "var(--radius-pill)",
-      background: s.color,
+      background: dot,
       opacity: 0.7,
       animation: "nb-ping 1.6s cubic-bezier(0,0,.2,1) infinite"
     }
@@ -1721,8 +1731,8 @@ function ServerStatus({
       width: 8,
       height: 8,
       borderRadius: "var(--radius-pill)",
-      background: s.color,
-      boxShadow: s.glow
+      background: dot,
+      boxShadow: palette[key] ? `0 0 10px ${dot}` : s.glow
     }
   })), /*#__PURE__*/React.createElement("span", {
     style: {
@@ -1731,7 +1741,7 @@ function ServerStatus({
       color: "var(--text-strong)",
       whiteSpace: "nowrap"
     }
-  }, label || s.label), showCount && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
+  }, label || uiText("server." + key, s.label)), showCount && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
     style: {
       width: 1,
       height: 14,
@@ -1947,8 +1957,8 @@ function WindowChrome({
   }, LIGHTS.map(l => /*#__PURE__*/React.createElement("button", {
     key: l.key,
     type: "button",
-    "aria-label": l.label,
-    title: l.label,
+    "aria-label": uiText("window." + l.key, l.label),
+    title: uiText("window." + l.key, l.label),
     onClick: handlers[l.key],
     style: {
       width: 12,
@@ -2143,7 +2153,7 @@ function StreamerChip({
   return /*#__PURE__*/React.createElement("button", _extends({
     type: "button",
     onClick: onClick,
-    title: live ? `${name} — в эфире` : name,
+    title: live ? `${name}, в эфире` : name,
     onMouseEnter: () => setHover(true),
     onMouseLeave: () => setHover(false),
     style: {

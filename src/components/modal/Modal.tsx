@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { IoClose, IoWarningOutline } from "react-icons/io5";
 import { Portal } from "../Portal";
+import { useUiText } from "../../context/UiTextContext";
 
 // Свойства модального окна / Modal component properties
 type ModalProps = {
@@ -12,10 +13,12 @@ type ModalProps = {
 
 export default function Modal({
   open,
-  title = "Ошибка",
+  title,
   message,
   onClose,
 }: ModalProps) {
+  const { t } = useUiText();
+  const heading = title ?? t("common.error", "Ошибка");
   // Закрытие по нажатию клавиши Escape / Close on Escape key press
   useEffect(() => {
     if (!open) return;
@@ -41,7 +44,7 @@ export default function Modal({
             <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500/15 text-red-400">
               <IoWarningOutline className="h-6 w-6" />
             </div>
-            <h2 className="text-lg font-semibold text-red-300">{title}</h2>
+            <h2 className="text-lg font-semibold text-red-300">{heading}</h2>
             <button
               onClick={onClose}
               className="ml-auto inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/5 text-neutral-300 hover:bg-white/10 transition-colors"
@@ -57,7 +60,7 @@ export default function Modal({
               onClick={onClose}
               className="inline-flex items-center justify-center rounded-xl bg-red-500 px-4 py-2 text-sm font-medium text-white hover:bg-red-600 active:scale-[0.97] transition-transform"
             >
-              Понятно
+              {t("common.ok", "Понятно")}
             </button>
           </div>
         </div>

@@ -1,5 +1,6 @@
 import { Portal } from "../Portal";
 import { openExternalSafely } from "../../utils/safeOpen";
+import { useUiText } from "../../context/UiTextContext";
 
 export type NewsFull = {
   title: string;
@@ -16,6 +17,7 @@ type Props = {
 };
 
 const NewsFullModal = ({ news, onClose }: Props) => {
+  const { t } = useUiText();
   if (!news) return null;
 
   return (
@@ -90,7 +92,7 @@ const NewsFullModal = ({ news, onClose }: Props) => {
                   border: "1px solid rgba(74,222,128,.50)",
                 }}
               >
-                Открыть ссылку
+                {t("news.open_link", "Открыть ссылку")}
               </button>
             ) : null}
           </div>

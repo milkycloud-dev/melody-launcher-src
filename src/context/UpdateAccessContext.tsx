@@ -14,6 +14,7 @@
 // отказом у двери или сломанной сборкой.
 // =============================================================================
 
+import { uiText } from "./UiTextContext";
 import {
   createContext,
   useCallback,
@@ -68,7 +69,7 @@ const SIM = import.meta.env.DEV ? import.meta.env.VITE_SIM_NO_GITHUB : undefined
 
 function simulate(found: UpdateAccess): UpdateAccess {
   if (SIM === "fallback") {
-    return { ...found, github: false, known: true, detail: "проверка окна: github.com молчит" };
+    return { ...found, github: false, known: true, detail: uiText("access.github_silent", "проверка окна: github.com молчит") };
   }
   if (SIM === "1" || SIM === "blocked") {
     return {
@@ -77,7 +78,7 @@ function simulate(found: UpdateAccess): UpdateAccess {
       known: false,
       latest: "",
       newer: false,
-      detail: "проверка окна: данные не получены ниоткуда",
+      detail: uiText("access.no_data", "проверка окна: данные не получены ниоткуда"),
     };
   }
   return found;
@@ -114,7 +115,7 @@ export const UpdateAccessProvider = ({ children }: { children: ReactNode }) => {
           latest: "",
           current: "",
           newer: false,
-          detail: "проверка не выполнилась",
+          detail: uiText("access.check_failed", "проверка не выполнилась"),
         },
       );
       setChecking(false);

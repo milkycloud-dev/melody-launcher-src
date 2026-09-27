@@ -5,6 +5,7 @@ import { RemoteConfigProvider } from "./context/RemoteConfigContext";
 import { LaunchProvider } from "./context/LaunchContext";
 import { UiTextProvider } from "./context/UiTextContext";
 import { UpdateAccessProvider } from "./context/UpdateAccessContext";
+import { LiveProvider } from "./context/LiveContext";
 
 // Точка входа в React приложение / Entry point for the React application
 // Оборачиваем всё приложение в провайдер серверных настроек, чтобы шапка,
@@ -13,6 +14,7 @@ import { UpdateAccessProvider } from "./context/UpdateAccessContext";
 // and slider all share the SAME data and update immediately.
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
+    <LiveProvider>
     <RemoteConfigProvider>
       <UiTextProvider>
         <LaunchProvider>
@@ -24,5 +26,6 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
         </LaunchProvider>
       </UiTextProvider>
     </RemoteConfigProvider>
+    </LiveProvider>
   </React.StrictMode>,
 );

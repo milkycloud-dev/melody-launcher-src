@@ -1,104 +1,61 @@
-# windows-runs: админские утилиты / Admin tools
+# windows-runs: админские утилиты
 
-Служебные скрипты для Windows: управление вайтлистом античита и запуск лаунчера
-в режиме тестирования.
+Служебные скрипты для Windows: управление вайтлистом античита и запуск лаунчера в режиме тестирования.
 
-Windows helper scripts: anti-cheat whitelist management and launching the
-launcher in testing mode.
+## `notebuns-admin.bat`: вайтлист античита
 
----
+Интерактивная консоль. Подключается к Relay 146 по ssh-ключу и показывает текущий список: ники, которым античит выключен, разрешённые ресурспаки и срок действия.
 
-## `notebuns-admin.bat`: вайтлист античита / Anti-cheat whitelist
-
-Интерактивная консоль. При запуске подключается к серверу раздачи
-(`94.26.249.202`), показывает текущий список и позволяет его менять.
-
-Interactive console. On startup it connects to the download server
-(`94.26.249.202`), shows the current list and lets you edit it.
-
-**Возможности / Features**
-
-| Пункт меню | Действие |
+| Пункт | Действие |
 |---|---|
-| `1` | Добавить ник: античит полностью отключается для этого игрока |
-| `2` | Удалить ник: античит снова включается |
-| `3` | Добавить ресурспак по SHA-256 |
-| `4` | Удалить ресурспак |
-| `5` | Продлить срок действия подписи |
-| `6` | Обновить экран |
-| `f` | Посчитать SHA-256 локального файла и сразу добавить его |
-| `q` | Выход |
+| `1` | добавить ник: античит для него выключается целиком |
+| `2` | убрать ник |
+| `3` | добавить ресурспак: sha256 или путь к файлу, хеш посчитается сам |
+| `4` | убрать ресурспак по номеру из списка |
+| `5` | продлить срок действия |
+| `6` | обновить список |
+| `0` | выход |
 
-**Первый запуск.** Скрипт спросит хост, пользователя и пароль. По желанию
-реквизиты сохраняются в `server.local.json` рядом со скриптом. Этот файл
-внесён в `.gitignore` и **никогда не должен попадать в репозиторий**.
+Каждая правка сразу переподписывает файл и выкладывает его на раздачу.
 
-**First run.** The script asks for host, user and password. Credentials can
-optionally be saved to `server.local.json` next to the script. That file is
-in `.gitignore` and **must never be committed**.
+**Реквизиты** берутся из `melody-server/config/servers.json`, раздел `relay_server` (адрес, порт 7722, пользователь `milky`, путь к ключу). Пароли в утилите не хранятся и не спрашиваются. Другой путь к файлу можно задать переменной `NOTEBUNS_SERVERS`.
 
-Требуется Python 3 и библиотека `paramiko` (устанавливается автоматически).
-Requires Python 3 and `paramiko` (installed automatically).
+Нужны Python 3 и `paramiko` (`pip install paramiko`).
 
-### Как это защищено / How this is secured
+### Как это защищено
 
-Вайтлист работает как канал **обхода** античита, поэтому он подписан:
+Вайтлист это канал обхода античита, поэтому он подписан.
 
-* Приватный ключ Ed25519 лежит только на сервере:
-  `/etc/notebuns/keys/whitelist_ed25519_private.key` (`chmod 600`, только root).
-  Утилита не подписывает файл сама: она вызывает серверный скрипт
-  `/usr/local/bin/notebuns_whitelist.py`, который и ставит подпись.
-* Публичный ключ вшит в лаунчер (`src-tauri/src/minecraft/whitelist.rs`).
-* Лаунчер проверяет подпись перед применением. Подменить вайтлист локально
-  (через `hosts`, локальный прокси, правку файла на диске) **невозможно**:
-  подпись не сойдётся и список будет отвергнут.
-* У подписи есть срок действия (по умолчанию 30 дней). Просроченный вайтлист
-  отвергается. Это защита от повторного проигрывания старой версии, в которой
-  ник ещё был разрешён.
-* При любой ошибке (нет сети, битая подпись, истёк срок) вайтлист считается
-  **пустым**, то есть античит работает в полную силу. Fail-closed.
+- Приватный ключ `whitelist-2026-09` лежит только на реле: `/home/milky/services/secrets/whitelist_ed25519.pem` (0600). Подписывает скрипт `/home/milky/services/whitelist_sign.py`, утилита ключа не видит.
+- Источник правды на реле: `/home/milky/services/whitelist/payload.json`. Перед каждой публикацией прошлый подписанный файл копируется в `/home/milky/edit-backup/whitelist/`.
+- Лаунчер 7.0.0 знает два публичных ключа: рабочий и запасной. Запасной приватный ключ хранится вне серверов (`melody-server/keys/signing/reserve/`). Если рабочий потерян, файл переподписывается запасным без выпуска лаунчера.
+- У подписи есть срок действия, просроченный файл лаунчер не принимает.
+- Если свежий файл не получен, лаунчер берёт свою проверенную копию не старше 14 дней. Если нет и её, вайтлист пуст и античит работает в полную силу. Причина видна в настройках лаунчера.
 
-The whitelist is an anti-cheat **bypass** channel, so it is signed. The Ed25519
-private key lives only on the server (`chmod 600`, root only); the launcher
-verifies the signature with an embedded public key and rejects any forgery.
-The signature expires (30 days by default) to prevent rollback replay. On any
-error the whitelist is treated as empty and the anti-cheat stays fully enforced.
+### Смена ключа
 
-### Ротация ключа / Key rotation
+1. Переподписать файл запасным ключом прямо на реле:
+   `WHITELIST_KEY=<путь к запасному .pem> WHITELIST_KEY_ID=whitelist-reserve python3 /home/milky/services/whitelist_sign.py sign`.
+   Чтобы утилита дальше подписывала им же, запасной ключ кладётся на место `secrets/whitelist_ed25519.pem`, а `KEY_ID` в скрипте меняется на `whitelist-reserve`.
+2. В следующей сборке лаунчера завести новую запасную пару и поменять список `WHITELIST_KEYS` в `src-tauri/src/utils/signing.rs`.
 
-1. Сгенерировать новую пару на сервере в `/etc/notebuns/keys/`.
-2. Обновить константу `WHITELIST_PUBLIC_KEY_B64` в
-   `src-tauri/src/minecraft/whitelist.rs`.
-3. Выпустить новую версию лаунчера, затем переподписать вайтлист (`resign`).
-
-Порядок важен: старые клиенты не примут вайтлист, подписанный новым ключом.
-Order matters: old clients will not accept a whitelist signed with the new key.
-
----
-
-## `dev-test.bat`: режим тестирования / Testing mode
+## `dev-test.bat`: режим тестирования
 
 Полный прогон проверок, затем запуск лаунчера в dev-режиме.
 
-Full check suite, then the launcher in dev mode.
-
 ```
-dev-test.bat            полная проверка + запуск / full checks + launch
-dev-test.bat --quick    без проверок, сразу запуск / skip checks, launch now
-dev-test.bat --no-run   только проверки / checks only
+dev-test.bat            полная проверка и запуск
+dev-test.bat --quick    без проверок, сразу запуск
+dev-test.bat --no-run   только проверки
 ```
 
-**Что проверяется / What is checked**
+Что проверяется:
 
 1. Node.js и Rust/Cargo в `PATH`
 2. `node_modules` (если их нет, `npm install`)
 3. TypeScript: `npx tsc --noEmit`
-4. Тесты Rust: `cargo test` (delta-sync, миграция, перенос папки, RAM
-   и проверка подписи вайтлиста античита)
-5. Сборка фронтенда: `npm run build`
+4. Тесты Rust: `cargo test`
+5. Сборка интерфейса: `npm run build`
 6. Запуск: `npx tauri dev` на `http://localhost:14320`
 
-В режиме запуска выставляются `RUST_LOG=debug,NoteBuns=trace`,
-`RUST_BACKTRACE=full` и `NOTEBUNS_TEST_MODE=1`.
-
-Any failing step stops the script before the launcher starts.
+В режиме запуска выставляются `RUST_LOG=debug,NoteBuns=trace` и `RUST_BACKTRACE=full`. Любой упавший шаг останавливает скрипт до запуска лаунчера.

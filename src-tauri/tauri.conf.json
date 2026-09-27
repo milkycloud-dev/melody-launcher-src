@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "NoteBuns",
-  "version": "6.0.4",
+  "version": "7.0.0",
   "identifier": "com.inflexus.notebuns",
   "build": {
     "beforeBuildCommand": "npm run build",
@@ -27,7 +27,8 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://raw.githubusercontent.com https://download.inflexus.world; frame-src https:; media-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'none'",
+      "devCsp": "default-src 'self' http://localhost:14320 ws://localhost:14320; script-src 'self' 'unsafe-inline' 'unsafe-eval' http://localhost:14320; style-src 'self' 'unsafe-inline' http://localhost:14320; img-src 'self' data: blob: https: http://localhost:14320; font-src 'self' data: http://localhost:14320; connect-src 'self' ipc: http://ipc.localhost https://raw.githubusercontent.com https://download.inflexus.world http://localhost:14320 ws://localhost:14320; frame-src https:; media-src 'self' https:; object-src 'none'"
     }
   },
   "bundle": {

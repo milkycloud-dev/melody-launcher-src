@@ -11,6 +11,9 @@
 // =============================================================================
 
 import { useEffect, useState } from "react";
+import { useUiText } from "../../context/UiTextContext";
+import { useLive } from "../../context/LiveContext";
+import { readTimings } from "../../live/schema";
 
 type Props = {
   version: string;
@@ -19,21 +22,22 @@ type Props = {
 };
 
 /// Сколько висит, если ничего не нажимать.
-const HIDE_AFTER_MS = 8_000;
 
 const UpdatedToast = ({ version, onWhatsNew, onClose }: Props) => {
+  const { t } = useUiText();
+  const hideAfterSec = readTimings(useLive()).updatedToastSec;
   // Появление отдельным состоянием: без него карточка возникала бы рывком, а
   // так она въезжает сверху и её видно даже боковым зрением.
   const [shown, setShown] = useState(false);
 
   useEffect(() => {
     const appear = setTimeout(() => setShown(true), 60);
-    const leave = setTimeout(onClose, HIDE_AFTER_MS);
+    const leave = setTimeout(onClose, hideAfterSec * 1000);
     return () => {
       clearTimeout(appear);
       clearTimeout(leave);
     };
-  }, [onClose]);
+  }, [onClose, hideAfterSec]);
 
   return (
     <div
@@ -62,20 +66,20 @@ const UpdatedToast = ({ version, onWhatsNew, onClose }: Props) => {
       </span>
 
       <span className="text-[13px] font-semibold text-green-100 whitespace-nowrap">
-        Обновлено до {version}
+        {t("updated.title", "Обновлено до {version}", { version })}
       </span>
 
       <button
         onClick={onWhatsNew}
         className="shrink-0 text-[12px] text-green-200/90 hover:text-white underline underline-offset-2 decoration-dotted cursor-pointer transition-colors"
       >
-        что нового
+        {t("updated.whats_new", "что нового")}
       </button>
 
       <button
         onClick={onClose}
-        title="Скрыть"
-        aria-label="Скрыть сообщение об обновлении"
+        title={t("updated.hide", "Скрыть")}
+        aria-label={t("updated.hide_aria", "Скрыть сообщение об обновлении")}
         className="shrink-0 w-6 h-6 grid place-items-center rounded-lg text-green-200/60 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
       >
         ✕

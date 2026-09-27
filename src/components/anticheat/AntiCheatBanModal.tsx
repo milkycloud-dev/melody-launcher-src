@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ShieldAlert } from "lucide-react";
 import { Portal } from "../Portal";
+import { useUiText } from "../../context/UiTextContext";
 
 interface AntiCheatViolationEvent {
   username: string;
@@ -10,6 +11,7 @@ interface AntiCheatViolationEvent {
 }
 
 export default function AntiCheatBanModal() {
+  const { t } = useUiText();
   const [violation, setViolation] = useState<AntiCheatViolationEvent | null>(null);
   const [countdown, setCountdown] = useState<number>(30);
 
@@ -74,18 +76,18 @@ export default function AntiCheatBanModal() {
 
           {/* Лаконичный заголовок */}
           <h2 className="text-lg font-black uppercase tracking-wider text-red-500 mb-1 drop-shadow-[0_0_10px_rgba(239,68,68,0.8)]">
-            Модификация клиента запрещена
+            {t("anticheat.title", "Модификация клиента запрещена")}
           </h2>
 
           <p className="text-xs text-red-300/80 font-medium mb-4">
-            Обнаружен сторонний софт или кастомный файл
+            {t("anticheat.subtitle", "Обнаружен сторонний софт или кастомный файл")}
           </p>
 
           {/* Краткая карточка файла */}
           <div className="rounded-xl border border-red-500/30 bg-black/80 p-3 text-left mb-5 font-mono text-xs shadow-inner">
             <div className="flex justify-between items-center text-gray-400 text-[11px]">
-              <span>Файл:</span>
-              <span className="text-red-400 font-bold truncate max-w-[200px]">{violation.file || "сторонний софт"}</span>
+              <span>{t("anticheat.file", "Файл:")}</span>
+              <span className="text-red-400 font-bold truncate max-w-[200px]">{violation.file || t("anticheat.unknown", "сторонний софт")}</span>
             </div>
           </div>
 
@@ -103,13 +105,13 @@ export default function AntiCheatBanModal() {
           >
             {countdown > 0 ? (
               <span className="flex items-center justify-center gap-2">
-                <span>Ознакомление</span>
+                <span>{t("anticheat.wait", "Ознакомление")}</span>
                 <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-mono text-xs">
                   {countdown}s
                 </span>
               </span>
             ) : (
-              "Понятно (Закрыть)"
+              t("anticheat.close", "Понятно (Закрыть)")
             )}
           </button>
         </div>

@@ -6,8 +6,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Minecraft NoteBuns</title>
 
-    
-
     <style>
       @font-face {
         font-family: "Diodrum Cyrillic";
@@ -37,7 +35,6 @@
         font-family: "Diodrum Cyrillic", system-ui, sans-serif;
       }
 
-      /* Сплэш контейнер внутри #root (заменяется при монтировании React) */
       #splash-container {
         position: fixed;
         inset: 0;
@@ -149,149 +146,10 @@
 
   <body>
     <div id="root">
-      <!-- Встроенный темный сплэш-экран с летающими реальными блоками Майнкрафта -->
       <div id="splash-container">
         <canvas id="splash-canvas"></canvas>
       </div>
-      <script>
-        // Анимация парящих блоков Minecraft и мерцающих частиц
-        (function() {
-          const canvas = document.getElementById('splash-canvas');
-          if (!canvas) return;
-          const ctx = canvas.getContext('2d');
-          let width = canvas.width = window.innerWidth;
-          let height = canvas.height = window.innerHeight;
-
-          window.addEventListener('resize', () => {
-            width = canvas.width = window.innerWidth;
-            height = canvas.height = window.innerHeight;
-          });
-
-          // Оригинальная 16x16 текстура предмета «алмаз»
-          // (assets/minecraft/textures/item/diamond.png, 1.21.8), вшита в Base64:
-          // сетевой запрос успел бы не всегда, а без текстуры алмаз не рисуется.
-          // The original 16x16 diamond item texture (assets/minecraft/textures/
-          // item/diamond.png, 1.21.8), inlined as Base64: a network request would
-          // not always make it, and without it nothing is drawn at all.
-          const diamondTex = new Image();
-          diamondTex.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAMAAAAoLQ9TAAAAIVBMVEUAAAD////V//ah++hK7dks4NggxbUaqqcckZoRcnoUXlN/hNeyAAAAAXRSTlMAQObYZgAAAFxJREFUeNqNjzkOxDAMAyORS1n8/4MXyGEnQIpMN1Po2L7S3f3wiMi+O4mUbw4kKK8QGUl6OQmUyldIAhgrhABw1BWSrKqSxjnELEmqucW/I2Ae4kEC8jbxzvubfzBNAqq5tnU2AAAAAElFTkSuQmCC';
-
-          // Алмазы: выброс вверх-в стороны, затем падение под гравитацией.
-          // Diamonds: an upward/outward burst, then a fall under gravity.
-          const GRAVITY = 0.05;
-          const diamonds = [];
-          const numDiamonds = 26;
-
-          // seeded=true — первое заполнение: раскидываем по всей дуге и уже
-          // с набранной скоростью, иначе первые секунды экран был бы пустым.
-          // seeded=true is the initial fill: spread across the whole arc and
-          // already moving, otherwise the first seconds would look empty.
-          function spawnDiamond(seeded) {
-            // Горизонталь и вертикаль задаём порознь, а не углом с общей
-            // скоростью: при пологом угле алмаз улетал бы за край экрана
-            // раньше, чем успел бы подняться.
-            // Horizontal and vertical speed are set separately rather than from
-            // one angle: at a shallow angle a diamond would leave the screen
-            // sideways before it had time to rise.
-            const vx0 = (Math.random() - 0.5) * 3.4;
-
-            // Вертикальную скорость берём от высоты окна, а не константой:
-            // при фиксированной часть алмазов улетала за верхний край и
-            // возвращалась в кадр с задержкой, оставляя пустоту.
-            // Vertical speed is derived from the window height instead of being
-            // a constant: with a fixed value some diamonds shot past the top
-            // edge and returned late, leaving a gap.
-            const vMax = Math.sqrt(2 * GRAVITY * height * 0.92);
-            const vy0 = -vMax * (0.55 + Math.random() * 0.45);
-
-            // Полное время полёта до возврата на уровень старта, в кадрах.
-            // Full flight time back to the launch level, in frames.
-            const flight = (2 * -vy0) / GRAVITY;
-            const age = seeded ? Math.random() * flight : 0;
-
-            // Проматываем частицу на age кадров вперёд по той же физике, что
-            // и в цикле, — «старые» алмазы сразу стоят по всей дуге.
-            // Fast-forward the particle age frames with the same physics as the
-            // loop, so "old" diamonds already sit along the whole arc.
-            return {
-              x: width * (0.1 + Math.random() * 0.8) + vx0 * age,
-              y: height + 30 + vy0 * age + 0.5 * GRAVITY * age * age,
-              size: 20 + Math.random() * 18,
-              vx: vx0,
-              vy: vy0 + GRAVITY * age,
-              rotation: Math.random() * Math.PI * 2,
-              vRot: (Math.random() - 0.5) * 0.06,
-              alpha: 0.45 + Math.random() * 0.45
-            };
-          }
-
-          for (let i = 0; i < numDiamonds; i++) {
-            diamonds.push(spawnDiamond(true));
-          }
-
-          function drawDiamond(ctx, p) {
-            // Пока текстура не загружена, блок не рисуется вовсе.
-            // Здесь стояла запасная заливка сплошным цветом — те самые квадраты,
-            // которые мелькали на стартовом экране до подгрузки текстур.
-            // Until the texture is loaded the block is not drawn at all.
-            // This used to fall back to a solid colour fill — the squares that
-            // flashed on the splash screen before the textures arrived.
-            if (!diamondTex.complete || diamondTex.naturalWidth === 0) {
-              return;
-            }
-
-            ctx.save();
-            ctx.translate(p.x, p.y);
-            ctx.rotate(p.rotation);
-            ctx.globalAlpha = p.alpha;
-
-            const s = p.size;
-            const hs = s / 2;
-
-            ctx.imageSmoothingEnabled = false; // Отключаем размытие для реального пиксель-арта
-            ctx.drawImage(diamondTex, -hs, -hs, s, s);
-
-            // Обводки нет намеренно: у блока она подчёркивала грань куба, а
-            // вокруг предмета с прозрачным фоном рисовала бы рамку по пустоте.
-            // No outline on purpose: on a block it emphasised the cube edge,
-            // but around an item with a transparent background it would draw
-            // a frame over empty space.
-
-            ctx.restore();
-          }
-
-          function anim() {
-            if (!document.getElementById('splash-canvas')) return;
-            ctx.clearRect(0, 0, width, height);
-
-            // Полёт алмазов: разлёт гасится гравитацией, дальше падение
-            // Diamond flight: the burst is bent down by gravity, then it falls
-            for (let i = 0; i < diamonds.length; i++) {
-              const p = diamonds[i];
-              p.vy += GRAVITY;
-              p.x += p.vx;
-              p.y += p.vy;
-              p.rotation += p.vRot;
-
-              // Ушёл за нижний край или далеко вбок — новый выброс снизу.
-              // Past the bottom edge or far to the side — a fresh burst below.
-              // Стартуют ниже кадра, поэтому одного «y за нижним краем» мало:
-              // проверяем ещё и что алмаз уже идёт вниз, а не взлетает.
-              // They start below the frame, so "y past the bottom" alone is not
-              // enough: also require that the diamond is falling, not rising.
-              if ((p.vy > 0 && p.y - p.size > height) || p.x < -120 || p.x > width + 120) {
-                diamonds[i] = spawnDiamond(false);
-                continue;
-              }
-
-              drawDiamond(ctx, p);
-            }
-
-            requestAnimationFrame(anim);
-          }
-          anim();
-        })();
-      </script>
+      <script src="/splash.js"></script>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
