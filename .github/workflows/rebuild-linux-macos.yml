@@ -1,0 +1,190 @@
+name: Rebuild Linux and macOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag, for example v7.0.0"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rebuild-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag }}
+  PRIVATE_REPO: milkycloud-dev/melody-launcher-src
+  PUBLIC_REPO: milkycloud-dev/melody-launcher-minecraft
+
+jobs:
+  windows-snapshot:
+    runs-on: ubuntu-22.04
+    outputs:
+      digests: ${{ steps.snap.outputs.digests }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag and version
+        run: |
+          VERSION=$(jq -r .version package.json)
+          if [ "v$VERSION" != "$TAG" ]; then
+            echo "package.json has $VERSION, refusing to rebuild $TAG"
+            exit 1
+          fi
+
+      - name: Record Windows assets
+        id: snap
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_GITHUB_TOKEN }}
+        run: |
+          SNAP=""
+          for REPO in "$PRIVATE_REPO" "$PUBLIC_REPO"; do
+            PART=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '[.assets[] | select(.name | test("\\.exe")) | "\(.name)=\(.id)=\(.digest)"] | sort | join(",")')
+            if [ -z "$PART" ]; then
+              echo "$REPO $TAG has no Windows assets"
+              exit 1
+            fi
+            SNAP="$SNAP$REPO:$PART;"
+          done
+          echo "$SNAP"
+          echo "digests=$SNAP" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: windows-snapshot
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf libayatana-appindicator3-dev squashfs-tools
+
+      - run: npm ci
+
+      - name: Build Linux AppImage
+        if: runner.os == 'Linux'
+        run: npm run tauri -- build --target ${{ matrix.target }} --bundles appimage
+
+      - name: Build macOS app and dmg
+        if: runner.os == 'macOS'
+        run: npm run tauri -- build --target ${{ matrix.target }} --bundles app,dmg
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: python -m pip install --quiet cryptography
+
+      - name: Prepare Linux assets
+        if: runner.os == 'Linux'
+        env:
+          RELEASE_ED25519_KEY: ${{ secrets.RELEASE_ED25519_KEY }}
+        run: |
+          set -o pipefail
+          mkdir -p out
+          APPIMAGE=$(find src-tauri/target -path '*bundle/appimage/*.AppImage' -type f)
+          if [ -z "$APPIMAGE" ] || [ "$(echo "$APPIMAGE" | wc -l)" != "1" ]; then
+            echo "expected one AppImage, got: $APPIMAGE"
+            exit 1
+          fi
+          OUT="out/$(basename "$APPIMAGE")"
+          cp "$APPIMAGE" "$OUT"
+          bash .github/scripts/appimage_drop_libs.sh "$OUT"
+          unsquashfs -l -o "$("$OUT" --appimage-offset)" "$OUT" > listing.txt
+          grep -q 'usr/bin/NoteBuns$' listing.txt
+          if grep -q 'usr/lib/libwayland-' listing.txt; then
+            echo "libwayland is still inside the AppImage"
+            exit 1
+          fi
+          python .github/scripts/sign_release.py "$OUT"
+          ls -la out
+
+      - name: Prepare macOS assets
+        if: runner.os == 'macOS'
+        env:
+          RELEASE_ED25519_KEY: ${{ secrets.RELEASE_ED25519_KEY }}
+        run: |
+          mkdir -p out
+          BUNDLE="src-tauri/target/${{ matrix.target }}/release/bundle"
+          APP_PATH="$BUNDLE/macos/NoteBuns.app"
+          WANT=$([ "${{ matrix.target }}" = "aarch64-apple-darwin" ] && echo arm64 || echo x86_64)
+          GOT=$(lipo -archs "$APP_PATH/Contents/MacOS/NoteBuns")
+          if [ "$GOT" != "$WANT" ]; then
+            echo "binary is $GOT, expected $WANT"
+            exit 1
+          fi
+          ZIP_NAME="NoteBuns-Portable-macOS-${{ matrix.target }}-$TAG.zip"
+          ditto -c -k --sequesterRsrc "$APP_PATH" "out/$ZIP_NAME"
+          python .github/scripts/sign_release.py "out/$ZIP_NAME"
+          (cd out && shasum -a 256 "$ZIP_NAME" | awk '{print $1"  '"$ZIP_NAME"'"}' > "$ZIP_NAME.sha256")
+          DMG_PATH=$(find "$BUNDLE/dmg" -name "*.dmg" -type f | head -n 1)
+          cp "$DMG_PATH" "out/NoteBuns-Installer-macOS-${{ matrix.target }}-$TAG.dmg"
+          if [ "${{ matrix.target }}" = "aarch64-apple-darwin" ]; then
+            cp "$DMG_PATH" "out/NoteBuns_${TAG#v}_aarch64.dmg"
+            tar -czf out/NoteBuns_aarch64.app.tar.gz -C "$BUNDLE/macos" NoteBuns.app
+          fi
+          ls -la out
+
+      - name: Replace assets in both releases
+        env:
+          PRIVATE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLIC_TOKEN: ${{ secrets.RELEASES_GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          for FILE in out/*; do
+            case "$(basename "$FILE")" in
+              *.exe|*.exe.*) echo "refusing to touch Windows asset $FILE"; exit 1 ;;
+            esac
+          done
+          GH_TOKEN="$PRIVATE_TOKEN" gh release upload "$TAG" out/* --repo "$PRIVATE_REPO" --clobber
+          GH_TOKEN="$PUBLIC_TOKEN" gh release upload "$TAG" out/* --repo "$PUBLIC_REPO" --clobber
+          echo "replaced: $(ls out | tr '\n' ' ')"
+
+  verify:
+    needs: [windows-snapshot, build]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Windows assets are untouched
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_GITHUB_TOKEN }}
+          BEFORE: ${{ needs.windows-snapshot.outputs.digests }}
+        run: |
+          AFTER=""
+          for REPO in "$PRIVATE_REPO" "$PUBLIC_REPO"; do
+            PART=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '[.assets[] | select(.name | test("\\.exe")) | "\(.name)=\(.id)=\(.digest)"] | sort | join(",")')
+            AFTER="$AFTER$REPO:$PART;"
+          done
+          echo "before: $BEFORE"
+          echo "after:  $AFTER"
+          [ "$BEFORE" = "$AFTER" ]
+
+      - name: latest.json still lists every signed asset
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/$PUBLIC_REPO/main/latest.json?t=$(date +%s)" -o latest.json
+          for NEED in ".exe.sig" ".AppImage.sig" "aarch64-apple-darwin-$TAG.zip.sig" "x86_64-apple-darwin-$TAG.zip.sig"; do
+            grep -q "$NEED" latest.json || { echo "latest.json has no $NEED"; exit 1; }
+          done
