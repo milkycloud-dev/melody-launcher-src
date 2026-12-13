@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Official Releases & Downloads
+    url: https://github.com/milkycloud-dev/melody-launcher-minecraft/releases/latest
+    about: Download the latest signed builds for Windows, macOS, and Linux.
+  - name: NoteBuns Homepage
+    url: https://notebuns.inflexus.world
+    about: Server information, news, and player resources.

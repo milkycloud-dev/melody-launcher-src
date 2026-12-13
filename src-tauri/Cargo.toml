@@ -4,10 +4,10 @@ name = "NoteBuns"
 version = "7.0.0"
 
 
-description = "Melody Launcher for NoteBuns"
-authors = ["milkydev"]
-license = ""
-repository = ""
+description = "Cross-platform Tauri 2 Minecraft launcher and signed modpack orchestrator for NoteBuns"
+authors = ["Sergi Marchenko <uberlion1@gmail.com>"]
+license = "MIT"
+repository = "https://github.com/milkycloud-dev/melody-launcher-src"
 edition = "2021" # Версия издания Rust / Rust edition
 rust-version = "1.77.2" # Минимальная версия Rust / Minimum Rust version
 

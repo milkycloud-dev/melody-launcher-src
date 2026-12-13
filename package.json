@@ -2,6 +2,12 @@
   "name": "melody-launcher-minecraft",
   "private": true,
   "version": "7.0.0",
+  "license": "MIT",
+  "homepage": "https://notebuns.inflexus.world",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/milkycloud-dev/melody-launcher-src.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
